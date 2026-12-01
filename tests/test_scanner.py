@@ -148,3 +148,42 @@ def test_watchlist_has_150_plus_unique_companies_with_groups():
     assert {"USA storbolag", "Sverige storbolag", "Råvaror", "Index"} <= {w["group"] for w in wl}
     assert all(w.get("yahoo") and w["id"].replace("-", "").isalnum() for w in wl)
     assert sum(w["group"] == "Sverige storbolag" for w in wl) >= 30 and sum(w["group"] == "USA storbolag" for w in wl) >= 90
+
+
+def test_relative_strength_adds_context_points_only_for_the_strongest():
+    base = scanner.heat_for(A("AVVAKTA"), bars([100] * 25), {"change_pct": 0.0})
+    top = scanner.heat_for(A("AVVAKTA"), bars([100] * 25), {"change_pct": 0.0}, rs_pct=0.95)
+    mid = scanner.heat_for(A("AVVAKTA"), bars([100] * 25), {"change_pct": 0.0}, rs_pct=0.5)
+    assert top["heat"] == pytest.approx(base["heat"] + 10) and mid["heat"] == base["heat"]
+    assert any("starkaste senaste 3 månaderna (topp 5 %)" in r for r in top["reasons"])
+    assert top["parts"]["trend"] == 10 and set(top["parts"]) >= {"läge", "styrka", "aktivitet", "nivåer", "trend", "avdrag"}
+
+
+def test_percentiles_are_per_group_and_need_enough_members():
+    vals = {f"u{k}": ("US", k / 100) for k in range(10)}
+    vals.update({f"s{k}": ("SE", 1.0 - k / 100) for k in range(3)})                    # för få i gruppen => ingen percentil
+    p = scanner._percentiles(vals)
+    assert p["u9"] == 1.0 and p["u0"] == 0.0 and "s0" not in p
+    assert all(0 <= v <= 1 for v in p.values())
+
+
+def test_new_hot_entries_trigger_one_event_per_day_and_first_run_is_silent(tdb, monkeypatch):
+    from analyst import monitor
+
+    def fake_rank(md, force=False):
+        return {"items": [{"id": "gold", "name": "Guld", "tier": cur["gold"], "status": "MÖJLIG ENTRY", "heat": 70.0, "reasons": ["🟢 Möjligt köpläge"]},
+                          {"id": "nq", "name": "Nasdaq", "tier": cur["nq"], "status": "BEVAKA", "heat": 40.0, "reasons": ["🟡 Intressant"]}]}
+    cur = {"gold": "hot", "nq": "rest"}
+    monkeypatch.setattr(monitor.scanner, "rank", fake_rank)
+    assert monitor.check_hot(None) == 0 and db.setting("hot_prev") == ["gold"]            # första körningen: tyst
+    assert monitor.check_hot(None) == 0                                                    # ingen förändring
+    cur["nq"] = "hot"
+    assert monitor.check_hot(None) == 1                                                    # nq blev ny
+    ev = db.one("SELECT * FROM events WHERE kind='hot_new'")
+    assert ev["asset_id"] == "nq" and ev["severity"] == "medium" and "ny bland de hetaste" in ev["message"]
+    cur["nq"] = "rest"; monitor.check_hot(None)
+    cur["nq"] = "hot"
+    assert monitor.check_hot(None) == 0                                                    # samma dag igen => dedupe
+    cur["gold"] = "rest"; monitor.check_hot(None); cur["gold"] = "hot"
+    monitor.check_hot(None)
+    assert db.one("SELECT severity FROM events WHERE asset_id='gold' AND kind='hot_new'")["severity"] == "high"   # MÖJLIG ENTRY => notifieras

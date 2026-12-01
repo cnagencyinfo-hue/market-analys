@@ -6,7 +6,7 @@ import json
 import time
 from datetime import datetime, timezone
 
-from . import db, positions
+from . import db, positions, scanner
 
 SEV = {"critical": "critical", "high": "high", "medium": "medium", "low": "low"}
 
@@ -100,5 +100,22 @@ def check_fast_moves(md) -> int:
     return n
 
 
+def check_hot(md) -> int:
+    """Varna när ett bolag NYTT hamnar bland de hetaste (en gång per bolag och dag). Första körningen bara sparar läget (ingen översvämning)."""
+    items = scanner.rank(md, force=True)["items"]
+    hot = {i["id"]: i for i in items if i["tier"] == "hot"}
+    prev = db.setting("hot_prev", None)
+    db.set_setting("hot_prev", sorted(hot))
+    if prev is None:
+        return 0
+    n = 0
+    for aid in sorted(set(hot) - set(prev))[:5]:
+        i = hot[aid]
+        sev = "high" if i["status"] == "MÖJLIG ENTRY" else "medium"
+        if db.event("hot_new", f"🔥 {i['name']} är ny bland de hetaste (hetta {i['heat']:.0f}): {i['reasons'][0]}", sev, aid, dedupe=f"hot:{aid}:{_day()}"):
+            n += 1
+    return n
+
+
 def run_all(md) -> dict:
-    return {"filled": check_pending(md), "position_events": check_positions(md), "watch_events": check_watched(md), "fast": check_fast_moves(md)}
+    return {"filled": check_pending(md), "position_events": check_positions(md), "watch_events": check_watched(md), "fast": check_fast_moves(md), "hot": check_hot(md)}

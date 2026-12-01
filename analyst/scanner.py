@@ -7,6 +7,7 @@ Poäng 0–100 (alla delar syns i 'reasons'):
   läge        0–40   MÖJLIG ENTRY 40, BEVAKA 28, AVVAKTA i upptrend 8
   styrka      0–15   systemets egen styrkepoäng * 0,15
   aktivitet   0–25   dagens rörelse relativt normal dagsrörelse (ATR) + ovanligt hög volym
+  trend       0–10   bland de starkaste senaste 3 månaderna i sin marknadsgrupp (kontext – studierna visar ingen förutsägande effekt)
   nivåer      0–20   nära stöd (möjlig vändning) eller nära motstånd (möjligt utbrott)
   avdrag             föråldrad/saknad data −30, nedtrend utan köpläge −10
 """
@@ -31,7 +32,7 @@ def _vol_ratio(bars: list[dict]) -> float | None:
     return bars[-1]["v"] / base if base > 0 else None
 
 
-def heat_for(a: dict | None, bars: list[dict], q: dict | None) -> dict:
+def heat_for(a: dict | None, bars: list[dict], q: dict | None, rs_pct: float | None = None) -> dict:
     """Beräknar poäng och skäl för ett bolag. Ren funktion (testbar)."""
     if not a or not a.get("ok"):
         return {"heat": None, "reasons": ["Analysen beräknas – kommer inom en stund"], "parts": {}}
@@ -73,6 +74,12 @@ def heat_for(a: dict | None, bars: list[dict], q: dict | None) -> dict:
             prox = 15.0
             reasons.append(f"Strax under ett motstånd ({res[0]:,.2f}) – möjligt utbrott".replace(",", " ").replace(".", ","))
     parts["nivåer"] = prox
+    tr = 0.0
+    if rs_pct is not None:
+        tr = 10.0 if rs_pct >= 0.9 else 6.0 if rs_pct >= 0.75 else 3.0 if rs_pct >= 0.6 else 0.0
+        if rs_pct >= 0.75:
+            reasons.append(f"Bland de starkaste senaste 3 månaderna (topp {max(1, round((1 - rs_pct) * 100))} %)")
+    parts["trend"] = tr
     pen = 0.0
     fr = a.get("freshness") or {}
     if fr.get("state") in ("NO_DATA", "CACHAD"):
@@ -106,19 +113,38 @@ def tiering(items: list[dict]) -> list[dict]:
     return ranked + pend
 
 
+def _percentiles(vals: dict) -> dict:
+    """Percentil (0–1) för varje tillgångs 3-månadersavkastning inom sin marknadsgrupp."""
+    out, groups = {}, {}
+    for k, (g, r) in vals.items():
+        groups.setdefault(g, []).append((r, k))
+    for g, lst in groups.items():
+        lst.sort()
+        n = len(lst)
+        if n < 8:
+            continue
+        for i, (_, k) in enumerate(lst):
+            out[k] = i / (n - 1)
+    return out
+
+
 def rank(md, force: bool = False) -> dict:
     if not force and _CACHE["v"] and time.time() - _CACHE["t"] < 20:
         return _CACHE["v"]
-    items = []
+    items, loaded = [], []
     for asset in db.q("SELECT id,name,grp FROM assets WHERE active=1"):
         row = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (asset["id"],))
         a = json.loads(row["json"]) if row else None
-        bars = db.q("SELECT ts,c,v FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 25", (asset["id"],))[::-1]
+        bars = db.q("SELECT ts,c,v FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 70", (asset["id"],))[::-1]
+        r63 = (bars[-1]["c"] / bars[-64]["c"] - 1) if len(bars) >= 64 and bars[-64]["c"] else None
+        loaded.append((asset, a, bars, r63))
+    pct = _percentiles({a["id"]: (a["grp"], r) for a, _, _, r in loaded if r is not None})
+    for asset, a, bars, r63 in loaded:
         try:
             q = md.quote(asset["id"], cache_only=True)
         except Exception:  # noqa: BLE001
             q = None
-        h = heat_for(a, bars, q)
+        h = heat_for(a, bars, q, pct.get(asset["id"]))
         prop = db.one("SELECT user_state FROM proposals WHERE asset_id=? AND engine_state='AKTIV' ORDER BY created_at DESC LIMIT 1", (asset["id"],))
         items.append({"id": asset["id"], "name": asset["name"], "group": asset["grp"], "price": q["price"] if q else None,
                       "change_pct": q.get("change_pct") if q else None, "currency": q.get("currency") if q else None,

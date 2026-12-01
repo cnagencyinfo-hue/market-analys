@@ -329,6 +329,7 @@ function renderAssets() {
 }
 function bindAssetClicks() { $('#assetList').querySelectorAll('.asset').forEach(e => e.onclick = () => selectAsset(e.dataset.id)); }
 
+function partsTitle(i) { const p = i.parts || {}; return `Så räknas hettan (0–100): läge ${fmt(p['läge'], 0)} + styrka ${fmt(p['styrka'], 0)} + aktivitet ${fmt(p['aktivitet'], 0)} + nivåer ${fmt(p['nivåer'], 0)} + trend ${fmt(p['trend'], 0)}${p['avdrag'] ? ' − avdrag ' + fmt(-p['avdrag'], 0) : ''}`; }
 function priceCols(a) { return `<div class="pr"><div>${fmt(a.price)}</div><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div>`; }
 function renderSearch() {
   const q = S.q.toLowerCase(), o = S.overview;
@@ -342,9 +343,9 @@ function renderHeat() {
   const hot = items.filter(i => i.tier === 'hot').map(L), watch = items.filter(i => i.tier === 'watch').map(L), rest = items.filter(i => i.tier === 'rest').map(L), pend = items.filter(i => i.tier === 'pending');
   const selInRest = rest.some(i => i.id === S.assetId);
   const row = (i, cls) => `<div class="asset heat ${cls} ${i.id === S.assetId ? 'sel' : ''}" data-id="${i.id}"><div><div class="nm"><span class="hot-badge">🔥</span> ${esc(i.name)}${i.proposal ? ' <span class="badge">förslag</span>' : ''}</div>
-      <div class="sub">${i.status ? `<span class="chip ${CLS(i.status)}" title="${esc(plainStatus(i.status))}">${esc(i.status)}</span>` : ''}<span class="heatnum" title="Hetta 0–100: läge, styrka, dagens rörelse/volym, närhet till nivåer">hetta ${fmt(i.heat, 0)}</span></div></div>${priceCols(i)}
+      <div class="sub">${i.status ? `<span class="chip ${CLS(i.status)}" title="${esc(plainStatus(i.status))}">${esc(i.status)}</span>` : ''}<span class="heatnum" title="${esc(partsTitle(i))}">hetta ${fmt(i.heat, 0)}</span></div></div>${priceCols(i)}
       <div class="hbar"><i style="width:${Math.min(100, i.heat)}%"></i></div><div class="rs">${i.reasons.slice(0, 2).map(esc).join(' · ')}</div></div>`;
-  const small = (i, cls) => `<div class="asset compact ${cls} ${i.id === S.assetId ? 'sel' : ''}" data-id="${i.id}"><div><div class="nm">${esc(i.name)}</div><div class="sub">${i.status ? `<span class="chip ${CLS(i.status)}">${esc(i.status)}</span>` : ''}<span class="heatnum">hetta ${fmt(i.heat, 0)}</span></div></div>${priceCols(i)}</div>`;
+  const small = (i, cls) => `<div class="asset compact ${cls} ${i.id === S.assetId ? 'sel' : ''}" data-id="${i.id}"><div><div class="nm">${esc(i.name)}</div><div class="sub">${i.status ? `<span class="chip ${CLS(i.status)}">${esc(i.status)}</span>` : ''}<span class="heatnum" title="${esc(partsTitle(i))}">hetta ${fmt(i.heat, 0)}</span></div></div>${priceCols(i)}</div>`;
   $('#assetList').innerHTML =
     `<div class="hsec"><span>🔥 Hetast just nu (${hot.length})</span><span class="why term" data-tip="${esc(S.scan.explain)}">ⓘ vad är det?</span></div>` +
     (hot.map(i => row(i, '')).join('') || '<div class="mut small" style="padding:6px 12px 10px">Inget sticker ut just nu – lugnt på marknaden. Det är också en information.</div>') +
