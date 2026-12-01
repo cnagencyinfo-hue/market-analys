@@ -398,3 +398,14 @@ def test_public_mode_requires_strong_token_host_and_secure_cookie(tmp_path, monk
         assert c.get("/?token=fel", follow_redirects=False).status_code == 429
         assert c.get(f"/?token={good}", follow_redirects=False).status_code == 429
     server.FAILS.clear()
+
+
+def test_unwritable_data_dir_falls_back_instead_of_crashing(tmp_path):
+    import subprocess, sys, os
+    env = {**os.environ, "ANALYST_DATA_DIR": "/proc/finns-inte/data", "PYTHONPATH": str(config.ROOT)}
+    env.pop("ANALYST_DB", None)
+    out = subprocess.run([sys.executable, "-c", "from analyst import config; print(config.DATA_DIR); print(bool(config.STORAGE_WARNING)); print(config.DB_PATH)"],
+                         env=env, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    lines = out.stdout.strip().splitlines()
+    assert "analyst-data" in lines[-3] and lines[-2] == "True" and lines[-1].endswith("command_center.db")

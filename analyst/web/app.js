@@ -245,6 +245,7 @@ function renderTicker() {
   $('#providers').title = Object.entries(pv).map(([k, v]) => `${k}: ${v.err || 'ok'}`).join('\n');
   $('#aimode').textContent = 'AI: ' + o.ai_mode; $('#chatMode').textContent = o.ai_mode;
   $('#bellCount').textContent = o.alerts_unack;
+  const st = $('#stor'); if (o.storage_warning) { st.style.display = ''; st.textContent = '⚠ Data sparas inte permanent'; st.title = o.storage_warning; } else st.style.display = 'none';
   const ev = o.evidence, pe = $('#evid');
   if (!ev) { pe.textContent = 'Bevis: ej testat'; pe.className = 'pill evidwarn'; pe.title = 'Kör bevistestet under fliken Bevis'; }
   else { pe.textContent = 'Bevis: ' + ({ PRELIMINÄRT_OK: 'preliminärt OK', EJ_BEVISAD: 'EJ BEVISAD', OTILLRÄCKLIGT: 'otillräckligt underlag' }[ev.verdict] || ev.verdict);

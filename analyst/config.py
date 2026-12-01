@@ -6,8 +6,29 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get("ANALYST_DATA_DIR", ROOT / "data"))
-DB_PATH = Path(os.environ.get("ANALYST_DB", DATA_DIR / "command_center.db"))
+def _writable(p: Path) -> bool:
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        t = p / ".write-test"
+        t.write_text("x")
+        t.unlink()
+        return True
+    except OSError:
+        return False
+
+
+_REQ = Path(os.environ.get("ANALYST_DATA_DIR", ROOT / "data"))
+STORAGE_WARNING = None
+if _writable(_REQ):
+    DATA_DIR = _REQ
+else:  # t.ex. Render utan monterad disk: starta ändå, men säg tydligt att data inte sparas permanent
+    import tempfile
+    DATA_DIR = Path(tempfile.gettempdir()) / "analyst-data"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    STORAGE_WARNING = (f"Lagringsmappen {_REQ} är inte skrivbar – data sparas TILLFÄLLIGT i {DATA_DIR} och försvinner vid omstart/ny version. "
+                       "Montera en persistent disk (betald plan) och sätt ANALYST_DATA_DIR till dess sökväg.")
+    print("VARNING:", STORAGE_WARNING, flush=True)
+DB_PATH = Path(os.environ.get("ANALYST_DB") or DATA_DIR / "command_center.db")
 CONFIG_PATH = Path(os.environ.get("ANALYST_CONFIG", ROOT / "config.json"))
 HOST = "127.0.0.1"  # lokalt läge binder aldrig mot något annat. Publikt läge (Render) styrs av is_public() i main()
 FRIENDLY_HOST = "trading.localhost"  # Chrome/Firefox/Safari löser *.localhost till din egen dator – ingen domän behövs
