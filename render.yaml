@@ -1,0 +1,22 @@
+# Render Blueprint. Persistent disk kräver betald instans (Starter). På gratis-nivån sover tjänsten och data nollställs – se README.
+services:
+  - type: web
+    name: trading-command-center
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python3 -m analyst.server
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: ANALYST_PUBLIC
+        value: "1"
+      - key: ANALYST_DATA_DIR
+        value: /var/data
+      - key: ANALYST_ACCESS_TOKEN
+        generateValue: true      # Render skapar en lång slumpad kod. Läs den under Environment och använd den i adressen.
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1

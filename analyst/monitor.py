@@ -1,0 +1,104 @@
+"""Bakgrundsbevakning: limit-fyllning (paper), positionsvarningar, bevakade förslag. Läser/skriver bara databasen."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from datetime import datetime, timezone
+
+from . import db, positions
+
+SEV = {"critical": "critical", "high": "high", "medium": "medium", "low": "low"}
+
+
+def _day() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%d")
+
+
+def check_pending(md) -> int:
+    n = 0
+    for p in db.q("SELECT * FROM positions WHERE mode='paper' AND state='PENDING'"):
+        try:
+            b = md.get_bars(p["asset_id"], "5m")
+            q = md.quote(p["asset_id"])
+        except Exception:  # noqa: BLE001
+            continue
+        lim = p["limit_price"]
+        since = [x for x in b["bars"] if x["ts"] >= p["opened_at"]]
+        touched = [x for x in since if x["l"] <= lim]
+        if touched:
+            positions._fill_paper(md, p["id"], lim, touched[0]["ts"])
+            db.event("paper_filled", f"Paper #{p['id']}: limit {lim:.2f} nåddes – simulerad entry", "high", p["asset_id"], p["proposal_id"], p["id"],
+                     dedupe=f"fill:{p['id']}")
+            n += 1
+        elif time.time() - p["opened_at"] > 14 * 86400:
+            db.x("UPDATE positions SET state='cancelled', closed_at=? WHERE id=?", (db.now(), p["id"]))
+            db.event("paper_expired", f"Paper #{p['id']}: limit-order utgick utan fyllning", "info", p["asset_id"], None, p["id"], dedupe=f"exp:{p['id']}")
+    return n
+
+
+def check_positions(md) -> int:
+    n = 0
+    for r in db.q("SELECT id FROM positions WHERE state='open'"):
+        try:
+            v = positions.position_view(md, r["id"])
+        except Exception as e:  # noqa: BLE001
+            db.event("monitor_error", f"Position #{r['id']}: kunde inte följas ({e})", "medium", dedupe=f"err:{r['id']}:{_day()}")
+            continue
+        for h in v["hints"]:
+            key = hashlib.md5(h["text"].encode()).hexdigest()[:8]
+            if db.event("position_hint", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: {h['text']}", SEV[h["sev"]], v["asset_id"],
+                        v["proposal_id"], v["id"], dedupe=f"hint:{v['id']}:{key}:{_day()}"):
+                n += 1
+        if v["mode"] == "real" and v.get("price", {}).get("status") in ("SAKNAS", "GAMMAL"):
+            db.event("price_missing", f"Verklig position #{v['id']} {v['instrument']['name']}: produktkurs {v['price']['status'].lower()} – ingen avkastning kan visas",
+                     "medium", v["asset_id"], None, v["id"], dedupe=f"pm:{v['id']}:{_day()}")
+    return n
+
+
+def check_watched(md) -> int:
+    n = 0
+    for p in db.q("SELECT * FROM proposals WHERE engine_state='AKTIV' AND user_state IN ('NY','BEVAKAS')"):
+        v = db.one("SELECT plan_json FROM plan_versions WHERE proposal_id=? ORDER BY version DESC LIMIT 1", (p["id"],))
+        s = json.loads(v["plan_json"])
+        try:
+            q = md.quote(p["asset_id"], cache_only=True)
+        except Exception:  # noqa: BLE001
+            continue
+        if q["price"] is None:
+            continue
+        e, st = s["plan"]["entries"][0]["price"], s["plan"]["stop"]
+        if q["price"] <= st:
+            db.event("proposal_stop", f"Förslag {p['id']}: kursen {q['price']:.2f} är under stop {st:.2f} – setupen är ogiltig", "high", p["asset_id"], p["id"],
+                     dedupe=f"pstop:{p['id']}:{_day()}")
+        elif p["user_state"] == "BEVAKAS" and abs(q["price"] - e) <= 0.5 * s["atr"]:
+            if db.event("entry_near", f"Bevakning: kursen {q['price']:.2f} är nära entry {e:.2f} (förslag {p['id']}). Invänta bekräftelse.", "high",
+                        p["asset_id"], p["id"], dedupe=f"near:{p['id']}:{_day()}"):
+                n += 1
+    return n
+
+
+def check_fast_moves(md) -> int:
+    n = 0
+    held = {r["asset_id"] for r in db.q("SELECT DISTINCT asset_id FROM positions WHERE state='open'")}
+    for a in db.q("SELECT id,name FROM assets WHERE active=1"):
+        try:
+            q = md.quote(a["id"], cache_only=True)
+            an = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (a["id"],))
+        except Exception:  # noqa: BLE001
+            continue
+        if not an or q["price"] is None or q.get("change_pct") is None:
+            continue
+        j = json.loads(an["json"])
+        thr = 1.5 * j["atr"] / j["close"] * 100
+        if abs(q["change_pct"]) >= thr:
+            hour = datetime.now(timezone.utc).strftime("%Y%m%d%H")
+            sev = "high" if a["id"] in held else "medium"
+            if db.event("fast_move", f"{a['name']}: snabb rörelse {q['change_pct']:+.1f}% idag (>{thr:.1f}% = 1,5 ATR)" + (" – du har en position här" if a["id"] in held else ""),
+                        sev, a["id"], dedupe=f"fast:{a['id']}:{hour}"):
+                n += 1
+    return n
+
+
+def run_all(md) -> dict:
+    return {"filled": check_pending(md), "position_events": check_positions(md), "watch_events": check_watched(md), "fast": check_fast_moves(md)}

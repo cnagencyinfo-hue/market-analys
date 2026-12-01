@@ -1,0 +1,614 @@
+"""Trading Command Center – lokal FastAPI-server (binder ENDAST 127.0.0.1).
+
+Skydd: Host-kontroll (DNS-rebinding), token+cookie (SameSite=Strict), X-Requested-With på alla API-anrop,
+inget CORS. Ingen orderläggning finns i systemet – bara analys, bevakning och manuell registrering.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import secrets
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+import threading
+
+from . import chat, config, lab, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from .marketdata import HEALTH, TF, MarketData
+
+WEB = Path(__file__).resolve().parent / "web"
+md = MarketData()
+STATE = {"workers": {}, "started": time.time()}
+
+
+class J(JSONResponse):
+    def render(self, content) -> bytes:
+        return db.dumps(content).encode()
+
+
+def token() -> str:
+    if config.access_token():
+        return config.access_token()
+    p = config.DATA_DIR / ".token"
+    if not p.exists():
+        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        p.write_text(secrets.token_urlsafe(32))
+        p.chmod(0o600)
+    return p.read_text().strip()
+
+
+def seed_assets() -> None:
+    for w in config.load_config()["watchlist"]:
+        db.x("INSERT OR IGNORE INTO assets(id,name,grp,yahoo,stooq,csv,sort) VALUES(?,?,?,?,?,?,?)",
+             (w["id"], w["name"], w.get("group", "Övrigt"), w.get("yahoo"), w.get("stooq"), w.get("csv"), w.get("sort", 100)))
+
+
+# ---------------------------------------------------------------- bakgrundsjobb
+async def _loop(name, fn, every, start_delay=0):
+    await asyncio.sleep(start_delay)
+    while True:
+        t = time.time()
+        try:
+            res = await asyncio.to_thread(fn)
+            STATE["workers"][name] = {"ok": True, "at": int(time.time()), "took": round(time.time() - t, 1), "result": res}
+        except Exception as e:  # noqa: BLE001 - jobb får aldrig dö
+            STATE["workers"][name] = {"ok": False, "at": int(time.time()), "error": f"{type(e).__name__}: {e}"}
+        await asyncio.sleep(every)
+
+
+def job_quotes():
+    held = {r["asset_id"] for r in db.q("SELECT DISTINCT asset_id FROM positions WHERE state IN ('open','PENDING')")}
+    n = 0
+    for a in db.q("SELECT id FROM assets WHERE active=1 ORDER BY sort"):
+        try:
+            md.quote(a["id"], force=True)
+            n += 1
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(1.5 if a["id"] not in held else 0.3)  # skonsam mot gratiskällor
+    return n
+
+
+def job_analysis():
+    out = {}
+    for a in db.q("SELECT id FROM assets WHERE active=1 ORDER BY sort"):
+        try:
+            r = engine.enrich(engine.analyze_asset(md, a["id"]))
+            proposals.sync(a["id"], r)
+            out[a["id"]] = r.get("status") if r.get("ok") else "ingen analys"
+        except Exception as e:  # noqa: BLE001
+            out[a["id"]] = f"fel: {e}"
+        time.sleep(0.5)
+    return out
+
+
+def job_monitor():
+    out = monitor.run_all(md)
+    notify.watchdog(HEALTH.snapshot())
+    out["notify"] = notify.dispatch()
+    return out
+
+
+def job_calendar():
+    return events_cal.refresh()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    if config.is_public() and (not config.access_token() or len(config.access_token()) < 24):
+        raise RuntimeError("Publikt läge kräver ANALYST_ACCESS_TOKEN med minst 24 tecken (slumpad). Sätt den i Render → Environment.")
+    db.init()
+    seed_assets()
+    token()
+    tasks = [] if os.environ.get("ANALYST_NO_WORKERS") else [
+        asyncio.create_task(_loop("quotes", job_quotes, 150)), asyncio.create_task(_loop("analysis", job_analysis, 300, 5)),
+        asyncio.create_task(_loop("monitor", job_monitor, 30, 20)), asyncio.create_task(_loop("calendar", job_calendar, 12 * 3600, 3))]
+    yield
+    for t in tasks:
+        t.cancel()
+
+
+app = FastAPI(title="Trading Command Center", lifespan=lifespan, default_response_class=J, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def _local_host(h: str) -> bool:
+    """Endast loopback-namn. *.localhost löses av webbläsare till 127.0.0.1 och kan inte pekas om av en främmande domän."""
+    h = h.lower()
+    return h in ("127.0.0.1", "localhost") or h.endswith(".localhost") or (config.is_public() and h in config.allowed_hosts())
+
+
+def _same(a: str | None, b: str) -> bool:
+    return a is not None and secrets.compare_digest(a.encode(), b.encode())
+
+
+FAILS: dict[str, list[float]] = {}
+
+
+def _client_ip(request: Request) -> str:
+    return (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    if path == "/healthz":                                   # Renders hälsokontroll: avslöjar ingenting
+        return Response("ok", media_type="text/plain")
+    host = (request.headers.get("host") or "").split(":")[0]
+    if not _local_host(host):
+        return Response("Forbidden host", status_code=403)
+    if path.startswith("/api/"):
+        if not _same(request.cookies.get("cc_token"), token()):
+            return JSONResponse({"detail": "ej inloggad – öppna adressen med ?token=… från serverloggen"}, status_code=401)
+        if request.headers.get("x-requested-with") != "cc":
+            return JSONResponse({"detail": "saknar X-Requested-With"}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin and not _local_host(origin.split("//")[-1].split(":")[0]):
+            return JSONResponse({"detail": "otillåten origin"}, status_code=403)
+    resp = await call_next(request)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
+    return resp
+
+
+@app.get("/")
+def index(request: Request, t: str | None = None, token_q: str | None = None):
+    tk = request.query_params.get("token")
+    if tk:
+        ip, now_ = _client_ip(request), time.time()
+        FAILS[ip] = [t for t in FAILS.get(ip, []) if now_ - t < 600]
+        if len(FAILS[ip]) >= 8:
+            raise HTTPException(429, "för många felaktiga försök – vänta 10 minuter")
+        if not _same(tk, token()):
+            FAILS[ip].append(now_)
+            raise HTTPException(403, "fel token")
+        r = RedirectResponse("/", status_code=303)
+        r.set_cookie("cc_token", tk, httponly=True, samesite="strict", secure=config.is_public(), max_age=86400 * 30)
+        return r
+    if not _same(request.cookies.get("cc_token"), token()):
+        return Response("Öppna adressen med ?token=… (se serverns startutskrift eller data/.token).", status_code=401, media_type="text/plain; charset=utf-8")
+    return FileResponse(WEB / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+
+# ------------------------------------------------------------------------- API
+@app.get("/api/overview")
+def overview():
+    items = []
+    for a in db.q("SELECT * FROM assets WHERE active=1 ORDER BY sort"):
+        q = md.quote(a["id"], cache_only=True)
+        an = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (a["id"],))
+        j = json.loads(an["json"]) if an else None
+        prop = db.one("SELECT id,user_state,status FROM proposals WHERE asset_id=? AND engine_state='AKTIV' ORDER BY created_at DESC LIMIT 1", (a["id"],))
+        items.append({"id": a["id"], "name": a["name"], "group": a["grp"], "price": q["price"], "change_pct": q.get("change_pct"), "currency": q.get("currency"),
+                      "freshness": q["freshness"], "status": j["status"] if j and j.get("ok") else None, "score": j["score"] if j and j.get("ok") else None,
+                      "proposal": prop})
+    ev = db.one("SELECT COUNT(*) n FROM events WHERE ack=0 AND severity IN ('critical','high')")["n"]
+    rs = research.latest()
+    return {"evidence": {"verdict": rs["verdict"], "text": rs["verdict_text"], "ts": rs["ts"]} if rs else None, "assets": items, "providers": HEALTH.snapshot(), "workers": STATE["workers"], "now": int(time.time()), "alerts_unack": ev,
+            "ai_mode": "LLM" if config.env("ANTHROPIC_API_KEY") else "regelbaserad"}
+
+
+@app.get("/api/assets")
+def assets():
+    return db.q("SELECT id,name,grp,yahoo,stooq,csv,active FROM assets ORDER BY sort")
+
+
+class AssetIn(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9\-]{2,32}$")
+    name: str
+    group: str = "Övrigt"
+    yahoo: str | None = None
+    stooq: str | None = None
+
+
+@app.post("/api/assets")
+def add_asset(a: AssetIn):
+    if db.one("SELECT 1 FROM assets WHERE id=?", (a.id,)):
+        raise HTTPException(409, "id finns redan")
+    if not (a.yahoo or a.stooq):
+        raise HTTPException(400, "ange yahoo- eller stooq-symbol")
+    db.x("INSERT INTO assets(id,name,grp,yahoo,stooq,sort) VALUES(?,?,?,?,?,?)", (a.id, a.name, a.group, a.yahoo, a.stooq, 500))
+    try:
+        r = md.get_bars(a.id, "1d", force=True)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"symbolen gav ingen data: {e}")
+    if r["freshness"]["state"] == "NO_DATA":
+        db.x("DELETE FROM assets WHERE id=?", (a.id,))
+        raise HTTPException(502, f"symbolen gav ingen data: {r['freshness'].get('errors')}")
+    return {"ok": True, "id": a.id}
+
+
+@app.get("/api/asset/{aid}/bars")
+def bars(aid: str, tf: str = "1d", force: bool = False):
+    if tf not in TF:
+        raise HTTPException(400, "okänt tf")
+    try:
+        r = md.get_bars(aid, tf, force=force)
+    except KeyError:
+        raise HTTPException(404, "okänd tillgång")
+    return r
+
+
+@app.get("/api/asset/{aid}/quote")
+def quote(aid: str):
+    try:
+        return md.quote(aid)
+    except KeyError:
+        raise HTTPException(404, "okänd tillgång")
+
+
+@app.get("/api/asset/{aid}/analysis")
+def analysis(aid: str, refresh: bool = False):
+    if not md.asset(aid):
+        raise HTTPException(404, "okänd tillgång")
+    r = engine.enrich(engine.analyze_asset(md, aid, force=refresh))
+    prop = proposals.sync(aid, r) if r.get("ok") else None
+    r = dict(r)
+    pid = prop["id"] if prop else (db.one("SELECT id FROM proposals WHERE asset_id=? AND engine_state='AKTIV' ORDER BY created_at DESC LIMIT 1", (aid,)) or {}).get("id")
+    r["proposal"] = proposals.full(pid) if pid else None
+    r["history"] = [proposals.full(x["id"]) for x in db.q("SELECT id FROM proposals WHERE asset_id=? ORDER BY created_at DESC LIMIT 20", (aid,))]
+    r["positions"] = [positions.position_view(md, x["id"]) for x in db.q("SELECT id FROM positions WHERE asset_id=? AND state IN ('open','PENDING')", (aid,))]
+    return r
+
+
+@app.get("/api/proposals")
+def list_proposals(active: bool = True):
+    ps = proposals.listing()
+    return [p for p in ps if (p["engine_state"] == "AKTIV") or not active]
+
+
+@app.get("/api/proposals/{pid}")
+def get_proposal(pid: str):
+    p = proposals.full(pid)
+    if not p:
+        raise HTTPException(404)
+    p["versions_full"] = proposals.versions(pid)
+    return p
+
+
+class ActIn(BaseModel):
+    action: str
+
+
+@app.post("/api/proposals/{pid}/action")
+def act(pid: str, a: ActIn):
+    try:
+        return proposals.act(pid, a.action)
+    except KeyError:
+        raise HTTPException(404)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class InstrumentIn(BaseModel):
+    name: str | None = None
+    type: str = "plain"
+    leverage: float = 1
+    direction: int = 1
+    financing_level: float | None = None
+    knockout_level: float | None = None
+    ratio: float = 1
+
+
+class PaperIn(BaseModel):
+    asset_id: str
+    stake: float
+    proposal_id: str | None = None
+    instrument: InstrumentIn | None = None
+    order_type: str = "market"
+    limit_price: float | None = None
+    note: str = ""
+    override: bool = False
+
+
+def _wrap(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except (ValueError, KeyError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/paper/positions")
+def paper_open(p: PaperIn):
+    return _wrap(positions.open_paper, md, p.asset_id, p.stake, p.instrument.model_dump(exclude_none=True) if p.instrument else None,
+                 p.proposal_id, p.order_type, p.limit_price, p.note, p.override)
+
+
+class CapIn(BaseModel):
+    capital: float
+
+
+@app.get("/api/paper/account")
+def paper_acct():
+    return positions.paper_account()
+
+
+@app.post("/api/paper/account")
+def paper_cap(c: CapIn):
+    return _wrap(positions.set_paper_capital, c.capital)
+
+
+class CloseIn(BaseModel):
+    qty: float | None = None
+
+
+@app.post("/api/paper/positions/{pid}/close")
+def paper_close(pid: int, c: CloseIn):
+    return _wrap(positions.close_paper, md, pid, c.qty)
+
+
+class RealIn(BaseModel):
+    side: str
+    asset_id: str
+    qty: float
+    price: float
+    fees: float = 0
+    ts: int | None = None
+    broker: str = "Avanza"
+    instrument_id: int | None = None
+    instrument_name: str | None = None
+    ticker: str | None = None
+    isin: str | None = None
+    instrument_type: str = "plain"
+    direction: int = 1
+    leverage: float = 1
+    financing_level: float | None = None
+    knockout_level: float | None = None
+    ratio: float = 1
+    price_symbol: str | None = None
+    proposal_id: str | None = None
+    underlying_price: float | None = None
+    note: str = ""
+
+
+@app.post("/api/real/trades")
+def real_trade(r: RealIn):
+    d = r.model_dump()
+    if not d["instrument_id"] and not d["instrument_name"]:
+        raise HTTPException(400, "ange instrumentets namn")
+    return _wrap(positions.register_real, md, d)
+
+
+@app.get("/api/positions")
+def list_positions(mode: str, state: str | None = None):
+    if mode not in ("paper", "real"):
+        raise HTTPException(400, "mode")
+    rows = db.q("SELECT id FROM positions WHERE mode=? ORDER BY opened_at DESC", (mode,))
+    out = [positions.position_view(md, r["id"]) for r in rows]
+    return [p for p in out if not state or p["state"] == state]
+
+
+@app.post("/api/positions/{pid}/accept-plan")
+def accept_plan(pid: int):
+    return _wrap(positions.accept_pending_plan, md, pid)
+
+
+@app.post("/api/positions/{pid}/dismiss-plan")
+def dismiss_plan(pid: int):
+    positions.dismiss_pending_plan(pid)
+    return {"ok": True}
+
+
+class QuoteIn(BaseModel):
+    price: float
+    ts: int | None = None
+
+
+@app.post("/api/instruments/{iid}/quote")
+def manual_quote(iid: int, q: QuoteIn):
+    return _wrap(lambda: (positions.add_manual_quote(iid, q.price, q.ts), {"ok": True})[1])
+
+
+@app.get("/api/stats")
+def get_stats(mode: str):
+    return _wrap(positions.stats, md, mode)
+
+
+@app.get("/api/events")
+def events(limit: int = 60):
+    return db.q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (min(limit, 300),))
+
+
+@app.post("/api/events/ack")
+def ack():
+    db.x("UPDATE events SET ack=1 WHERE ack=0")
+    return {"ok": True}
+
+
+class ChatIn(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    asset_id: str | None = None
+
+
+@app.post("/api/chat")
+def chat_ep(c: ChatIn):
+    return chat.answer(md, c.question, c.asset_id)
+
+
+@app.get("/api/chat/history")
+def chat_hist(asset_id: str | None = None):
+    rows = db.q("SELECT ts,asset_id,role,content,refs,mode FROM chat ORDER BY id DESC LIMIT 60")
+    return rows[::-1]
+
+
+@app.get("/api/health")
+def health():
+    return {"providers": HEALTH.snapshot(), "workers": STATE["workers"], "uptime_s": int(time.time() - STATE["started"]),
+            "db": str(config.DB_PATH), "trading": "ingen orderläggning finns – bara analys, bevakning och manuell registrering"}
+
+
+# ----------------------------------------------------------- risk / storlek
+@app.get("/api/risk")
+def get_risk():
+    return {"profile": risk.profile(), "defaults": risk.DEFAULTS, "real": risk.limits_status("real"), "paper": risk.limits_status("paper")}
+
+
+@app.post("/api/risk")
+def set_risk(body: dict):
+    return _wrap(risk.save_profile, body)
+
+
+@app.get("/api/risk/gate")
+def risk_gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, loss_pct: float | None = None):
+    return risk.gate(mode, asset_id, stake, lev, loss_pct)
+
+
+@app.get("/api/asset/{aid}/leverage")
+def leverage(aid: str, max_loss: float | None = None, lev: float | None = None):
+    a = engine.enrich(engine.analyze_asset(md, aid))
+    if not a.get("ok") or "leverage_plan" not in a:
+        raise HTTPException(400, "ingen aktiv plan att räkna hävstång på")
+    out = {"table": a["leverage_plan"], "asset_id": aid}
+    if max_loss:
+        row = next((r for r in a["leverage_plan"]["rows"] if r["lev"] == (lev or a["leverage_plan"]["recommended"])), None)
+        acct = positions.paper_account()
+        free = acct["capital"] + positions._realized_total("paper") - positions._open_cost("paper")
+        out["sizing"] = {**risk.size_from_max_loss(max_loss, row["loss_at_stop_pct"], free, risk.profile(), row["lev"]), "lev": row["lev"], "loss_at_stop_pct": row["loss_at_stop_pct"]}
+    return out
+
+
+# ------------------------------------------------------------------ kalender
+@app.get("/api/calendar")
+def get_calendar(days: int = 30):
+    return events_cal.upcoming(24 * days)
+
+
+class CalIn(BaseModel):
+    ts: int
+    name: str
+    impact: str = "high"
+
+
+@app.post("/api/calendar")
+def add_cal(c: CalIn):
+    events_cal._add(c.ts, c.name, "manuell", c.impact, "användare", 1)
+    return {"ok": True}
+
+
+@app.post("/api/calendar/refresh")
+def cal_refresh():
+    return events_cal.refresh()
+
+
+@app.post("/api/calendar/{cid}/verify")
+def cal_verify(cid: int):
+    db.x("UPDATE calendar SET verified=1, source='bekräftad av användare' WHERE id=?", (cid,))
+    return {"ok": True}
+
+
+@app.delete("/api/calendar/{cid}")
+def cal_del(cid: int):
+    db.x("DELETE FROM calendar WHERE id=?", (cid,))
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------- journal
+@app.get("/api/journal")
+def get_journal():
+    return {"entries": journal.listing(), "summary": journal.summary(), "emotions": journal.EMOTIONS}
+
+
+@app.post("/api/journal")
+def add_journal(body: dict):
+    return _wrap(journal.add, body)
+
+
+# ------------------------------------------------------------------- notiser
+@app.get("/api/notify")
+def notify_status():
+    return {"channels": notify.channels(), "recent": db.q("SELECT * FROM notify_log ORDER BY id DESC LIMIT 10"),
+            "help": "Sätt NTFY_TOPIC (slumpad, hemlig) och/eller TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID i .env och starta om."}
+
+
+@app.post("/api/notify/test")
+def notify_test():
+    if not notify.channels():
+        raise HTTPException(400, "ingen kanal konfigurerad (.env)")
+    return notify.send("Testnotis", "Command Center: notiser fungerar.", "high")
+
+
+# --------------------------------------------------------------------- bevis
+RS = {"thread": None}
+
+
+@app.get("/api/research")
+def get_research():
+    return {"latest": research.latest(), "state": research.STATE, "readiness": research.readiness(md)}
+
+
+@app.post("/api/research/run")
+def run_research():
+    if research.STATE["running"]:
+        raise HTTPException(409, "körs redan")
+
+    def work():
+        research.STATE.update(running=True, error=None, progress="startar")
+        try:
+            research.run(md)
+        except Exception as e:  # noqa: BLE001
+            research.STATE["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            research.STATE.update(running=False, progress="klar")
+    RS["thread"] = threading.Thread(target=work, daemon=True)
+    RS["thread"].start()
+    return {"started": True}
+
+
+# -------------------------------------------------------------- strategilabb
+LB = {"running": False, "error": None}
+
+
+@app.get("/api/lab")
+def get_lab():
+    return {"latest": lab.latest(), "state": LB}
+
+
+@app.post("/api/lab/run")
+def run_lab(deep: bool = False):
+    if LB["running"]:
+        raise HTTPException(409, "körs redan")
+
+    def work():
+        LB.update(running=True, error=None)
+        try:
+            lab.run(md, [i for i in ('guld', 'silver', 'nasdaq-100', 'sp500') if md.asset(i)] if deep else None, deep=deep)
+        except Exception as e:  # noqa: BLE001
+            LB["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            LB["running"] = False
+    threading.Thread(target=work, daemon=True).start()
+    return {"started": True}
+
+
+def main():
+    import uvicorn
+    db.init()
+    seed_assets()
+    pub = config.is_public()
+    if pub and (not config.access_token() or len(config.access_token()) < 24):
+        raise SystemExit("Publikt läge kräver ANALYST_ACCESS_TOKEN med minst 24 tecken. Sätt den som miljövariabel.")
+    tk = token()
+    port = int(os.environ.get("PORT") or config.PORT)
+    if pub:
+        print(f"\n  Trading Command Center (publikt läge, port {port}). Öppna https://<ditt-värdnamn>/?token=<din ANALYST_ACCESS_TOKEN>\n", flush=True)
+    else:
+        url = f"http://{config.FRIENDLY_HOST}:{port}"
+        print(f"\n  Trading Command Center\n  Första gången: {url}/?token={tk}\n  Sedan räcker:  {url}   (lägg som bokmärke)\n  (endast din dator; token ligger i {config.DATA_DIR / '.token'})\n")
+        if not os.environ.get("ANALYST_NO_BROWSER"):
+            import webbrowser
+            threading.Timer(2.5, lambda: webbrowser.open(f"{url}/?token={tk}")).start()
+    uvicorn.run(app, host="0.0.0.0" if pub else config.HOST, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="*")
+
+
+if __name__ == "__main__":
+    main()

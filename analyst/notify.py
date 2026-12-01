@@ -1,0 +1,88 @@
+"""Mobilnotiser via ntfy och/eller Telegram. Konfigureras i .env (NTFY_TOPIC, TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID).
+Notiser innehåller tillgång, nivåer och status – aldrig insatser eller belopp.
+Skyddar mot spam: max N per timme, tysta timmar (bara kritiska), dedupe via händelsernas nyckel."""
+from __future__ import annotations
+
+import json
+import time
+import urllib.request
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from . import db
+from .config import env
+
+SE = ZoneInfo("Europe/Stockholm")
+NOTIFY_SEVERITY = ("high", "critical")
+MAX_PER_HOUR = 12
+QUIET = (22, 7)   # tysta timmar: bara 'critical'
+
+
+def channels() -> list[str]:
+    out = []
+    if env("NTFY_TOPIC"):
+        out.append("ntfy")
+    if env("TELEGRAM_BOT_TOKEN") and env("TELEGRAM_CHAT_ID"):
+        out.append("telegram")
+    return out
+
+
+def _post(url: str, data: bytes, headers: dict) -> None:
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    urllib.request.urlopen(req, timeout=15).read()
+
+
+def send(title: str, message: str, severity: str = "high", transport=None) -> list[dict]:
+    transport = transport or _post
+    res = []
+    prio = {"critical": "urgent", "high": "high"}.get(severity, "default")
+    if "ntfy" in channels():
+        try:
+            transport(f"{env('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')}/{env('NTFY_TOPIC')}", message.encode("utf-8"),
+                      {"Title": title.encode("utf-8").decode("latin-1", "ignore"), "Priority": prio, "Tags": "chart_with_upwards_trend"})
+            res.append({"channel": "ntfy", "ok": True})
+        except Exception as e:  # noqa: BLE001
+            res.append({"channel": "ntfy", "ok": False, "info": f"{type(e).__name__}: {e}"})
+    if "telegram" in channels():
+        try:
+            transport(f"https://api.telegram.org/bot{env('TELEGRAM_BOT_TOKEN')}/sendMessage",
+                      json.dumps({"chat_id": env("TELEGRAM_CHAT_ID"), "text": f"{title}\n{message}"}).encode(), {"Content-Type": "application/json"})
+            res.append({"channel": "telegram", "ok": True})
+        except Exception as e:  # noqa: BLE001
+            res.append({"channel": "telegram", "ok": False, "info": f"{type(e).__name__}: {e}"})
+    return res
+
+
+def dispatch(transport=None, now: float | None = None) -> dict:
+    now = now or time.time()
+    if not channels():
+        return {"sent": 0, "skipped": "ingen kanal konfigurerad"}
+    sent_h = db.one("SELECT COUNT(*) n FROM notify_log WHERE ts>? AND ok=1", (now - 3600,))["n"]
+    hour = datetime.fromtimestamp(now, SE).hour
+    quiet = hour >= QUIET[0] or hour < QUIET[1]
+    pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND ts>? ORDER BY id", (now - 6 * 3600,))
+    sent = 0
+    for e in pend:
+        if quiet and e["severity"] != "critical":
+            continue                                         # väntar tills tysta timmar slutat (inom 6 h-fönstret)
+        if sent_h + sent >= MAX_PER_HOUR:
+            break
+        res = send(("KRITISK: " if e["severity"] == "critical" else "") + (e["kind"] or "händelse"), e["message"], e["severity"], transport)
+        for r in res:
+            db.x("INSERT INTO notify_log(ts,event_id,channel,ok,info) VALUES(?,?,?,?,?)", (int(now), e["id"], r["channel"], 1 if r["ok"] else 0, r.get("info")))
+        if any(r["ok"] for r in res):
+            db.x("UPDATE events SET notified=1 WHERE id=?", (e["id"],))
+            sent += 1
+    return {"sent": sent, "pending": len(pend), "quiet": quiet}
+
+
+def watchdog(health: dict, now: float | None = None) -> None:
+    """Datafel-varning om ingen källa lyckats på 20 min trots försök."""
+    now = now or time.time()
+    if not health:
+        return
+    last_ok = max((h["ok_at"] or 0) for h in health.values())
+    last_err = max((h["err_at"] or 0) for h in health.values())
+    if last_err and now - last_ok > 1200 and now - last_err < 900:
+        db.event("data_error", "Alla datakällor har misslyckats i >20 min – analyser och bevakning kan vara inaktuella.", "high",
+                 dedupe=f"datafail:{int(now // 3600)}")

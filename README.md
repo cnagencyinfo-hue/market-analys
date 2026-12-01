@@ -1,0 +1,71 @@
+# Trading Command Center (localhost)
+
+Starta:
+```bash
+pip install -r requirements.txt
+python3 -m analyst.server          # skriver ut http://127.0.0.1:8765/?token=...  (öppna den adressen EN gång)
+```
+Dashboarden är det huvudsakliga arbetsverktyget: live chart per tillgång med AI-ritningar (entry-zon, stop, mål 1/2, stöd/motstånd,
+trendlinjer, utbrotts-/bekräftelsenivåer), osäkerhetskon och scenarier, förslagspanel (granska, bevaka, avvisa, paper, registrera verklig affär),
+positioner (PAPER och VERKLIGA helt åtskilda), statistik och AI-chat med klickbara nivåreferenser.
+Se `ARCHITECTURE.md`. **Ingen automatisk orderläggning finns.** Verkliga affärer görs manuellt hos mäklaren och registreras här.
+
+**Viktigt – bevis:** kör fliken *Bevis → Kör bevistest* innan du litar på signalerna. På 10 års historik (guld, silver, Nasdaq 100, S&P 500;
+173 out-of-sample-affärer) hade reglerna **ingen bevisad fördel** (snitt +0,05R mot +0,19R för slumpade entries, p≈0,90) och med x15 var medianaffären −22 %.
+Dashboarden visar detta som *EJ BEVISAD* i toppraden tills ett test klarar det förhandsbestämda kriteriet. Dina egna siffror kan skilja sig – kör testet själv.
+
+Nytt: hävstångsmedveten planering (flik *Hävstång*), gap/föregående dag (flik *Gap*), risk- och förlustgränser (*Risk*), händelsekalender, mobilnotiser
+(ntfy/Telegram via `.env`), handelsjournal och beredskapschecklista.
+
+**Strategilabb** (`Bevis → Kör strategilabb`, eller `analyst/lab.py`): prövar 8 kandidatstrategier med förhandsfastställda parametrar, entry nästa öppning,
+gapmedvetna utgångar, out-of-sample (sista 40 %), jämförelse mot slumpade entries och Bonferroni-korrigering. Resultat 2026-12-01 på 11 tillgångar/10 år:
+ingen strategi har bevisad fördel (bekräftat på 26–55 års data för guld, silver, Nasdaq 100 och S&P 500; med hävstång är medianaffären negativ för alla); allt är positivt även för slump (urvalsbias: dagens vinnare i lång uppgång); alla long-strategier förlorade 2022.
+
+Valfritt: `cp .env.example .env` och sätt `ANTHROPIC_API_KEY` för fri AI-dialog (annars regelbaserad chat).
+Kostnadsantaganden för pappershandel (spread, slippage, courtage, finansiering) ligger i `config.json` → `paper`.
+Tester: `python3 -m pytest` (syntetisk data). Backend/CLI från tidigare steg fungerar fortfarande (`python3 -m analyst scan`).
+
+---
+
+# Marknadsanalytiker
+
+Data-först marknadsanalys för etablerade tillgångar (guld, silver, Nasdaq, stora bolag, index).
+Ger konkreta förslag med entry, stop-loss, mål, risk/reward, tidshorisont och motargument – och följer upp dem.
+
+## Principer (hårdkodade, inte önskemål)
+- **Inga påhittade kurser.** Utan färsk, verifierad data (max 5 dagars ålder) görs ingen analys.
+- **Styrkepoängen (0–100) är heuristisk**, inte en sannolikhet. Den empiriska träffbilden kommer från en
+  historisk test av samma regler på samma tillgång (in-sample, flaggas när n < 20).
+- **Hellre tre bra än tjugo dåliga:** `scan` visar max 3 förslag; resten blir en rad.
+- **Statusar:** `MÖJLIG ENTRY`, `BEVAKA`, `AVVAKTA`, `KÖP INTE`. Förslag vars regler historiskt förlorat på tillgången nedgraderas.
+- Avgifter/spread dras av i risk/reward (`cost_pct`). Positionsstorlek räknas från kapital och risk per affär.
+- **Ej automatiserat:** fundamenta, makro och nyheter. Det står i varje rapport – kontrollera manuellt.
+
+## Användning
+```bash
+pip install pandas numpy
+python3 -m analyst scan                 # skanna bevakningslistan (config.json)
+python3 -m analyst scan --save          # spara BEVAKA/MÖJLIG ENTRY för uppföljning
+python3 -m analyst analyze Guld         # djupanalys av en tillgång
+python3 -m analyst --capital 250000 --risk-pct 0.5 analyze Nasdaq\ 100
+python3 -m analyst follow               # entry nådd? stop? mål nära? analysen ogiltig?
+python3 -m analyst review               # utvärdera tidigare förslag (vinstandel, snitt-R)
+python3 -m analyst watch --interval 3600   # proaktivt: följ upp + skanna löpande
+python3 -m pytest                       # tester (syntetisk data)
+```
+Proaktiv körning via cron (vardagar efter börsstängning):
+`30 22 * * 1-5  cd /sökväg/marknadsanalytiker && python3 -m analyst follow && python3 -m analyst scan --save >> rapport.log`
+
+## Datakällor
+Yahoo Finance (chart-API) → Stooq → egen CSV (`{"name": "X", "csv": "fil.csv"}`, kolumner Date,Open,High,Low,Close,Volume).
+Svarta lådor eller delay hos källorna är inte verifierade av verktyget; kontrollera kursen mot din mäklare före handel.
+Terminer (GC=F, SI=F) kan skilja sig från spotpris. Kontrakt rullar → historik kan ha hopp.
+
+## Metod (kort)
+Trend (SMA50/200) · stöd/motstånd (klustrade swing-nivåer, ingen framåtblick) · RSI-återhämtning och positiv divergens ·
+MACD-vändning · utbrott över 20-dagars högsta · volym · överköpt/utsträckt ger poängavdrag.
+Stop = under närmaste stöd (1–3 ATR), mål = motståndsnivå eller ATR-baserat tak. R/R netto ≥ 2 krävs för `MÖJLIG ENTRY`.
+
+## Begränsningar
+Dagsdata; ingen intradag. Backtesten är liten och in-sample – den visar inte framtida avkastning.
+Ingen hänsyn till gap över stop, skatt, valuta eller korrelation mellan förslag. Ej finansiell rådgivning.

@@ -1,0 +1,168 @@
+"""SQLite-lagring. Allt som ska överleva omstart ligger här."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+
+from . import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS assets(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, grp TEXT NOT NULL DEFAULT 'Övrigt',
+  yahoo TEXT, stooq TEXT, csv TEXT, sort INTEGER DEFAULT 100, active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS bars(
+  asset_id TEXT NOT NULL, tf TEXT NOT NULL, ts INTEGER NOT NULL,
+  o REAL, h REAL, l REAL, c REAL, v REAL, source TEXT, fetched_at INTEGER,
+  PRIMARY KEY(asset_id, tf, ts));
+CREATE TABLE IF NOT EXISTS feed_meta(
+  asset_id TEXT NOT NULL, tf TEXT NOT NULL, json TEXT, fetched_at INTEGER, source TEXT,
+  PRIMARY KEY(asset_id, tf));
+CREATE TABLE IF NOT EXISTS analysis_latest(
+  asset_id TEXT PRIMARY KEY, bar_ts INTEGER, computed_at INTEGER, json TEXT);
+CREATE TABLE IF NOT EXISTS analyses(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id TEXT, ts INTEGER, bar_ts INTEGER,
+  status TEXT, score REAL, plan_hash TEXT, json TEXT);
+CREATE TABLE IF NOT EXISTS proposals(
+  id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, created_at INTEGER, user_state TEXT DEFAULT 'NY',
+  engine_state TEXT DEFAULT 'AKTIV', current_version INTEGER DEFAULT 1, strategy TEXT,
+  status TEXT, score REAL, closed_at INTEGER, closed_reason TEXT);
+CREATE TABLE IF NOT EXISTS plan_versions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id TEXT NOT NULL, version INTEGER NOT NULL,
+  ts INTEGER, status TEXT, plan_json TEXT, reason TEXT, UNIQUE(proposal_id, version));
+CREATE TABLE IF NOT EXISTS instruments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, ticker TEXT, isin TEXT,
+  underlying_asset_id TEXT, type TEXT DEFAULT 'plain', direction INTEGER DEFAULT 1,
+  leverage REAL DEFAULT 1, financing_level REAL, knockout_level REAL, ratio REAL DEFAULT 1,
+  price_symbol TEXT, currency TEXT DEFAULT 'SEK', created_at INTEGER);
+CREATE TABLE IF NOT EXISTS instrument_quotes(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, instrument_id INTEGER, price REAL, ts INTEGER,
+  source TEXT);
+CREATE TABLE IF NOT EXISTS paper_account(
+  id INTEGER PRIMARY KEY CHECK(id=1), capital REAL, currency TEXT DEFAULT 'SEK', created_at INTEGER);
+CREATE TABLE IF NOT EXISTS positions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL CHECK(mode IN ('paper','real')),
+  proposal_id TEXT, asset_id TEXT NOT NULL, instrument_id INTEGER, broker TEXT,
+  state TEXT NOT NULL, opened_at INTEGER, closed_at INTEGER,
+  plan_json TEXT, plan_version INTEGER, pending_version INTEGER,
+  order_type TEXT, limit_price REAL, stake REAL, note TEXT,
+  underlying_entry REAL, strategy TEXT, model_json TEXT);
+CREATE TABLE IF NOT EXISTS trades(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, position_id INTEGER NOT NULL, side TEXT NOT NULL,
+  qty REAL NOT NULL, price REAL NOT NULL, fees REAL DEFAULT 0, ts INTEGER NOT NULL,
+  underlying_price REAL, note TEXT);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, asset_id TEXT, proposal_id TEXT,
+  position_id INTEGER, kind TEXT, severity TEXT, message TEXT, dedupe TEXT UNIQUE, ack INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS chat(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, asset_id TEXT, role TEXT, content TEXT, refs TEXT, mode TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS calendar(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, name TEXT NOT NULL, kind TEXT, impact TEXT DEFAULT 'high',
+  source TEXT, verified INTEGER DEFAULT 0, UNIQUE(ts, name));
+CREATE TABLE IF NOT EXISTS journal(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, position_id INTEGER, proposal_id TEXT, asset_id TEXT, kind TEXT,
+  reason TEXT, emotion TEXT, plan_followed INTEGER, text TEXT, lesson TEXT);
+CREATE TABLE IF NOT EXISTS research_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kind TEXT, json TEXT);
+CREATE TABLE IF NOT EXISTS notify_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, event_id INTEGER, channel TEXT, ok INTEGER, info TEXT);
+CREATE INDEX IF NOT EXISTS ix_pos ON positions(mode, state);
+CREATE INDEX IF NOT EXISTS ix_prop ON proposals(asset_id, engine_state);
+"""
+
+_local = threading.local()
+_lock = threading.RLock()
+
+
+def conn() -> sqlite3.Connection:
+    c = getattr(_local, "c", None)
+    if c is None or getattr(_local, "path", None) != str(config.DB_PATH):
+        config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(config.DB_PATH, timeout=30, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA foreign_keys=ON")
+        _local.c, _local.path = c, str(config.DB_PATH)
+    return c
+
+
+def init() -> None:
+    with _lock:
+        c = conn()
+        c.executescript(SCHEMA)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(events)")}
+        if "notified" not in cols:  # migration
+            c.execute("ALTER TABLE events ADD COLUMN notified INTEGER DEFAULT 0")
+
+
+def setting(key: str, default=None):
+    r = one("SELECT value FROM settings WHERE key=?", (key,))
+    return json.loads(r["value"]) if r else default
+
+
+def set_setting(key: str, value) -> None:
+    x("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, json.dumps(value)))
+
+
+@contextmanager
+def tx():
+    c = conn()
+    with _lock:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            yield c
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+
+
+def q(sql: str, params=()) -> list[dict]:
+    return [dict(r) for r in conn().execute(sql, params).fetchall()]
+
+
+def one(sql: str, params=()) -> dict | None:
+    r = conn().execute(sql, params).fetchone()
+    return dict(r) if r else None
+
+
+def x(sql: str, params=()) -> int:
+    with _lock:
+        cur = conn().execute(sql, params)
+        return cur.lastrowid
+
+
+def now() -> int:
+    return int(time.time())
+
+
+def dumps(o) -> str:
+    return json.dumps(o, ensure_ascii=False, default=_default)
+
+
+def _default(o):
+    try:
+        import numpy as np
+        import pandas as pd
+        if isinstance(o, (np.integer,)):
+            return int(o)
+        if isinstance(o, (np.floating,)):
+            return None if np.isnan(o) else float(o)
+        if isinstance(o, (np.bool_,)):
+            return bool(o)
+        if isinstance(o, pd.Timestamp):
+            return int(o.timestamp())
+    except ImportError:
+        pass
+    raise TypeError(f"ej serialiserbar: {type(o)}")
+
+
+def event(kind: str, message: str, severity: str = "info", asset_id=None, proposal_id=None,
+          position_id=None, dedupe: str | None = None) -> int | None:
+    """Skriv händelse. `dedupe` hindrar dubbletter (t.ex. samma varning samma dag)."""
+    try:
+        return x("INSERT INTO events(ts,asset_id,proposal_id,position_id,kind,severity,message,dedupe) VALUES(?,?,?,?,?,?,?,?)",
+                 (now(), asset_id, proposal_id, position_id, kind, severity, message, dedupe))
+    except sqlite3.IntegrityError:
+        return None

@@ -1,0 +1,97 @@
+{
+  "risk": {
+    "capital": 100000,
+    "risk_pct": 1.0,
+    "cost_pct": 0.1,
+    "max_age_days": 5
+  },
+  "watchlist": [
+    {
+      "name": "Guld",
+      "yahoo": "GC=F",
+      "stooq": "xauusd",
+      "id": "guld",
+      "group": "Råvaror",
+      "sort": 0
+    },
+    {
+      "name": "Silver",
+      "yahoo": "SI=F",
+      "stooq": "xagusd",
+      "id": "silver",
+      "group": "Råvaror",
+      "sort": 1
+    },
+    {
+      "name": "Nasdaq 100",
+      "yahoo": "^NDX",
+      "stooq": "^ndx",
+      "id": "nasdaq-100",
+      "group": "Index",
+      "sort": 2
+    },
+    {
+      "name": "S&P 500",
+      "yahoo": "^GSPC",
+      "stooq": "^spx",
+      "id": "sp500",
+      "group": "Index",
+      "sort": 3
+    },
+    {
+      "name": "Apple",
+      "yahoo": "AAPL",
+      "stooq": "aapl.us",
+      "id": "apple",
+      "group": "Aktier",
+      "sort": 4
+    },
+    {
+      "name": "Microsoft",
+      "yahoo": "MSFT",
+      "stooq": "msft.us",
+      "id": "microsoft",
+      "group": "Aktier",
+      "sort": 5
+    },
+    {
+      "name": "Nvidia",
+      "yahoo": "NVDA",
+      "stooq": "nvda.us",
+      "id": "nvidia",
+      "group": "Aktier",
+      "sort": 6
+    },
+    {
+      "name": "Alphabet",
+      "yahoo": "GOOGL",
+      "stooq": "googl.us",
+      "id": "alphabet",
+      "group": "Aktier",
+      "sort": 7
+    },
+    {
+      "name": "Amazon",
+      "yahoo": "AMZN",
+      "stooq": "amzn.us",
+      "id": "amazon",
+      "group": "Aktier",
+      "sort": 8
+    },
+    {
+      "name": "Volvo B",
+      "yahoo": "VOLV-B.ST",
+      "id": "volvo-b",
+      "group": "Aktier",
+      "sort": 9
+    },
+    {
+      "name": "Investor B",
+      "yahoo": "INVE-B.ST",
+      "id": "investor-b",
+      "group": "Aktier",
+      "sort": 10
+    }
+  ],
+  "paper": {}
+}

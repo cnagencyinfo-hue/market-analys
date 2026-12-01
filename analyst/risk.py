@@ -1,0 +1,238 @@
+"""Risk: hävstångsmedveten planering, positionsstorlek från maxförlust, förlustgränser, korrelationsspärr.
+
+Allt räknas i PRODUKTENS termer (vad du kan förlora), inte bara i underliggande pris.
+Förenkling som redovisas: förlust vid stop = hävstång × stop-avstånd (en rörelse); gap kan ge större förlust.
+"""
+from __future__ import annotations
+
+import zlib
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+from . import db, events_cal
+from .config import load_config
+
+SE = ZoneInfo("Europe/Stockholm")
+
+
+def _n(x: float) -> str:
+    """Svenskt tusentalsformat (mellanslag)."""
+    return f"{x:,.0f}".replace(",", " ")
+
+LEVS = [1, 2, 3, 5, 7, 10, 15, 20]
+DEFAULTS = {
+    "capital": 100000.0, "max_loss_per_trade": 1000.0, "max_loss_pct_of_stake": 25.0, "max_open_risk": 3000.0,
+    "max_leveraged_exposure": 50000.0, "max_positions": 3, "daily_loss_limit": 2000.0, "weekly_loss_limit": 4000.0,
+    "cooldown_losses": 2, "cooldown_hours": 24, "max_leverage": 5, "corr_threshold": 0.7, "max_correlated_open": 1,
+    "event_blackout_before_h": 12, "event_blackout_after_h": 2, "max_daily_atr_swing_pct": 15.0,
+}
+
+
+def profile() -> dict:
+    return {**DEFAULTS, **db.setting("risk_profile", {})}
+
+
+def save_profile(p: dict) -> dict:
+    cur = profile()
+    for k, v in p.items():
+        if k not in DEFAULTS:
+            raise ValueError(f"okänd inställning {k}")
+        if float(v) < 0:
+            raise ValueError(f"{k} får inte vara negativ")
+        cur[k] = type(DEFAULTS[k])(v)
+    db.set_setting("risk_profile", cur)
+    return cur
+
+
+# --------------------------------------------------------- hävstångstabell
+def _returns(asset_id: str, n: int = 750) -> np.ndarray | None:
+    rows = db.q("SELECT c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT ?", (asset_id, n + 1))
+    if len(rows) < 120:
+        return None
+    c = np.array([r["c"] for r in rows][::-1])
+    return c[1:] / c[:-1] - 1
+
+
+def product_table(asset_id: str, plan: dict, atr: float, horizon_days: int, prof: dict | None = None, rets: np.ndarray | None = None, gap_p5_pct: float | None = None) -> dict:
+    """Utfall i produkten för olika hävstång (daglig ombalansering). Bootstrap visar volatilitetsnötning över horisonten."""
+    prof, cfg = prof or profile(), load_config()["paper"]
+    e, st, t1, t2 = plan["entries"][0]["price"], plan["stop"], plan["t1"], plan["t2"]
+    stop_d, t1_g, t2_g, atr_p = (e - st) / e, (t1 - e) / e, (t2 - e) / e, atr / e
+    rt_cost = (cfg["lev_spread_pct"] + 2 * cfg["slippage_pct"]) / 100          # in+ut
+    rets = rets if rets is not None else _returns(asset_id)
+    H = int(min(max(horizon_days, 3), 40))
+    paths = None
+    if rets is not None:
+        rng = np.random.default_rng(zlib.crc32(asset_id.encode()) ^ 7)
+        r = rets - rets.mean()
+        idx = rng.integers(0, len(r), size=(1500, H))
+        paths = r[idx]
+    rows = []
+    cap = 1 if horizon_days <= 7 else None
+    for L in LEVS:
+        loss_stop = min(1.0, L * stop_d + L * 0 + rt_cost)
+        row = {"lev": L, "loss_at_stop_pct": loss_stop * 100, "gain_t1_pct": (L * t1_g - rt_cost) * 100, "gain_t2_pct": (L * t2_g - rt_cost) * 100,
+               "wipeout_move_pct": 100 / L, "daily_swing_pct": L * atr_p * 100, "stop_beyond_wipeout": L * stop_d >= 1.0,
+               "weekend_gap_loss_pct": (min(1.0, L * abs(gap_p5_pct) / 100) * 100) if gap_p5_pct is not None else None}
+        if paths is not None:
+            cost_d = ((L - 1) * cfg["financing_rate_pct"] + cfg["product_fee_pct"]) / 100 / 365 * 1.4
+            idxp = np.cumprod(np.maximum(0.0, 1 + L * paths) * (1 - cost_d), axis=1)
+            fin = idxp[:, -1]
+            row.update(med_return_pct=(np.median(fin) - 1) * 100, p10_return_pct=(np.quantile(fin, 0.10) - 1) * 100,
+                       p_loss50=float((idxp.min(axis=1) <= 0.5).mean()), underlying_med_pct=(np.median(np.prod(1 + paths, axis=1)) - 1) * 100)
+        reasons = []
+        if L > prof["max_leverage"]:
+            reasons.append(f"över din maxgräns x{prof['max_leverage']}")
+        if row["loss_at_stop_pct"] > prof["max_loss_pct_of_stake"]:
+            reasons.append(f"förlust vid stop {row['loss_at_stop_pct']:.0f}% > {prof['max_loss_pct_of_stake']:.0f}% av insatsen")
+        if row["daily_swing_pct"] > prof["max_daily_atr_swing_pct"]:
+            reasons.append(f"normal dagsrörelse ±{row['daily_swing_pct']:.0f}% i produkten")
+        if row["stop_beyond_wipeout"]:
+            reasons.append("stop ligger bortom totalförlust")
+        if horizon_days > 25 and L > 3:
+            reasons.append("horisont >5 veckor: daglig ombalansering urholkar – max x3")
+        elif horizon_days > 7 and L > 5:
+            reasons.append("horisont >1 vecka: max x5 för dagliga produkter")
+        if row["weekend_gap_loss_pct"] is not None and row["weekend_gap_loss_pct"] > prof["max_loss_pct_of_stake"] * 1.5:
+            reasons.append(f"ett typiskt dåligt helggap (p5) ger −{row['weekend_gap_loss_pct']:.0f}% – stop skyddar inte över helgen")
+        row["ok"], row["reasons"] = (not reasons) or L == 1, reasons
+        rows.append(row)
+    ok = [r["lev"] for r in rows if r["ok"] and r["lev"] > 1]
+    rec = max(ok) if ok else 1
+    note = None
+    if rec == 1:
+        note = "Ingen hävstång uppfyller dina regler för den här planen – överväg vanlig ETF/underliggande eller avstå."
+    return {"asset_id": asset_id, "rows": rows, "recommended": rec, "note": note, "round_trip_cost_pct": rt_cost * 100,
+            "assumptions": "Förlust vid stop = hävstång × stop-avstånd + kostnad (en rörelse; gap kan ge mer). Bootstrap av historiska dagsavkastningar över horisonten."}
+
+
+def size_from_max_loss(max_loss: float, loss_at_stop_pct: float, capital_free: float, prof: dict | None = None, lev: float = 1) -> dict:
+    prof = prof or profile()
+    if loss_at_stop_pct <= 0:
+        raise ValueError("förlust vid stop måste vara > 0")
+    stake = max_loss / (loss_at_stop_pct / 100)
+    capped, why = stake, []
+    if stake > capital_free:
+        capped, why = capital_free, [f"begränsad av ledigt kapital {_n(capital_free)}"]
+    exp_room = prof["max_leveraged_exposure"]
+    if capped * lev > exp_room:
+        capped, why = exp_room / lev, why + [f"begränsad av max hävstångsexponering {_n(exp_room)}"]
+    return {"stake": capped, "uncapped_stake": stake, "max_loss_at_stop": capped * loss_at_stop_pct / 100, "notes": why}
+
+
+# ---------------------------------------------------------- gränser/sperrar
+def realized_events(mode: str) -> list[dict]:
+    """Realiserat resultat per försäljning (genomsnittsmetoden), i tidsordning."""
+    out = []
+    for p in db.q("SELECT id,asset_id FROM positions WHERE mode=?", (mode,)):
+        qty = cost = 0.0
+        for t in db.q("SELECT * FROM trades WHERE position_id=? ORDER BY ts,id", (p["id"],)):
+            if t["side"] == "buy":
+                qty += t["qty"]
+                cost += t["qty"] * t["price"] + t["fees"]
+            else:
+                avg = cost / qty if qty else 0
+                out.append({"ts": t["ts"], "pnl": t["qty"] * t["price"] - t["fees"] - avg * t["qty"], "position_id": p["id"]})
+                cost -= avg * t["qty"]
+                qty -= t["qty"]
+    return sorted(out, key=lambda e: e["ts"])
+
+
+def limits_status(mode: str, now: float | None = None) -> dict:
+    prof, now = profile(), now or datetime.now().timestamp()
+    d = datetime.fromtimestamp(now, SE)
+    day0 = d.replace(hour=0, minute=0, second=0, microsecond=0)
+    week0 = day0 - timedelta(days=d.weekday())
+    ev = realized_events(mode)
+    day_pnl = sum(e["pnl"] for e in ev if e["ts"] >= day0.timestamp())
+    week_pnl = sum(e["pnl"] for e in ev if e["ts"] >= week0.timestamp())
+    # följd av förlorande avslutade positioner
+    closed = db.q("SELECT id,closed_at FROM positions WHERE mode=? AND state='closed' ORDER BY closed_at DESC LIMIT 10", (mode,))
+    pnl_by = {}
+    for e in ev:
+        pnl_by[e["position_id"]] = pnl_by.get(e["position_id"], 0) + e["pnl"]
+    streak, last_loss_ts = 0, None
+    for c in closed:
+        if pnl_by.get(c["id"], 0) < 0:
+            streak += 1
+            last_loss_ts = last_loss_ts or c["closed_at"]
+        else:
+            break
+    halts = []
+    if prof["daily_loss_limit"] and -day_pnl >= prof["daily_loss_limit"]:
+        halts.append(f"Daglig förlustgräns nådd ({_n(-day_pnl)} ≥ {_n(prof['daily_loss_limit'])}). Inga nya affärer idag.")
+    if prof["weekly_loss_limit"] and -week_pnl >= prof["weekly_loss_limit"]:
+        halts.append(f"Veckovis förlustgräns nådd ({_n(-week_pnl)} ≥ {_n(prof['weekly_loss_limit'])}). Inga nya affärer denna vecka.")
+    cooldown_until = None
+    if streak >= prof["cooldown_losses"] and last_loss_ts:
+        cooldown_until = last_loss_ts + prof["cooldown_hours"] * 3600
+        if now < cooldown_until:
+            halts.append(f"Paus efter {streak} förluster i rad – tillbaka {datetime.fromtimestamp(cooldown_until, SE):%Y-%m-%d %H:%M}. Ingen återvinning av förluster.")
+    # öppen risk / exponering
+    from . import positions
+    open_risk = exposure = 0.0
+    n_open = 0
+    for p in db.q("SELECT * FROM positions WHERE mode=? AND state='open'", (mode,)):
+        c = positions._calc(p["id"])
+        ins = db.one("SELECT leverage,type FROM instruments WHERE id=?", (p["instrument_id"],))
+        lev = ins["leverage"] if ins and ins["type"] != "plain" else 1
+        exposure += c["open_cost"] * lev
+        n_open += 1
+        if p["plan_json"]:
+            import json
+            pl = json.loads(p["plan_json"])["plan"]
+            sd = (pl["entries"][0]["price"] - pl["stop"]) / pl["entries"][0]["price"]
+            open_risk += c["open_cost"] * min(1.0, lev * sd)
+        else:
+            open_risk += c["open_cost"]  # okänd plan => anta total förlust (konservativt)
+    return {"mode": mode, "day_pnl": day_pnl, "week_pnl": week_pnl, "loss_streak": streak, "cooldown_until": cooldown_until,
+            "open_risk": open_risk, "exposure": exposure, "n_open": n_open, "halted": bool(halts), "halts": halts, "profile": prof}
+
+
+def correlation(a: str, b: str, n: int = 120) -> float | None:
+    def closes(x):
+        return {r["ts"] // 86400: r["c"] for r in db.q("SELECT ts,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT ?", (x, n + 30))}
+    ca, cb = closes(a), closes(b)
+    days = sorted(set(ca) & set(cb))
+    if len(days) < 60:
+        return None
+    ra = np.diff([ca[d] for d in days]) / np.array([ca[d] for d in days])[:-1]
+    rb = np.diff([cb[d] for d in days]) / np.array([cb[d] for d in days])[:-1]
+    return float(np.corrcoef(ra, rb)[0, 1])
+
+
+def gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, loss_at_stop_pct: float | None = None, now: float | None = None) -> dict:
+    """Får en NY affär göras nu? blocks = hårda regler, warnings = mjuka. Gäller nya affärer, aldrig stängning."""
+    prof, st = profile(), limits_status(mode, now)
+    blocks, warns = list(st["halts"]), []
+    ev = events_cal.blackout(prof, now)
+    if ev:
+        when = f"om {ev['hours_to']:.0f} h" if ev["hours_to"] > 0 else f"för {-ev['hours_to']:.0f} h sedan"
+        blocks.append(f"Stor händelse {when}: {ev['name']}{'' if ev['verified'] else ' (uppskattad tid)'}. Ingen ny entry nära stora nyheter.")
+    if st["n_open"] >= prof["max_positions"]:
+        blocks.append(f"Max antal samtidiga positioner ({prof['max_positions']}) nått.")
+    if lev > prof["max_leverage"]:
+        blocks.append(f"Hävstång x{lev:g} överstiger din gräns x{prof['max_leverage']}.")
+    if loss_at_stop_pct is not None:
+        if loss_at_stop_pct > prof["max_loss_pct_of_stake"]:
+            blocks.append(f"Förlust vid stop {loss_at_stop_pct:.0f}% av insatsen överstiger {prof['max_loss_pct_of_stake']:.0f}%.")
+        if stake:
+            risk = stake * loss_at_stop_pct / 100
+            if risk > prof["max_loss_per_trade"] + 1e-9:
+                blocks.append(f"Maxförlust vid stop {_n(risk)} > din gräns per affär {_n(prof['max_loss_per_trade'])}.")
+            if st["open_risk"] + risk > prof["max_open_risk"] + 1e-9:
+                blocks.append(f"Total öppen risk skulle bli {_n(st['open_risk'] + risk)} > gräns {_n(prof['max_open_risk'])}.")
+    if stake and st["exposure"] + stake * lev > prof["max_leveraged_exposure"] + 1e-9:
+        blocks.append(f"Hävstångsexponering skulle bli {_n(st['exposure'] + stake * lev)} > gräns {_n(prof['max_leveraged_exposure'])}.")
+    for p in db.q("SELECT DISTINCT asset_id FROM positions WHERE mode=? AND state IN ('open','PENDING') AND asset_id<>?", (mode, asset_id)):
+        c = correlation(asset_id, p["asset_id"])
+        if c is not None and c >= prof["corr_threshold"]:
+            n_corr = sum(1 for q in db.q("SELECT DISTINCT asset_id FROM positions WHERE mode=? AND state IN ('open','PENDING')", (mode,))
+                         if q["asset_id"] != asset_id and (correlation(asset_id, q["asset_id"]) or 0) >= prof["corr_threshold"])
+            if n_corr >= prof["max_correlated_open"]:
+                blocks.append(f"Korrelerad med öppen position i {p['asset_id']} (korrelation {c:.2f}) – samma satsning två gånger.")
+                break
+            warns.append(f"Korrelerad med {p['asset_id']} ({c:.2f}).")
+    return {"allowed": not blocks, "blocks": blocks, "warnings": warns, "status": st}

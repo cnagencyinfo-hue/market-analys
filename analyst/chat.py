@@ -1,0 +1,183 @@
+"""AI-trading-chat. Får bara arbeta med verifierad data ur databasen/analysmotorn.
+
+Två lägen:
+  - LLM (om ANTHROPIC_API_KEY finns): modellen får ett strikt JSON-underlag och får bara referera till nivåer som finns där.
+  - Regelbaserat (utan nyckel): deterministiska svar byggda av samma underlag. Det anges tydligt i varje svar.
+Nivåreferenser skrivs [[id]] (t.ex. [[support_1]], [[stop]]) och markeras i charten.
+"""
+from __future__ import annotations
+
+import json
+import re
+import urllib.request
+
+from . import db, events_cal, positions, proposals, research, risk
+from .config import env
+
+REF = re.compile(r"\[\[([a-z0-9_]+)\]\]")
+SYSTEM = """Du är AI-analytikern i ett lokalt trading-dashboard. Regler:
+- Använd ENDAST siffror och nivåer som finns i UNDERLAG (JSON). Hitta aldrig på kurser, nivåer, sannolikheter eller nyheter.
+- Hänvisa till nivåer i charten med [[id]] där id finns i drawings (t.ex. [[support_1]], [[stop]], [[t1]]). Ange även priset.
+- Sannolikheter får bara komma från fälten forecast.probabilities (bootstrap-modell) och backtest (historik); säg att de är modellbaserade och osäkra.
+- Fundamenta, makro och nyheter är INTE verifierade av systemet – säg det om frågan rör dem.
+- Du lägger inga order och ändrar inga positioner. Det här är inte finansiell rådgivning; var kortfattad och konkret på svenska.
+- Om underlag saknas (ingen data/analys): säg det rakt ut."""
+
+
+def context(md, asset_id: str | None) -> dict:
+    assets = []
+    for a in db.q("SELECT id,name,grp FROM assets WHERE active=1 ORDER BY sort"):
+        an = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (a["id"],))
+        if not an:
+            assets.append({"id": a["id"], "name": a["name"], "analysis": None})
+            continue
+        j = json.loads(an["json"])
+        if not j.get("ok"):
+            assets.append({"id": a["id"], "name": a["name"], "analysis": None})
+            continue
+        pl = j["plan"]
+        assets.append({"id": a["id"], "name": a["name"], "status": j["status"], "score": j["score"], "close": j["close"], "rsi": j["rsi"],
+                       "uptrend": j["uptrend"], "downtrend": j["downtrend"], "pct_from_sma200": (j["close"] / j["sma200"] - 1) * 100,
+                       "rr_net": pl["rr_net"], "entry": pl["entries"][0]["price"], "stop": pl["stop"], "t1": pl["t1"], "t2": pl["t2"], "basis": j["analysis_basis"]})
+    ctx = {"assets_overview": assets, "active_proposals": [], "open_positions": []}
+    for p in proposals.listing(("NY", "BEVAKAS", "PAPER", "VERKLIG")):
+        if p["engine_state"] == "AKTIV":
+            ctx["active_proposals"].append({"id": p["id"], "asset_id": p["asset_id"], "user_state": p["user_state"], "status": p["status"], "versions": len(p["versions"]),
+                                            "last_change": p["versions"][-1]["reason"] if p["versions"] else None})
+    for r in db.q("SELECT id FROM positions WHERE state='open'"):
+        v = positions.position_view(md, r["id"], with_analysis=False)
+        ctx["open_positions"].append({"id": v["id"], "mode": v["mode"], "asset_id": v["asset_id"], "instrument": v["instrument"]["name"],
+                                      "unrealized": v.get("unrealized"), "price_status": v["price"]["status"] if v.get("price") else None})
+    rs = research.latest()
+    ctx["evidence"] = ({"verdict": rs["verdict"], "text": rs["verdict_text"], "n_oos": rs["n_oos"], "avg_R": rs.get("avg_R"),
+                        "p_value": rs.get("p_value"), "product": rs.get("product")} if rs else None)
+    ctx["risk"] = {"profile": risk.profile(), "real_halts": risk.limits_status("real")["halts"], "paper_halts": risk.limits_status("paper")["halts"]}
+    ctx["calendar"] = [{"name": e["name"], "hours_to": round(e["hours_to"], 1), "verified": bool(e["verified"])} for e in events_cal.upcoming(24 * 7)[:5]]
+    if asset_id:
+        an = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (asset_id,))
+        if an:
+            j = json.loads(an["json"])
+            if j.get("ok"):
+                fc = j["forecast"]
+                ctx["selected"] = {"asset_id": asset_id, "analysis": {k: j.get(k) for k in ("status", "score", "close", "atr", "rsi", "sma50", "sma200", "uptrend", "downtrend",
+                                   "reasons", "against", "plan", "supports", "resistances", "backtest", "analysis_basis", "strategy", "ctx")},
+                                   "drawings": [{k: d.get(k) for k in ("id", "kind", "label", "price", "p1", "p2")} for d in j["drawings"]],
+                                   "forecast": {"probabilities": fc.get("probabilities"), "confirm": fc.get("confirm"), "invalidate": fc.get("invalidate"),
+                                                "horizon_bars": fc.get("horizon_bars"), "method": fc.get("method")}}
+    return ctx
+
+
+def _fmt(x):
+    return f"{x:,.2f}".replace(",", " ")
+
+
+def rule_based(question: str, ctx: dict, asset_id: str | None) -> tuple[str, list[str]]:
+    ql = question.lower()
+    sel = ctx.get("selected")
+    refs: list[str] = []
+    ov = [a for a in ctx["assets_overview"] if a.get("status")]
+    if any(k in ql for k in ("bevis", "fördel", "edge", "fungerar strategin")):
+        ev = ctx.get("evidence")
+        if not ev:
+            return "Inget bevistest har körts ännu (fliken Bevis → Kör test). Tills dess finns ingen dokumenterad fördel.", []
+        return f"Senaste walk-forward-test: {ev['verdict']} – {ev['text']}", []
+    if any(k in ql for k in ("kalender", " fed", "cpi", "nyhet", "händelse")):
+        cal = ctx.get("calendar") or []
+        if not cal:
+            return "Inga stora händelser i kalendern närmaste veckan (kontrollera att kalendern är uppdaterad).", []
+        return "Kommande stora händelser: " + "; ".join(f"{c['name']} om {c['hours_to']:.0f} h{'' if c['verified'] else ' (uppskattad)'}" for c in cal), []
+    if any(k in ql for k in ("spärr", "sperr", "förlustgräns", "regler", "paus")):
+        h = ctx["risk"]["real_halts"] + ctx["risk"]["paper_halts"]
+        return (("Aktiva spärrar: " + " | ".join(h)) if h else "Inga aktiva spärrar. Dina gränser finns under fliken Risk."), []
+    if any(k in ql for k in ("gap", "helg", "måndag", "fredag", "igår", "föregående", "öppning")) and sel and sel["analysis"].get("ctx"):
+        cx, A0 = sel["analysis"]["ctx"], sel["analysis"]
+        ng = cx["next_gap"]
+        t = f"Senaste stängning: {cx['close_type']} (CLV {cx['today_clv']:+.2f})."
+        if ng.get("bucket_mean_pct") is not None:
+            t += f" Efter {cx['close_type']} stängning har nästa öppning historiskt gappat {ng['bucket_mean_pct']:+.2f}% i snitt (n={ng['bucket_n']})."
+        if ng.get("weekend_p5_pct") is not None:
+            t += f" Efter helg gappar 5 % av öppningar mer än {ng['weekend_p5_pct']:.2f}% nedåt (n={ng['weekend_n']})."
+        g = A0["plan"].get("gap") or {}
+        if g.get("p_gap_through_stop_all") is not None:
+            t += f" {g['p_gap_through_stop_all'] * 100:.1f}% av alla öppningar har gappat förbi stop-avståndet ({g['stop_dist_pct']:.2f}%)."
+        return t + (" Idag är fredag – stop skyddar inte över helgen." if cx["next_is_weekend"] else ""), []
+    if any(k in ql for k in ("bäst risk", "risk/reward", "bäst r/r", "bästa risk")):
+        cand = sorted([a for a in ov if a["status"] in ("MÖJLIG ENTRY", "BEVAKA")], key=lambda a: -a["rr_net"])
+        if not cand:
+            return "Ingen tillgång har just nu ett aktivt förslag (BEVAKA/MÖJLIG ENTRY). Bästa netto-R/R bland övriga är inte relevant eftersom signalerna inte är bekräftade.", []
+        t = "; ".join(f"{a['name']}: netto-R/R {a['rr_net']:.1f} ({a['status']}, styrka {a['score']:.0f})" for a in cand[:3])
+        return f"Bäst risk/reward bland aktiva förslag – {t}. Jämför även osäkerheter i respektive förslag; R/R säger inget om sannolikheten.", []
+    if any(k in ql for k in ("starkare trend", "jämför", "trend")) and len(ov) > 1:
+        named = [a for a in ov if a["name"].lower() in ql]
+        sets = named if len(named) >= 2 else ov
+        sets = sorted(sets, key=lambda a: -a["pct_from_sma200"])
+        t = "; ".join(f"{a['name']}: {a['pct_from_sma200']:+.1f}% från SMA200, RSI {a['rsi']:.0f}, {'upptrend' if a['uptrend'] else 'nedtrend' if a['downtrend'] else 'blandad'}" for a in sets[:5])
+        return f"Trendstyrka (avstånd till SMA200, högst först): {t}.", []
+    if not sel:
+        return ("Välj en tillgång i listan så svarar jag utifrån dess analys. " +
+                ("Jag har analys för: " + ", ".join(a["name"] for a in ov) + "." if ov else "Det finns ännu ingen färdig analys (data saknas eller beräknas)."), [])
+    A, D = sel["analysis"], {d["id"]: d for d in sel["drawings"]}
+    name = next((a["name"] for a in ctx["assets_overview"] if a["id"] == sel["asset_id"]), sel["asset_id"])
+    plan = A["plan"]
+    active = A["status"] in ("MÖJLIG ENTRY", "BEVAKA")
+    if any(k in ql for k in ("varför", "intressant")):
+        why = " ".join(f"{n}: {t}" for n, _, t in A["reasons"]) or "Inga starka skäl."
+        sup = ", ".join(f"{_fmt(d['price'])} [[{i}]]" for i, d in D.items() if i.startswith("support"))
+        refs = [i for i in D if i.startswith("support")]
+        return (f"{name} är {A['status']} (styrka {A['score']:.0f}/100, heuristisk). Skäl: {why} Stöd i charten: {sup or 'inga'}. "
+                f"Motargument: {' '.join(A['against'][:3])}"), refs
+    if any(k in ql for k in ("väntar", "bekräft", "innan")):
+        conf = sel["forecast"].get("confirm") or []
+        if not active:
+            return f"{name}: ingen aktiv setup (status {A['status']}). Jag väntar på att läget förbättras – t.ex. återtest av stöd ({_fmt(A['supports'][0][0]) if A['supports'] else 'saknas'}) med momentumbekräftelse.", ["support_1"] if "support_1" in D else []
+        t = "; ".join(f"{c['label']} {_fmt(c['price'])} [[{c['id']}]]" for c in conf)
+        refs = [c["id"] for c in conf]
+        return f"{name}: för att bekräfta entry krävs – {t or 'ingen specifik bekräftelsenivå (signalen är redan bekräftad)'}. Entry-zon [[entry_zone]]; stop [[stop]] {_fmt(plan['stop'])}.", refs + ["entry_zone", "stop"]
+    if any(k in ql for k in ("ta hem", "vinst", "exit", "sälja")):
+        if not active:
+            return f"{name}: ingen aktiv plan att ta hem vinst på.", []
+        return (f"Plan för {name}: Target 1 [[t1]] {_fmt(plan['t1'])} ({plan['t1_src']}), Target 2 [[t2]] {_fmt(plan['t2'])}. Vanlig regel: ta delvinst vid T1 och flytta stop mot entry; "
+                "stäng om stop [[stop]] bryts. Överköpt RSI (>70) nära målet är en extra varningssignal."), ["t1", "t2", "stop"]
+    if any(k in ql for k in ("ändra", "ogiltig", "invalid", "fel")):
+        inv = sel["forecast"].get("invalidate") or []
+        t = "; ".join(f"{c['label']} {_fmt(c['price'])} [[{c['id']}]]" for c in inv)
+        return f"Analysen av {name} ändras/ogiltigförklaras vid: {t or 'ingen aktiv plan'}. Även ny trendförsvagning (pris under SMA200 {_fmt(A['sma200'])}) eller förändrat marknadsläge.", [c["id"] for c in inv]
+    # standardsvar
+    pr = sel["forecast"].get("probabilities")
+    pt = (f" Modellbaserad (bootstrap, osäker) sannolikhet att Target 1 nås före stop: {pr['t1_first']:.0%}; stop först: {pr['stop_first']:.0%}." if pr else "")
+    lv = (f" Entry-zon [[entry_zone]], stop [[stop]] {_fmt(plan['stop'])}, T1 [[t1]] {_fmt(plan['t1'])}, T2 [[t2]] {_fmt(plan['t2'])}, netto-R/R {plan['rr_net']:.1f}." if active else "")
+    return f"{name}: status {A['status']}, styrka {A['score']:.0f}/100, RSI {A['rsi']:.0f}.{lv}{pt}", (["entry_zone", "stop", "t1", "t2"] if active else [])
+
+
+def ask_llm(question: str, ctx: dict, history: list[dict]) -> str:
+    key = env("ANTHROPIC_API_KEY")
+    body = {"model": env("ANALYST_CHAT_MODEL", "claude-sonnet-5-5"), "max_tokens": 900, "system": SYSTEM + "\n\nUNDERLAG:\n" + json.dumps(ctx, ensure_ascii=False, default=str),
+            "messages": [*history[-8:], {"role": "user", "content": question}]}
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=json.dumps(body).encode(),
+                                 headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+    return "".join(b.get("text", "") for b in r.get("content", []))
+
+
+def answer(md, question: str, asset_id: str | None) -> dict:
+    ctx = context(md, asset_id)
+    hist = [{"role": r["role"], "content": r["content"]} for r in db.q("SELECT role,content FROM chat ORDER BY id DESC LIMIT 8")][::-1]
+    mode, err = "regelbaserad", None
+    if env("ANTHROPIC_API_KEY"):
+        try:
+            text = ask_llm(question, ctx, hist)
+            mode = "LLM"
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"
+            text, _ = rule_based(question, ctx, asset_id)
+    else:
+        text, _ = rule_based(question, ctx, asset_id)
+    valid = {d["id"] for d in (ctx.get("selected") or {}).get("drawings", [])}
+    refs = [r for r in dict.fromkeys(REF.findall(text)) if r in valid]
+    note = {"regelbaserad": "Regelbaserat svar från analysmotorns data (ingen språkmodell ansluten – sätt ANTHROPIC_API_KEY i .env för fri dialog).",
+            "LLM": "Språkmodell har skrivit svaret utifrån verifierat underlag; kontrollera nivåerna i charten."}[mode]
+    if err:
+        note += f" (LLM-anrop misslyckades: {err})"
+    db.x("INSERT INTO chat(ts,asset_id,role,content,refs,mode) VALUES(?,?,?,?,?,?)", (db.now(), asset_id, "user", question, None, None))
+    db.x("INSERT INTO chat(ts,asset_id,role,content,refs,mode) VALUES(?,?,?,?,?,?)", (db.now(), asset_id, "assistant", text, json.dumps(refs), mode))
+    return {"text": text, "refs": refs, "mode": mode, "note": note, "asset_id": asset_id}

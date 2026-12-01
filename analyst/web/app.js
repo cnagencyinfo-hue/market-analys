@@ -1,0 +1,596 @@
+/* Trading Command Center – frontend. Ingen build, inga externa anrop. Allt som ritas bär asset_id och
+   kasseras om det inte matchar aktiv tillgång (analyser/ritningar blandas aldrig mellan tillgångar). */
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (x, d = 2) => x == null || isNaN(x) ? '–' : Number(x).toLocaleString('sv-SE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = x => x == null ? '–' : (x >= 0 ? '+' : '') + fmt(x, 2) + '%';
+const dt = ts => ts ? new Date(ts * 1000).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }) : '–';
+const ago = s => s == null ? '–' : s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' d';
+const TFS = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '1d': '1D', '1wk': '1V' };
+const CLS = s => s === 'MÖJLIG ENTRY' ? 'ENTRY' : s === 'BEVAKA' ? 'WATCH' : s === 'KÖP INTE' ? 'NOBUY' : 'WAIT';
+
+const S = {
+  assetId: localStorage.getItem('cc.asset') || null, tf: localStorage.getItem('cc.tf') || '1d',
+  overview: null, analysis: null, bars: null, layers: { levels: true, plan: true, trend: true, scen: true },
+  rightTab: 'props', detailTab: 'analysis', reqSeq: 0, sel: null,
+};
+const G = { chart: null, candle: null, vol: null, lines: new Map(), series: [], zones: [], lastBarTime: null, futureTimes: [], cone: null, hi: null };
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, { method: opt.method || 'GET', headers: { 'X-Requested-With': 'cc', 'Content-Type': 'application/json' },
+    body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch (e) { } throw new Error(typeof m === 'string' ? m : JSON.stringify(m)); }
+  return r.json();
+}
+
+/* ------------------------------------------------------------------ chart */
+function initChart() {
+  const el = $('#chart');
+  G.chart = LightweightCharts.createChart(el, {
+    layout: { background: { color: '#080c13' }, textColor: '#8ea0ba', fontFamily: 'Inter, system-ui, sans-serif' },
+    grid: { vertLines: { color: '#0f1724' }, horzLines: { color: '#0f1724' } },
+    crosshair: { mode: 0 }, rightPriceScale: { borderColor: '#1c2738', scaleMargins: { top: 0.08, bottom: 0.2 } },
+    timeScale: { borderColor: '#1c2738', timeVisible: true, secondsVisible: false, rightOffset: 14 },
+    localization: { locale: 'sv-SE' }, autoSize: true,
+  });
+  G.candle = G.chart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
+  G.vol = G.chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false });
+  G.chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+  requestAnimationFrame(overlayLoop);
+}
+
+function clearDrawings() {
+  for (const l of G.lines.values()) { try { G.candle.removePriceLine(l.line); } catch (e) { } }
+  G.lines.clear();
+  for (const s of G.series) { try { G.chart.removeSeries(s); } catch (e) { } }
+  G.series = []; G.zones = []; G.cone = null; G.futureTimes = []; G.events = [];
+  $('#legend').innerHTML = '';
+}
+
+const LS = { solid: 0, dotted: 1, dashed: 2, large: 3 };
+function renderDrawings() {
+  clearDrawings();
+  const a = S.analysis;
+  if (!a || !a.ok || a.asset_id !== S.assetId) return;          // aldrig rita en annan tillgångs analys
+  const L = S.layers, leg = [];
+  const okAsset = d => d.asset_id === S.assetId;
+  for (const d of (a.drawings || [])) {
+    if (!okAsset(d)) continue;
+    const planKind = ['entry', 'stop', 'target', 'breakout', 'confirm'].includes(d.kind);
+    if (d.type === 'hline') {
+      if (planKind ? !L.plan : !L.levels) continue;
+      const line = G.candle.createPriceLine({ price: d.price, color: d.color, lineWidth: d.width || 1, lineStyle: LS[d.style] ?? 0, axisLabelVisible: true, title: d.label });
+      G.lines.set(d.id, { line, d });
+    } else if (d.type === 'zone') {
+      if (!L.plan) continue; G.zones.push(d);
+    } else if (d.type === 'trend') {
+      if (!L.trend) continue;
+      const s = G.chart.addLineSeries({ color: d.color, lineWidth: d.width || 1, lineStyle: LS[d.style] ?? 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, title: '' });
+      s.setData(d.points.map(p => ({ time: p.t, value: p.p })).sort((x, y) => x.time - y.time));
+      G.series.push(s); G.lines.set(d.id, { series: s, d });
+    }
+  }
+  // positioner (användarens egna planer) – ritas som egen, tydlig linje
+  for (const p of (a.positions || [])) {
+    if (p.asset_id !== S.assetId || !p.plan || p.state !== 'open') continue;
+    const pl = p.plan.plan, tag = (p.mode === 'paper' ? 'Paper' : 'Verklig') + ' #' + p.id;
+    for (const [k, price, col] of [['stop', pl.stop, '#ff5c6c'], ['t1', pl.t1, '#2ecc8f']]) {
+      const line = G.candle.createPriceLine({ price, color: col, lineWidth: 2, lineStyle: 3, axisLabelVisible: true, title: `${tag} ${k === 'stop' ? 'stop' : 'mål 1'}` });
+      G.lines.set(`pos${p.id}_${k}`, { line, d: { label: tag, price } });
+    }
+    if (p.underlying_entry) { const line = G.candle.createPriceLine({ price: p.underlying_entry, color: '#4f9dff', lineWidth: 2, lineStyle: 3, axisLabelVisible: true, title: `${tag} entry` }); G.lines.set(`pos${p.id}_e`, { line, d: { label: tag, price: p.underlying_entry } }); }
+  }
+  // kommande stora händelser: vertikala linjer (tidspunkter läggs som whitespace så tidsaxeln känner dem)
+  G.events = (a.upcoming_events || []).filter(e => e.hours_to < 24 * 10 && e.hours_to > -6);
+  if (G.events.length && S.tf === '1d') {
+    const ws = G.chart.addLineSeries({ color: 'rgba(0,0,0,0)', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    ws.setData(G.events.map(e => ({ time: Math.floor(e.ts) })).sort((x, y) => x.time - y.time)); G.series.push(ws);
+  }
+  // prognos: endast i dagsvy (analysen bygger på dagsbarer)
+  const f = a.forecast;
+  if (L.scen && f && f.available && f.asset_id === S.assetId && S.tf === '1d') {
+    G.futureTimes = f.times;
+    const mk = (pts, color, style, w, title) => { const s = G.chart.addLineSeries({ color, lineWidth: w, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, title }); s.setData(pts); G.series.push(s); return s; };
+    const base = { time: f.base_ts, value: f.base_price };
+    // whitespace-punkter så tidsaxeln sträcks ut även utan egna datapunkter
+    mk([base, ...f.times.map((t, i) => ({ time: t, value: f.cone.p50[i] }))], 'rgba(140,160,190,.55)', 1, 1, '');
+    mk([base, ...f.times.map((t, i) => ({ time: t, value: f.cone.p10[i] }))], 'rgba(140,160,190,.25)', 1, 1, '');
+    mk([base, ...f.times.map((t, i) => ({ time: t, value: f.cone.p90[i] }))], 'rgba(140,160,190,.25)', 1, 1, '');
+    G.cone = { base, f };
+    for (const sc of f.scenarios) {
+      mk(sc.points.map(p => ({ time: p.t, value: p.p })), sc.color, 2, 2, '');
+      leg.push(`<div><i style="border-color:${sc.color};border-top-style:dashed"></i>${esc(sc.label)} <b>${sc.probability != null ? '(modell ' + Math.round(sc.probability * 100) + '%)' : ''}</b></div>`);
+    }
+    leg.push(`<div><i style="border-color:#8ca0be;border-top-style:dotted"></i>Osäkerhetsintervall 10–90 % (bootstrap)</div>`);
+    leg.push(`<div style="color:#f0a24a">Sannolikhetsbaserade scenarier – inte säkra prisprognoser</div>`);
+  }
+  if (a.status === 'MÖJLIG ENTRY' || a.status === 'BEVAKA') {
+    leg.unshift(`<div><i style="border-color:#4f9dff"></i>Entry-zon <i style="border-color:#ff5c6c;margin-left:8px"></i>Stop <i style="border-color:#2ecc8f;margin-left:8px"></i>Mål</div>`);
+  }
+  $('#legend').innerHTML = leg.join('');
+  G.chart.timeScale().applyOptions({ rightOffset: G.cone ? 40 : 14 });
+}
+
+/* Canvas-lager för zoner och konfidenskon: räknas om från chartens koordinater varje gång vyn ändras. */
+let lastSig = '';
+function overlayLoop() {
+  const cv = $('#overlay'), wrap = $('#chartWrap');
+  const w = wrap.clientWidth, h = wrap.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; lastSig = ''; }
+  let sig = [w, h, JSON.stringify(G.chart.timeScale().getVisibleLogicalRange())];
+  const a = S.analysis;
+  const refs = [];
+  if (a && a.ok && a.plan) for (const k of [a.plan.stop, a.plan.t1, a.plan.entries?.[0]?.price]) refs.push(G.candle.priceToCoordinate(k));
+  sig.push(refs.join(','), G.zones.length, G.cone ? 1 : 0, (G.events || []).length);
+  sig = sig.join('|');
+  if (sig !== lastSig) { lastSig = sig; drawOverlay(cv.getContext('2d'), w, h, dpr); }
+  requestAnimationFrame(overlayLoop);
+}
+function drawOverlay(ctx, w, h, dpr) {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  const a = S.analysis; if (!a || !a.ok || a.asset_id !== S.assetId) return;
+  const ts = G.chart.timeScale(), y = p => G.candle.priceToCoordinate(p);
+  const xLast = G.lastBarTime != null ? ts.timeToCoordinate(G.lastBarTime) : null;
+  const x0 = xLast == null ? 0 : Math.max(0, xLast), x1 = w - 60;
+  if (G.events && G.events.length && S.tf === '1d') {
+    ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(255,209,102,.8)'; ctx.fillStyle = '#ffd166'; ctx.font = '10.5px Inter,sans-serif';
+    for (const e of G.events) { const x = ts.timeToCoordinate(Math.floor(e.ts)); if (x == null) continue; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); ctx.save(); ctx.translate(x - 4, 70); ctx.rotate(-Math.PI / 2); ctx.fillText('⚠ ' + e.name + (e.verified ? '' : ' (uppsk.)'), 0, 0); ctx.restore(); }
+    ctx.restore();
+  }
+  const z = G.zones.find(d => d.id === 'entry_zone');
+  if (z && S.layers.plan) {
+    const stop = a.plan.stop, t1 = a.plan.t1, mid = (z.p1 + z.p2) / 2;
+    const yS = y(stop), yT = y(t1), yM = y(mid);
+    if (yS != null && yM != null) { ctx.fillStyle = 'rgba(255,92,108,.07)'; ctx.fillRect(x0, Math.min(yS, yM), x1 - x0, Math.abs(yS - yM)); }
+    if (yT != null && yM != null) { ctx.fillStyle = 'rgba(46,204,143,.07)'; ctx.fillRect(x0, Math.min(yT, yM), x1 - x0, Math.abs(yT - yM)); }
+    const y1 = y(z.p1), y2 = y(z.p2);
+    if (y1 != null && y2 != null) {
+      ctx.fillStyle = 'rgba(79,157,255,.22)'; ctx.fillRect(x0, Math.min(y1, y2), x1 - x0, Math.abs(y1 - y2));
+      ctx.strokeStyle = 'rgba(79,157,255,.8)'; ctx.lineWidth = 1; ctx.strokeRect(x0 + .5, Math.min(y1, y2) + .5, x1 - x0, Math.abs(y1 - y2));
+      ctx.fillStyle = '#8fc0ff'; ctx.font = '11px Inter,sans-serif'; ctx.fillText('ENTRY-ZON', x0 + 6, Math.min(y1, y2) - 4);
+    }
+  }
+  if (G.cone) {
+    const { base, f } = G.cone, pts = [];
+    const xb = ts.timeToCoordinate(base.time), yb = y(base.value);
+    const up = [], dn = [];
+    f.times.forEach((t, i) => { const x = ts.timeToCoordinate(t); const a1 = y(f.cone.p90[i]), b1 = y(f.cone.p10[i]); if (x != null && a1 != null && b1 != null) { up.push([x, a1]); dn.push([x, b1]); } });
+    if (xb != null && yb != null && up.length) {
+      ctx.beginPath(); ctx.moveTo(xb, yb); up.forEach(p => ctx.lineTo(p[0], p[1])); dn.reverse().forEach(p => ctx.lineTo(p[0], p[1])); ctx.closePath();
+      ctx.fillStyle = 'rgba(140,160,190,.10)'; ctx.fill();
+    }
+  }
+}
+function highlight(ids) {
+  clearTimeout(G.hi);
+  const saved = [];
+  for (const id of ids) {
+    const e = G.lines.get(id);
+    if (e && e.line) { saved.push([e.line, e.d]); e.line.applyOptions({ lineWidth: 4 }); }
+    if (e && e.series) { saved.push([e.series, e.d]); e.series.applyOptions({ lineWidth: 4 }); }
+  }
+  G.hi = setTimeout(() => { saved.forEach(([l, d]) => l.applyOptions({ lineWidth: d.width || 1 })); }, 4500);
+  const first = ids.map(i => G.lines.get(i)).find(e => e && e.d && e.d.price);
+  if (first) toast('Markerat i charten: ' + ids.join(', '));
+}
+function toast(t) { const m = $('#chartMsg'); const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'position:absolute;right:70px;top:8px;background:#13203a;border:1px solid #1c2738;padding:4px 9px;border-radius:6px;font-size:11px;z-index:6'; $('#chartWrap').appendChild(d); setTimeout(() => d.remove(), 2500); }
+
+/* ---------------------------------------------------------------- data */
+async function loadBars(force = false) {
+  const my = ++S.reqSeq, id = S.assetId, tf = S.tf;
+  let r;
+  try { r = await api(`/api/asset/${id}/bars?tf=${tf}${force ? '&force=true' : ''}`); }
+  catch (e) { showMsg('Kunde inte läsa data: ' + e.message); return; }
+  if (my !== S.reqSeq || r.asset_id !== S.assetId || r.tf !== S.tf) return;   // gammalt svar – kasta
+  S.bars = r;
+  if (!r.bars.length) { showMsg(`Ingen verifierad data för ${esc(id)} (${esc(r.freshness.label)}). ${(r.freshness.errors || []).map(esc).join('; ')}<br>Systemet visar aldrig påhittad data.`); G.candle.setData([]); G.vol.setData([]); renderHead(); return; }
+  showMsg(null);
+  const seen = new Set(), cs = [], vs = [];
+  for (const b of r.bars) { if (seen.has(b.ts)) continue; seen.add(b.ts); cs.push({ time: b.ts, open: b.o, high: b.h, low: b.l, close: b.c }); vs.push({ time: b.ts, value: b.v, color: b.c >= b.o ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)' }); }
+  const prevLen = G._len || 0, same = G._key === id + tf;
+  if (same && cs.length === prevLen && prevLen) { G.candle.update(cs[cs.length - 1]); G.vol.update(vs[vs.length - 1]); }
+  else { G.candle.setData(cs); G.vol.setData(vs); if (!same) G.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, cs.length - 150), to: cs.length + 32 }); }
+  G._len = cs.length; G._key = id + tf; G.lastBarTime = cs[cs.length - 1].time;
+  renderHead();
+}
+function showMsg(html) { const m = $('#chartMsg'); if (html) { m.innerHTML = html; m.style.display = 'flex'; } else m.style.display = 'none'; }
+
+async function loadAnalysis(refresh = false) {
+  const my = S.reqSeq, id = S.assetId;
+  try {
+    const a = await api(`/api/asset/${id}/analysis${refresh ? '?refresh=true' : ''}`);
+    if (id !== S.assetId) return;                                          // användaren har bytt tillgång
+    const changed = !S.analysis || S.analysis.plan_hash !== a.plan_hash || S.analysis.asset_id !== a.asset_id || (a.positions || []).length !== (S.analysis.positions || []).length;
+    S.analysis = a; renderDetail();
+    if (changed || refresh) renderDrawings();
+    renderHead();
+  } catch (e) { S.analysis = { ok: false, asset_id: id, error: e.message }; renderDetail(); }
+}
+
+function selectAsset(id) {
+  if (id === S.assetId && S.analysis) return;
+  S.assetId = id; localStorage.setItem('cc.asset', id);
+  S.analysis = null; S.bars = null; G._key = null; clearDrawings(); G.candle.setData([]); G.vol.setData([]);   // rensa allt tidigare asset
+  $('#detailBody').innerHTML = '<div class="mut">Laddar analys…</div>';
+  renderAssets(); renderHead(); renderChatChips();
+  loadBars().then(() => loadAnalysis()); renderRight();
+}
+function setTf(tf) { S.tf = tf; localStorage.setItem('cc.tf', tf); G._key = null; renderTfs(); loadBars().then(renderDrawings); }
+
+/* ---------------------------------------------------------------- UI */
+function renderTfs() {
+  $('#tfs').innerHTML = Object.entries(TFS).map(([k, v]) => `<button data-tf="${k}" class="${S.tf === k ? 'on' : ''}">${v}</button>`).join('');
+  $('#tfs').querySelectorAll('button').forEach(b => b.onclick = () => setTf(b.dataset.tf));
+}
+function freshBadge(fr) { if (!fr) return ''; return `<span class="fresh ${fr.state}" title="${esc(fr.note || '')}">● ${esc(fr.label)} · ${ago(fr.age_s)} sedan · ${esc(fr.source || '')}</span>`; }
+function renderHead() {
+  const a = S.overview?.assets.find(x => x.id === S.assetId);
+  $('#chName').textContent = a ? a.name : '–';
+  const last = S.bars?.bars?.length ? S.bars.bars[S.bars.bars.length - 1] : null;
+  const price = a?.price ?? last?.c;
+  $('#chPrice').textContent = price != null ? fmt(price) + (a?.currency ? ' ' + a.currency : '') : '–';
+  const c = $('#chChg'); c.textContent = a?.change_pct != null ? pct(a.change_pct) : ''; c.className = 'chg ' + ((a?.change_pct ?? 0) >= 0 ? 'up' : 'dn');
+  const fr = S.bars?.freshness || a?.freshness;
+  $('#chFresh').outerHTML = `<span id="chFresh">${freshBadge(fr)}${S.bars?.partial_last ? ' <span class="fresh">pågående bar</span>' : ''}</span>`;
+}
+function renderTicker() {
+  const o = S.overview; if (!o) return;
+  $('#ticker').innerHTML = o.assets.filter(a => ['Index', 'Råvaror'].includes(a.group)).map(a =>
+    `<span class="tk" data-id="${a.id}"><span class="dot ${a.freshness.state}" title="${esc(a.freshness.label)}"></span><span class="n">${esc(a.name)}</span><b>${fmt(a.price)}</b><span class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'}">${pct(a.change_pct)}</span></span>`).join('');
+  $('#ticker').querySelectorAll('.tk').forEach(e => e.onclick = () => selectAsset(e.dataset.id));
+  const pv = o.providers; const parts = Object.entries(pv).map(([k, v]) => `${k}: ${v.err_at && (!v.ok_at || v.err_at > v.ok_at) ? '✗' : '✓'}`);
+  const bad = Object.values(pv).some(v => v.err_at && (!v.ok_at || v.err_at > v.ok_at));
+  $('#providers').textContent = 'Källor ' + (parts.join(' · ') || '–'); $('#providers').className = 'pill ' + (bad ? 'bad' : 'ok');
+  $('#providers').title = Object.entries(pv).map(([k, v]) => `${k}: ${v.err || 'ok'}`).join('\n');
+  $('#aimode').textContent = 'AI: ' + o.ai_mode; $('#chatMode').textContent = o.ai_mode;
+  $('#bellCount').textContent = o.alerts_unack;
+  const ev = o.evidence, pe = $('#evid');
+  if (!ev) { pe.textContent = 'Bevis: ej testat'; pe.className = 'pill evidwarn'; pe.title = 'Kör bevistestet under fliken Bevis'; }
+  else { pe.textContent = 'Bevis: ' + ({ PRELIMINÄRT_OK: 'preliminärt OK', EJ_BEVISAD: 'EJ BEVISAD', OTILLRÄCKLIGT: 'otillräckligt underlag' }[ev.verdict] || ev.verdict);
+    pe.className = 'pill ' + (ev.verdict === 'PRELIMINÄRT_OK' ? 'evidok' : ev.verdict === 'EJ_BEVISAD' ? 'evidbad' : 'evidwarn'); pe.title = ev.text; }
+}
+function renderAssets() {
+  const o = S.overview; if (!o) return;
+  const groups = {}; o.assets.forEach(a => (groups[a.group] ||= []).push(a));
+  $('#assetList').innerHTML = Object.entries(groups).map(([g, as]) => `<div class="grp">${esc(g)}</div>` + as.map(a =>
+    `<div class="asset ${a.id === S.assetId ? 'sel' : ''}" data-id="${a.id}"><div><div class="nm"><span class="dot ${a.freshness.state}" title="${esc(a.freshness.label)}"></span> ${esc(a.name)}</div>
+     <div class="sub">${a.status ? `<span class="chip ${CLS(a.status)}">${esc(a.status)}</span>` : '<span class="chip">ingen analys</span>'}${a.proposal ? '<span class="badge">förslag</span>' : ''}</div></div>
+     <div class="pr"><div>${fmt(a.price)}</div><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div></div>`).join('')).join('');
+  $('#assetList').querySelectorAll('.asset').forEach(e => e.onclick = () => selectAsset(e.dataset.id));
+}
+async function pollOverview() {
+  try { S.overview = await api('/api/overview'); if (!S.assetId) S.assetId = S.overview.assets[0]?.id; renderTicker(); renderAssets(); renderHead(); } catch (e) { }
+}
+
+/* detail tabs under chart */
+function renderDetail() {
+  const a = S.analysis, el = $('#detailBody');
+  if (!a) return;
+  if (!a.ok) { el.innerHTML = `<div class="errbox">${esc(a.error || 'Ingen analys')}</div><div class="mut">Utan färsk, verifierad data görs ingen analys.</div>`; return; }
+  const T = S.detailTab;
+  if (T === 'analysis') {
+    const p = a.plan, active = ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status);
+    el.innerHTML = (a.new_blocked || []).map(t => `<div class="errbox">⛔ ${esc(t)}</div>`).join('') + (a.status_note ? `<div class="warnbox">${esc(a.status_note)}</div>` : '') + `<div class="cols"><div>
+      <div class="row"><span class="chip ${CLS(a.status)}">${esc(a.status)}</span><span class="mut">Styrka ${fmt(a.score, 0)}/100 (heuristik) · RSI ${fmt(a.rsi, 0)} · ATR ${fmt(a.atr)} · ${a.uptrend ? 'upptrend' : a.downtrend ? 'nedtrend' : 'blandad trend'}</span></div>
+      <div class="mut small" style="margin-top:4px">${esc(a.analysis_basis)} · beräknad ${dt(a.computed_at)}</div>
+      <div class="sec-t">Varför</div><ul class="ul">${a.reasons.map(r => `<li><b>${esc(r[0])}</b>: ${esc(r[2])}</li>`).join('') || '<li class="mut">Inga starka skäl</li>'}</ul>
+      <div class="sec-t">Motargument & osäkerheter</div><ul class="ul">${a.against.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
+      <div>${active ? `<div class="sec-t">Handelsplan (underliggande)</div><div class="kv"><div class="e">Entry<b>${p.entries.map(e => fmt(e.price)).join(' / ')}</b></div><div class="s">Stop<b>${fmt(p.stop)}</b></div><div class="t">Mål 1<b>${fmt(p.t1)}</b></div><div class="t">Mål 2<b>${fmt(p.t2)}</b></div></div>
+      <div class="mut small">Risk/reward ${fmt(p.rr1, 1)} brutto · ${fmt(p.rr_net, 1)} netto efter ${p.cost_pct}% kostnad · horisont: ${esc(p.horizon)} · mål 1 från ${esc(p.t1_src)}</div>` : `<div class="warnbox">Ingen aktiv handelsplan – ${esc(a.status)}.</div>`}
+      <div class="sec-t">Nivåer</div><table>${a.drawings.filter(d => d.type === 'hline' && ['support', 'resistance'].includes(d.kind)).map(d => `<tr><td><span class="ref" data-ref="${d.id}">${esc(d.label)}</span></td><td class="r">${fmt(d.price)}</td></tr>`).join('')}</table>
+      <div class="sec-t">Historisk träffbild (samma regler, in-sample)</div>${a.backtest.n ? `<div>n=${a.backtest.n}${a.backtest.n < 20 ? ' <span class="badge chg">för få för slutsatser</span>' : ''} · mål 1 ${fmt(a.backtest.hit_t1 * 100, 0)}% · stop ${fmt(a.backtest.stopped * 100, 0)}% · snitt ${fmt(a.backtest.avg_R)}R</div>` : '<div class="mut">Inga tidigare signaler.</div>'}</div></div>`;
+  } else if (T === 'gap') {
+    const c = a.ctx;
+    if (!c) { el.innerHTML = '<div class="mut">Ingen gap-data i denna analys (uppdatera analysen).</div>'; return; }
+    const ng = c.next_gap, g = a.plan.gap || {}, pc = x => x == null ? '–' : fmt(x, 2) + '%';
+    el.innerHTML = `<div class="sec-t">Senaste dagarna (föregående dagars stängning påverkar nästa öppning)</div>
+      <table><tr><th>Datum</th><th class="r">Öppn.</th><th class="r">Högst</th><th class="r">Lägst</th><th class="r">Stängn.</th><th class="r">Gap vid öppn.</th><th class="r">Dag</th><th class="r">Stängde</th></tr>
+      ${c.last_days.map(d => `<tr><td>${esc(d.date)}</td><td class="r">${fmt(d.o)}</td><td class="r">${fmt(d.h)}</td><td class="r">${fmt(d.l)}</td><td class="r">${fmt(d.c)}</td><td class="r ${d.gap_pct >= 0 ? 'up' : 'dn'}">${pct(d.gap_pct)}</td><td class="r ${d.ret_pct >= 0 ? 'up' : 'dn'}">${pct(d.ret_pct)}</td><td class="r">${d.clv > 0.4 ? 'nära högsta' : d.clv < -0.4 ? 'nära lägsta' : 'mitt i'}</td></tr>`).join('')}</table>
+      <div class="kv"><div>Senaste stängning<b>${esc(c.close_type)} (CLV ${fmt(c.today_clv)})</b></div><div>Nästa session<b>${c.next_is_weekend ? 'EFTER HELG' : 'nästa handelsdag'}</b></div>
+      <div>Snittgap efter ${esc(c.close_type)} stängning<b>${pc(ng.bucket_mean_pct)} <span class="mut small">(n=${ng.bucket_n})</span></b></div><div>Snittgap efter helg<b>${pc(ng.weekend_mean_pct)} <span class="mut small">(n=${ng.weekend_n})</span></b></div></div>
+      <div class="sec-t">Gaprisk mot din plan (empirisk för tillgången)</div>
+      <div class="kv"><div>5 % värsta helgöppningar<b class="dn">${pc(ng.weekend_p5_pct)}</b></div><div>5 % värsta öppningar (alla)<b class="dn">${pc(ng.all_p5_pct)}</b></div>
+      <div>Stop-avstånd<b>${pc(g.stop_dist_pct)}</b></div><div>Gappat förbi stop-avstånd<b>${g.p_gap_through_stop_all == null ? '–' : fmt(g.p_gap_through_stop_all * 100, 1) + '%'} / helg ${g.p_gap_through_stop_weekend == null ? '–' : fmt(g.p_gap_through_stop_weekend * 100, 1) + '%'}</b></div></div>
+      ${c.next_is_weekend ? '<div class="warnbox">Fredag: en stop-order gäller inte över stängd marknad. Vid gap fylls den på öppningskursen – sämre än stop-nivån.</div>' : ''}
+      <div class="mut small">Statistiken är historisk för just denna tillgång och räknas bara på data fram till senaste stängda dag. Prognosens första steg är betingat på veckodag (${a.forecast && a.forecast.first_step_weekday_conditional ? 'ja' : 'nej, för få observationer'}). Backtesten fyller stopp som gappats förbi på öppningskursen.</div>`;
+  } else if (T === 'lev') {
+    const L = a.leverage_plan;
+    if (!L) { el.innerHTML = '<div class="warnbox">Ingen aktiv plan (BEVAKA/MÖJLIG ENTRY) – ingen hävstångstabell. Planer räknas i produktens termer först när det finns ett förslag.</div>'; return; }
+    el.innerHTML = `<div class="mut small">Utfall i en dagligen ombalanserad produkt för olika hävstång. Förlust vid stop = hävstång × stop-avstånd + kostnad (en rörelse; gap kan ge mer). Kolumnerna "median/10:e" kommer från bootstrap över horisonten och visar volatilitetsnötning.</div>
+      <table><tr><th>Hävstång</th><th class="r">Förlust vid stop</th><th class="r">Vinst mål 1</th><th class="r">Vinst mål 2</th><th class="r">Totalförlust vid</th><th class="r">Normal dagsrörelse</th><th class="r">Median / 10:e (horisont)</th><th class="r">Helggap p5</th><th>Dina regler</th></tr>
+      ${L.rows.map(r => `<tr class="${r.lev === L.recommended ? 'rec' : ''} ${r.ok ? '' : 'bad'}"><td>x${r.lev}${r.lev === L.recommended ? ' ★' : ''}</td><td class="r dn">−${fmt(r.loss_at_stop_pct, 0)}%</td><td class="r up">+${fmt(r.gain_t1_pct, 0)}%</td><td class="r up">+${fmt(r.gain_t2_pct, 0)}%</td><td class="r">−${fmt(r.wipeout_move_pct, 1)}%</td><td class="r">±${fmt(r.daily_swing_pct, 0)}%</td><td class="r">${r.med_return_pct == null ? '–' : fmt(r.med_return_pct, 0) + '% / ' + fmt(r.p10_return_pct, 0) + '%'}</td><td class="r">${r.weekend_gap_loss_pct == null ? '–' : '−' + fmt(r.weekend_gap_loss_pct, 0) + '%'}</td><td class="small">${r.ok ? '<span class="ok">OK</span>' : esc(r.reasons.join('; '))}</td></tr>`).join('')}</table>
+      <div class="${L.recommended > 1 ? 'ok' : 'no'}" style="margin:6px 0"><b>Rekommenderad hävstång enligt dina regler: x${L.recommended}</b>${L.note ? ' – ' + esc(L.note) : ''}</div>
+      <div class="sec-t">Positionsstorlek från maxförlust</div>
+      <div class="row"><input id="sizeLoss" type="number" placeholder="Max förlust vid stop (kr)" style="width:200px;background:var(--p2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:5px 8px"><select id="sizeLev" style="background:var(--p2);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:5px">${L.rows.map(r => `<option value="${r.lev}" ${r.lev === L.recommended ? 'selected' : ''}>x${r.lev}</option>`).join('')}</select><button class="btn small" id="sizeBtn">Räkna insats</button></div><div id="sizeOut" class="small" style="margin-top:6px"></div>
+      <div class="mut small" style="margin-top:6px">${esc(L.assumptions)} Kostnad in+ut ≈ ${fmt(L.round_trip_cost_pct, 2)}%.</div>`;
+    $('#sizeBtn').onclick = async () => { try { const r = await api(`/api/asset/${a.asset_id}/leverage?max_loss=${$('#sizeLoss').value}&lev=${$('#sizeLev').value}`);
+      $('#sizeOut').innerHTML = `Insats <b>${fmt(r.sizing.stake, 0)} kr</b> (x${r.sizing.lev}) → maxförlust vid stop ≈ <b>${fmt(r.sizing.max_loss_at_stop, 0)} kr</b>${r.sizing.notes.length ? ' · ' + esc(r.sizing.notes.join('; ')) : ''}`; } catch (e) { $('#sizeOut').innerHTML = `<span class="no">${esc(e.message)}</span>`; } };
+  } else if (T === 'scen') {
+    const f = a.forecast;
+    if (!f || !f.available) { el.innerHTML = `<div class="warnbox">Prognos ej tillgänglig: ${esc(f?.reason || 'okänd orsak')}</div>`; return; }
+    const pr = f.probabilities;
+    el.innerHTML = `<div class="warnbox">${esc(f.disclaimer)} Banorna är <b>schematiska</b> mellan verifierade nivåer; sannolikheterna kommer från en historisk bootstrap-modell, inte från språkmodellen.</div>
+      ${f.note ? `<div class="mut">${esc(f.note)}</div>` : ''}
+      ${pr ? `<div class="kv"><div class="t">Mål 1 före stop<b>${fmt(pr.t1_first * 100, 0)}%</b></div><div class="s">Stop före mål 1<b>${fmt(pr.stop_first * 100, 0)}%</b></div><div>Ingetdera inom ${f.horizon_bars} dagar<b>${fmt(pr.neither * 100, 0)}%</b></div><div>Basis<b class="small">modell</b></div></div><div class="mut small">${esc(pr.basis)}</div>` : ''}
+      <div class="cols"><div><div class="sec-t">Bekräftas av</div>${(f.confirm || []).map(c => `<div><span class="ref" data-ref="${c.id}">${esc(c.label)}</span> ${fmt(c.price)}</div>`).join('') || '<div class="mut">–</div>'}</div>
+      <div><div class="sec-t">Ogiltig vid</div>${(f.invalidate || []).map(c => `<div><span class="ref" data-ref="${c.id}">${esc(c.label)}</span> ${fmt(c.price)}</div>`).join('') || '<div class="mut">–</div>'}</div></div>
+      <div class="sec-t">Metod</div><div class="mut small">${esc(f.method)}</div>
+      <div class="sec-t">Osäkerhetsintervall (10–90 %) om ${f.horizon_bars} handelsdagar</div><div>${fmt(f.cone.p10.at(-1))} – ${fmt(f.cone.p90.at(-1))} <span class="mut">(median ${fmt(f.cone.p50.at(-1))})</span></div>`;
+  } else if (T === 'versions') {
+    const pr = a.proposal;
+    el.innerHTML = !pr ? '<div class="mut">Inget aktivt förslag för denna tillgång.</div>' : `<div class="mut small">Förslag ${esc(pr.id)} – varje ändring sparas med orsak. Planer du följer ändras aldrig tyst.</div>` +
+      pr.versions.slice().reverse().map(v => `<div class="card"><h3>Version ${v.version}<span class="mut small">${dt(v.ts)} · ${esc(v.status)}</span></h3><div class="small">${esc(v.reason)}</div></div>`).join('');
+  } else {
+    el.innerHTML = (a.history || []).length ? (a.history).map(p => `<div class="card"><h3>${esc(p.id)}<span class="row"><span class="badge">${esc(p.user_state)}</span><span class="badge">${esc(p.engine_state)}</span></span></h3>
+      <div class="small mut">Skapad ${dt(p.created_at)} · ${p.versions.length} version(er) · ${esc(p.strategy || '')}${p.closed_reason ? ' · ' + esc(p.closed_reason) : ''}</div>
+      ${p.snap ? `<div class="small">Plan: entry ${fmt(p.snap.plan.entries[0].price)} · stop ${fmt(p.snap.plan.stop)} · mål ${fmt(p.snap.plan.t1)}/${fmt(p.snap.plan.t2)}</div>` : ''}</div>`).join('') : '<div class="mut">Ingen historik för denna tillgång ännu.</div>';
+  }
+  el.querySelectorAll('.ref').forEach(r => r.onclick = () => highlight([r.dataset.ref]));
+}
+
+/* right column */
+async function renderRight() {
+  const T = S.rightTab, el = $('#rightBody');
+  document.querySelectorAll('#rightTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === T));
+  try {
+    if (T === 'props') await renderProposals(el); else if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'research') await renderResearch(el); else if (T === 'journal') await renderJournal(el); else await renderEvents(el);
+  } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+}
+async function renderProposals(el) {
+  const ps = await api('/api/proposals?active=true');
+  const names = Object.fromEntries((S.overview?.assets || []).map(a => [a.id, a.name]));
+  if (!ps.length) { el.innerHTML = '<div class="mut">Inga aktiva handelsförslag just nu. Hellre tre bra än tjugo dåliga – AI:n väntar på tydliga lägen.</div>'; return; }
+  el.innerHTML = ps.map(p => { const s = p.snap, pl = s.plan, changed = p.versions.length > 1;
+    return `<div class="card ${p.asset_id === S.assetId ? 'sel' : ''}" data-id="${esc(p.id)}" data-asset="${esc(p.asset_id)}">
+    <h3><span>${esc(names[p.asset_id] || p.asset_id)} <span class="chip ${CLS(s.status)}">${esc(s.status)}</span></span><span class="row">${changed ? '<span class="badge chg" title="Planen har ändrats – se Versioner">ändrad v' + p.current_version + '</span>' : ''}<span class="badge">${esc(p.user_state)}</span></span></h3>
+    <div class="mut small">Kurs ${fmt(s.price)} · ${esc(s.strategy || '')} · styrka ${fmt(s.score, 0)}/100 · ${esc(pl.horizon)}</div>
+    <div class="kv"><div class="e">Entry<b>${pl.entries.map(e => fmt(e.price)).join('/')}</b></div><div class="s">Stop<b>${fmt(pl.stop)}</b></div><div class="t">Mål 1<b>${fmt(pl.t1)}</b></div><div class="t">Mål 2<b>${fmt(pl.t2)}</b></div></div>
+    <div class="small">R/R netto <b>${fmt(pl.rr_net, 1)}</b> · ${s.model_prob ? 'modell: mål först ' + fmt(s.model_prob.t1_first * 100, 0) + '%' : ''}</div>
+    <div class="small mut" style="margin-top:3px">${esc(s.against[0] || '')}</div>
+    <div class="row"><button class="btn small" data-a="open">Granska i chart</button><button class="btn sec small" data-a="watch">Bevaka</button>
+      <button class="btn sec small" data-a="paper">Paper-affär</button><button class="btn sec small" data-a="real">Registrera verklig</button><button class="btn dng small" data-a="reject">Avvisa</button></div></div>`; }).join('');
+  el.querySelectorAll('.card').forEach(c => {
+    const p = ps.find(x => x.id === c.dataset.id);
+    c.querySelector('[data-a=open]').onclick = () => { selectAsset(p.asset_id); S.detailTab = 'analysis'; syncDetailTabs(); };
+    c.querySelector('[data-a=watch]').onclick = async () => { await api(`/api/proposals/${p.id}/action`, { method: 'POST', body: { action: 'watch' } }); renderRight(); };
+    c.querySelector('[data-a=reject]').onclick = async () => { if (confirm('Avvisa förslaget?')) { await api(`/api/proposals/${p.id}/action`, { method: 'POST', body: { action: 'reject' } }); renderRight(); } };
+    c.querySelector('[data-a=paper]').onclick = () => paperModal(p);
+    c.querySelector('[data-a=real]').onclick = () => realModal({ proposal: p });
+  });
+}
+const ST = { OK: 'OK', MANUELL: 'manuell kurs', GAMMAL: 'gammal kurs', SAKNAS: 'kurs saknas', MODELL: 'modell' };
+function posCard(p) {
+  const real = p.mode === 'real';
+  const pr = p.price || {};
+  const pnl = p.unrealized, closed = p.state === 'closed';
+  return `<div class="card" data-id="${p.id}"><h3><span>${esc(p.instrument.name)}</span><span class="badge ${p.mode}">${real ? 'VERKLIG' : 'PAPER'}</span></h3>
+  <div class="mut small">${esc(p.asset)} · ${esc(p.instrument.type)}${p.instrument.leverage > 1 ? ' x' + p.instrument.leverage : ''} · ${esc(p.state)}${p.broker ? ' · ' + esc(p.broker) : ''}${p.strategy ? ' · ' + esc(p.strategy) : ''}</div>
+  ${p.state === 'PENDING' ? `<div class="warnbox">${esc(p.status_text)}</div>` : `
+  <div class="kv"><div>Antal<b>${fmt(p.qty, 4)}</b></div><div>Snittkurs<b>${fmt(p.avg_cost, 4)}</b></div><div>Investerat<b>${fmt(p.invested)}</b></div>
+   <div>${closed ? 'Realiserat' : 'Orealiserat'}<b class="${((closed ? p.realized : pnl) ?? 0) >= 0 ? 'up' : 'dn'}">${closed ? fmt(p.realized) : pnl == null ? 'ej visad' : fmt(pnl) + ' (' + pct(p.unrealized_pct) + ')'}</b></div></div>
+  <div class="small mut">Produktkurs: <b>${pr.price != null ? fmt(pr.price, 4) : '–'}</b> <span class="badge">${ST[pr.status] || pr.status}</span>${pr.ts ? ' · ' + dt(pr.ts) : ''} · underliggande ${fmt(p.underlying?.price)} (${pct(p.underlying?.move_pct)} sedan entry)</div>
+  <div class="small mut">Realiserat hittills ${fmt(p.realized)} · avgifter ${fmt(p.fees_total)}</div>`}
+  ${(p.warnings || []).map(w => `<div class="warnbox">${esc(w)}</div>`).join('')}
+  ${p.levels ? `<div class="small mut">Din plan v${p.plan_version}: stop ${fmt(p.levels.stop)} (${pct(p.levels.dist_stop_pct)} bort) · mål 1 ${fmt(p.levels.t1)} (${pct(p.levels.dist_t1_pct)} bort)</div>` : ''}
+  ${p.analysis_holds ? `<div class="small ${p.analysis_holds.holds ? 'up' : 'dn'}">${esc(p.analysis_holds.text)}</div>` : ''}
+  ${(p.hints || []).map(h => `<div class="hint ${h.sev}">${esc(h.text)}</div>`).join('')}
+  ${p.pending_version ? `<div class="warnbox">AI föreslår ändrad plan (v${p.pending_version}). Din plan är oförändrad tills du godkänner.<div class="row"><button class="btn small" data-a="accept">Godkänn ändring</button><button class="btn sec small" data-a="dismiss">Behåll min plan</button><button class="btn sec small" data-a="why">Visa orsak</button></div></div>` : ''}
+  ${p.state === 'open' || p.state === 'PENDING' ? `<div class="row">${real ? '<button class="btn small" data-a="sell">Registrera försäljning</button><button class="btn sec small" data-a="buy">Registrera köp</button><button class="btn sec small" data-a="quote">Ange produktkurs</button>' : '<button class="btn small" data-a="close">Stäng virtuellt</button>'}<button class="btn sec small" data-a="chart">Visa i chart</button></div>` : ''}</div>`;
+}
+async function renderPositions(el) {
+  const [paper, real] = await Promise.all([api('/api/positions?mode=paper'), api('/api/positions?mode=real')]);
+  const sect = (t, cls, arr, hint) => `<div class="sec-t"><span class="badge ${cls}">${t}</span> ${hint}</div>` + (arr.length ? arr.map(posCard).join('') : '<div class="mut small">Inga.</div>');
+  el.innerHTML = `<div class="row" style="margin:0 0 8px"><button class="btn small" id="newReal">+ Registrera verklig affär (Avanza)</button><button class="btn sec small" id="acct">Virtuellt kapital</button></div>` +
+    sect('VERKLIGA – manuellt registrerade', 'real', real, 'Inga order skickas från systemet.') + sect('PAPER – simulerade', 'paper', paper, 'Modell med antagna kostnader.');
+  $('#newReal').onclick = () => realModal({}); $('#acct').onclick = acctModal;
+  const all = [...paper, ...real];
+  el.querySelectorAll('.card').forEach(c => {
+    const p = all.find(x => String(x.id) === c.dataset.id); if (!p) return;
+    const on = (a, f) => { const b = c.querySelector(`[data-a=${a}]`); if (b) b.onclick = f; };
+    on('chart', () => selectAsset(p.asset_id));
+    on('close', async () => { if (confirm('Stäng den simulerade positionen mot aktuell kurs?')) { try { await api(`/api/paper/positions/${p.id}/close`, { method: 'POST', body: {} }); } catch (e) { alert(e.message); } renderRight(); } });
+    on('sell', () => realModal({ pos: p, side: 'sell' })); on('buy', () => realModal({ pos: p, side: 'buy' }));
+    on('quote', () => quoteModal(p)); on('accept', async () => { await api(`/api/positions/${p.id}/accept-plan`, { method: 'POST' }); renderRight(); loadAnalysis(true); });
+    on('dismiss', async () => { await api(`/api/positions/${p.id}/dismiss-plan`, { method: 'POST' }); renderRight(); });
+    on('why', async () => { const pr = await api(`/api/proposals/${p.proposal_id}`); const v = pr.versions.find(x => x.version === p.pending_version); alert(v ? v.reason : 'ingen orsak sparad'); });
+  });
+}
+function statBlock(s) {
+  const k = (l, v, c = '') => `<div>${l}<b class="${c}">${v}</b></div>`;
+  return `<div class="card"><h3><span>${esc(s.label)}</span><span class="badge ${s.mode}">${s.mode.toUpperCase()}</span></h3>
+  <div class="kv">${k('Investerat (öppet)', fmt(s.invested_open))}${k('Positionsvärde', fmt(s.position_value))}${k('Realiserat', fmt(s.realized), s.realized >= 0 ? 'up' : 'dn')}${k('Orealiserat', s.unrealized == null ? 'ej visat' : fmt(s.unrealized), (s.unrealized ?? 0) >= 0 ? 'up' : 'dn')}
+  ${k('Avkastning', s.return_pct_on_deployed == null ? '–' : pct(s.return_pct_on_deployed))}${k('Avslutade', s.n_closed)}${k('Vinstprocent', s.win_rate == null ? '–' : fmt(s.win_rate * 100, 0) + '%')}${k('Max drawdown', fmt(s.max_drawdown) + (s.max_drawdown_pct_of_capital != null ? ' (' + fmt(s.max_drawdown_pct_of_capital, 1) + '%)' : ''))}
+  ${k('Snitt vinst', fmt(s.avg_win))}${k('Snitt förlust', fmt(s.avg_loss))}${k('Profit factor', fmt(s.profit_factor))}${k('Totalt insatt', fmt(s.total_deployed))}</div>
+  ${s.mode === 'paper' ? `<div class="small mut">Virtuellt kapital ${fmt(s.capital)} · ledigt ${fmt(s.cash)}</div>` : ''}
+  ${s.note ? `<div class="warnbox">${esc(s.note)} (position ${s.positions_without_price.join(', ')})</div>` : ''}
+  ${['asset', 'strategy'].map(g => Object.keys(s['by_' + g]).length ? `<div class="sec-t">Per ${g === 'asset' ? 'tillgång' : 'strategi'}</div><table>${Object.entries(s['by_' + g]).map(([n, v]) => `<tr><td>${esc(n)}</td><td class="r">${v.n} st</td><td class="r ${v.pnl >= 0 ? 'up' : 'dn'}">${fmt(v.pnl)}</td></tr>`).join('')}</table>` : '').join('')}
+  ${s.plan_vs_outcome.length ? `<div class="sec-t">AI-förslag vs utfall</div><table><tr><th>Tillgång</th><th class="r">Planerad R/R</th><th class="r">Utfall (R, underl.)</th><th class="r">P/L</th></tr>${s.plan_vs_outcome.map(x => `<tr><td>${esc(x.asset)}</td><td class="r">${fmt(x.planned_rr, 1)}</td><td class="r">${x.underlying_result_R == null ? '–' : fmt(x.underlying_result_R, 1)}</td><td class="r">${fmt(x.realized_pnl)}</td></tr>`).join('')}</table>` : ''}</div>`;
+}
+async function renderStats(el) {
+  const [r, p] = await Promise.all([api('/api/stats?mode=real'), api('/api/stats?mode=paper')]);
+  el.innerHTML = '<div class="warnbox">Verkliga och simulerade resultat redovisas alltid separat och summeras aldrig ihop.</div>' + statBlock(r) + statBlock(p);
+}
+async function renderEvents(el) {
+  const ev = await api('/api/events?limit=80');
+  el.innerHTML = `<div class="row" style="margin:0 0 8px"><button class="btn sec small" id="ack">Markera som lästa</button></div>` + (ev.length ? ev.map(e => `<div class="hint ${e.severity}"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}</span><br>${esc(e.message)}</div>`).join('') : '<div class="mut">Inga händelser ännu.</div>');
+  $('#ack').onclick = async () => { await api('/api/events/ack', { method: 'POST' }); pollOverview(); renderRight(); };
+}
+
+
+const RLAB = { capital: 'Riskkapital (kr)', max_loss_per_trade: 'Max förlust per affär (kr)', max_loss_pct_of_stake: 'Max förlust vid stop (% av insats)', max_open_risk: 'Max total öppen risk (kr)', max_leveraged_exposure: 'Max hävstångsexponering (kr)',
+  max_positions: 'Max samtidiga positioner', daily_loss_limit: 'Daglig förlustgräns (kr)', weekly_loss_limit: 'Veckovis förlustgräns (kr)', cooldown_losses: 'Paus efter så många förluster i rad', cooldown_hours: 'Pausens längd (timmar)',
+  max_leverage: 'Max hävstång', corr_threshold: 'Korrelationsgräns', max_correlated_open: 'Max korrelerade öppna', event_blackout_before_h: 'Ingen entry X h före stor händelse', event_blackout_after_h: 'Ingen entry X h efter', max_daily_atr_swing_pct: 'Max normal dagsrörelse i produkten (%)' };
+function limBox(s, t) { return `<div class="card"><h3><span>${t}</span><span class="badge ${s.mode}">${s.mode.toUpperCase()}</span></h3>
+  ${s.halts.map(h => `<div class="errbox">⛔ ${esc(h)}</div>`).join('') || '<div class="ok small">Inga spärrar aktiva</div>'}
+  <div class="kv"><div>Idag<b class="${s.day_pnl >= 0 ? 'up' : 'dn'}">${fmt(s.day_pnl, 0)}</b></div><div>Veckan<b class="${s.week_pnl >= 0 ? 'up' : 'dn'}">${fmt(s.week_pnl, 0)}</b></div><div>Förluster i rad<b>${s.loss_streak}</b></div><div>Öppna pos.<b>${s.n_open}</b></div>
+  <div>Öppen risk<b>${fmt(s.open_risk, 0)}</b></div><div>Exponering<b>${fmt(s.exposure, 0)}</b></div></div></div>`; }
+async function renderRisk(el) {
+  const [r, cal, nf] = await Promise.all([api('/api/risk'), api('/api/calendar?days=30'), api('/api/notify')]);
+  el.innerHTML = limBox(r.real, 'Gränser – verkliga') + limBox(r.paper, 'Gränser – paper') +
+    `<div class="sec-t">Dina regler (gäller nya förslag och paper; verkliga affärer varnas efteråt)</div><form id="riskForm" class="gridf">${Object.keys(r.defaults).map(k => `<div class="fld"><label>${esc(RLAB[k] || k)}</label><input name="${k}" type="number" step="any" value="${r.profile[k]}"></div>`).join('')}</form><div class="row"><button class="btn small" id="riskSave">Spara regler</button><span id="riskMsg" class="small"></span></div>
+    <div class="sec-t">Händelsekalender (inga nya entries nära stora händelser)</div>
+    ${cal.length ? `<table>${cal.map(c => `<tr><td>${dt(c.ts)}</td><td>${esc(c.name)}</td><td>${c.verified ? '<span class="ok small">verifierad</span>' : `<span class="small" style="color:var(--warn)">uppskattad</span> <button class="btn sec small" data-v="${c.id}">Bekräfta</button>`}</td><td><button class="btn dng small" data-d="${c.id}">×</button></td></tr>`).join('')}</table>` : '<div class="mut small">Inga händelser inlästa.</div>'}
+    <div class="row"><button class="btn sec small" id="calRef">Uppdatera från Fed</button><button class="btn sec small" id="calAdd">+ Egen händelse</button></div><div class="mut small">FOMC hämtas från federalreserve.gov. Jobbdata och KPI är UPPSKATTADE (BLS blockerar automatisk hämtning) – bekräfta eller rätta datum själv.</div>
+    <div class="sec-t">Mobilnotiser</div><div class="small">${nf.channels.length ? 'Aktiva kanaler: <b>' + nf.channels.join(', ') + '</b>' : '<span class="no">Ingen kanal konfigurerad.</span> ' + esc(nf.help)}</div>
+    <div class="row"><button class="btn sec small" id="ntTest" ${nf.channels.length ? '' : 'disabled'}>Skicka testnotis</button></div><div class="mut small">Notiser innehåller tillgång och nivåer men aldrig belopp. Använd en slumpad, hemlig ntfy-topic. Tysta timmar 22–07 (bara kritiska).</div>`;
+  $('#riskSave').onclick = async () => { const f = Object.fromEntries(new FormData($('#riskForm'))); Object.keys(f).forEach(k => f[k] = Number(f[k])); try { await api('/api/risk', { method: 'POST', body: f }); $('#riskMsg').textContent = ' Sparat'; renderRight(); } catch (e) { $('#riskMsg').innerHTML = `<span class="no"> ${esc(e.message)}</span>`; } };
+  el.querySelectorAll('[data-v]').forEach(b => b.onclick = async () => { await api(`/api/calendar/${b.dataset.v}/verify`, { method: 'POST' }); renderRight(); });
+  el.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { await api(`/api/calendar/${b.dataset.d}`, { method: 'DELETE' }); renderRight(); });
+  $('#calRef').onclick = async () => { const r2 = await api('/api/calendar/refresh', { method: 'POST' }); if (r2.error) alert(r2.error); renderRight(); };
+  $('#calAdd').onclick = () => modal('Egen händelse', [{ name: 'name', label: 'Namn' }, { name: 'ts', label: 'Tid', type: 'datetime-local' }], async v => { await api('/api/calendar', { method: 'POST', body: { name: v.name, ts: Math.floor(new Date(v.ts).getTime() / 1000) } }); renderRight(); });
+  $('#ntTest').onclick = async () => { try { await api('/api/notify/test', { method: 'POST' }); alert('Skickad'); } catch (e) { alert(e.message); } };
+}
+async function renderResearch(el) {
+  const [r, lb] = await Promise.all([api('/api/research'), api('/api/lab')]);
+  const LB = lb.latest;
+  const labHtml = `<div class="row"><button class="btn sec small" id="labRun" ${lb.state.running ? 'disabled' : ''}>${lb.state.running ? 'Kör…' : 'Kör strategilabb'}</button><button class="btn sec small" id="labDeep" ${lb.state.running ? 'disabled' : ''} title="Guld, silver, Nasdaq 100, S&P 500 med all tillgänglig dagshistorik (Yahoo)">Kör djup historik (index/råvaror)</button></div>${lb.state.error ? `<div class="errbox">${esc(lb.state.error)}</div>` : ''}` + (LB ? `<div class="mut small">${esc(LB.rules)} (${LB.assets.length} tillgångar${LB.deep ? ', djup historik' : ''}, ${dt(LB.ts)})</div>
+    <table><tr><th>Strategi</th><th class="r">n</th><th class="r">R (OOS)</th><th class="r">Slump</th><th class="r">p (korr.)</th><th>Utlåtande</th></tr>${LB.strategies.map(x => x.avg_R_oos == null ? `<tr><td>${esc(x.name)}</td><td colspan="5">otillräckligt</td></tr>` : `<tr title="${esc(x.desc)}"><td>${esc(x.name)}</td><td class="r">${x.n_oos}</td><td class="r ${x.avg_R_oos >= 0 ? 'up' : 'dn'}">${fmt(x.avg_R_oos)}</td><td class="r">${fmt(x.baseline_R)}</td><td class="r">${fmt(x.p_bonf)}</td><td class="small ${x.verdict.startsWith('FÖRDEL') ? 'ok' : 'no'}">${esc(x.verdict)}</td></tr>`).join('')}</table>
+    <div class="mut small">Alla "R" är positiva även för slumpade entries: urvalet är dagens vinnare i en lång uppgång (urvalsbias). Det är skillnaden mot slump som räknas. Alla long-strategier förlorade under 2022. Hävstång: median-affären är ofta negativ trots positivt snitt – se produktutfall per strategi i API:t.</div>` : '<div class="mut small">Inte körd ännu.</div>');
+ const L = r.latest, st = r.state, rd = r.readiness;
+  const cls = !L ? '' : L.verdict === 'PRELIMINÄRT_OK' ? 'ok' : L.verdict === 'EJ_BEVISAD' ? 'no' : '';
+  el.innerHTML = `<div class="row" style="margin:0 0 8px"><button class="btn small" id="rsRun" ${st.running ? 'disabled' : ''}>${st.running ? 'Kör… ' + esc(st.progress) : 'Kör bevistest (walk-forward)'}</button></div>
+    ${st.error ? `<div class="errbox">${esc(st.error)}</div>` : ''}
+    ${L ? `<div class="card"><h3><span class="${cls}">${esc(L.verdict.replace('_', ' '))}</span><span class="mut small">${dt(L.ts)}</span></h3><div class="small">${esc(L.verdict_text)}</div>
+      <div class="kv"><div>Out-of-sample-affärer<b>${L.n_oos}</b></div><div>Snitt-R<b class="${L.avg_R >= 0 ? 'up' : 'dn'}">${fmt(L.avg_R)}</b></div><div>95 % konfidens<b>${fmt(L.ci95[0])} … ${fmt(L.ci95[1])}</b></div><div>p-värde mot slump<b>${fmt(L.p_value)}</b></div>
+      <div>Slumpad entry (snitt-R)<b>${fmt(L.baseline_avg_R)}</b></div><div>Mål 1 nåddes<b>${fmt(L.hit_t1 * 100, 0)}%</b></div><div>Stoppade<b>${fmt(L.stopped * 100, 0)}%</b></div><div>Gap förbi stop<b>${fmt(L.gap_through_stop * 100, 1)}%</b></div></div>
+      <div class="mut small">${L.assets.length} tillgångar, ${new Date(L.history_from * 1000).getFullYear()}–${new Date(L.history_to * 1000).getFullYear()}. Parametrar väljs på äldre data och testas på nästa period (expanderande walk-forward). Kriterium (förhandsbestämt): n ≥ ${L.criteria.min_n}, snitt-R > 0, p ≤ ${L.criteria.max_p}.</div>
+      <div class="sec-t">Utfall i produkten (inkl. daglig ombalansering, finansiering, spread)</div><table><tr><th>Hävstång</th><th class="r">Snitt</th><th class="r">Median</th><th class="r">Vinstandel</th><th class="r">Förlust ≥50 %</th><th class="r">Sämsta</th></tr>
+      ${Object.entries(L.product).map(([k, v]) => `<tr><td>x${k}</td><td class="r ${v.mean_pct >= 0 ? 'up' : 'dn'}">${fmt(v.mean_pct, 1)}%</td><td class="r ${v.median_pct >= 0 ? 'up' : 'dn'}">${fmt(v.median_pct, 1)}%</td><td class="r">${fmt(v.win_rate * 100, 0)}%</td><td class="r">${fmt(v.p_loss_50 * 100, 0)}%</td><td class="r dn">${fmt(v.worst_pct, 0)}%</td></tr>`).join('')}</table>
+      <div class="sec-t">Perioder</div><table>${L.folds.map(f => `<tr><td>Test ${new Date(f.from * 1000).toLocaleDateString('sv-SE', { year: 'numeric', month: 'short' })}–${new Date(f.to * 1000).toLocaleDateString('sv-SE', { year: 'numeric', month: 'short' })}</td><td class="r">n=${f.test_n}</td><td class="r ${f.test_avg_R >= 0 ? 'up' : 'dn'}">${f.test_avg_R == null ? '–' : fmt(f.test_avg_R) + 'R'}</td></tr>`).join('')}</table>
+      ${Object.keys(L.skipped).length ? `<div class="mut small">Hoppade över: ${esc(JSON.stringify(L.skipped))}</div>` : ''}</div>` : '<div class="warnbox">Inget test körts. Utan bevis finns ingen dokumenterad fördel – kör testet.</div>'}
+    <div class="sec-t">Strategilabb – jämför flera idéer strikt</div>${labHtml}
+    <div class="sec-t">Beredskap innan riktiga pengar</div><div class="card">${rd.checks.map(c => `<div class="chk"><b class="${c.ok ? 'ok' : 'no'}">${c.ok ? '✓' : '✗'}</b><div>${esc(c.label)}<div class="mut small">${esc(c.detail)}</div></div></div>`).join('')}
+      <div class="${rd.ready ? 'ok' : 'no'}"><b>${rd.ready ? 'Kriterierna uppfyllda' : 'EJ REDO för riktiga pengar'}</b></div><div class="mut small">${esc(rd.note)}</div></div>`;
+  $('#labRun').onclick = async () => { try { await api('/api/lab/run', { method: 'POST' }); } catch (e) { alert(e.message); } setTimeout(renderRight, 3000); };
+  $('#labDeep').onclick = async () => { try { await api('/api/lab/run?deep=true', { method: 'POST' }); } catch (e) { alert(e.message); } setTimeout(renderRight, 6000); };
+  $('#rsRun').onclick = async () => { try { await api('/api/research/run', { method: 'POST' }); } catch (e) { alert(e.message); } renderRight(); const t = setInterval(async () => { const s = (await api('/api/research')).state; if (!s.running) { clearInterval(t); pollOverview(); } if (S.rightTab === 'research') renderRight(); }, 4000); };
+}
+async function renderJournal(el) {
+  const j = await api('/api/journal'); const sm = j.summary;
+  const posOpts = '<option value="">(ingen position)</option>' + (S.analysis?.positions || []).map(p => `<option value="${p.id}">#${p.id} ${esc(p.instrument.name)}</option>`).join('');
+  el.innerHTML = `<form id="jrForm" class="card"><div class="gridf"><div class="fld"><label>Typ</label><select name="kind"><option value="entry">Entry – varför tog jag affären?</option><option value="exit">Exit – varför sålde jag?</option><option value="note">Notering</option></select></div>
+    <div class="fld"><label>Position</label><select name="position_id">${posOpts}</select></div>
+    <div class="fld"><label>Känsla</label><select name="emotion"><option value="">–</option>${j.emotions.map(e => `<option>${esc(e)}</option>`).join('')}</select></div>
+    <div class="fld"><label>Följde jag planen?</label><select name="plan_followed"><option value="">–</option><option value="1">Ja</option><option value="0">Nej</option></select></div></div>
+    <div class="fld"><label>Anledning</label><input name="reason"></div><div class="fld"><label>Vad hände / lärdom</label><input name="lesson"></div><div class="row"><button class="btn small">Spara i journalen</button><span id="jrMsg" class="small"></span></div></form>
+    ${sm.n_entries ? `<div class="sec-t">Mönster</div><div class="small">${Object.entries(sm.by_plan_followed).map(([k, v]) => `${esc(k)}: n=${v.n}, snitt ${fmt(v.avg_pnl, 0)} kr`).join(' · ') || 'För lite data'}<br>${Object.entries(sm.by_emotion).map(([k, v]) => `${esc(k)}: n=${v.n}, snitt ${fmt(v.avg_pnl, 0)} kr`).join(' · ')}</div><div class="mut small">${esc(sm.note)}</div>` : ''}
+    <div class="sec-t">Senaste</div>${j.entries.map(e => `<div class="hint"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}${e.emotion ? ' · ' + esc(e.emotion) : ''}${e.plan_followed == null ? '' : e.plan_followed ? ' · följde planen' : ' · följde INTE planen'}</span><br>${esc(e.reason || '')} ${e.lesson ? '<br><i>' + esc(e.lesson) + '</i>' : ''}</div>`).join('') || '<div class="mut small">Tom. Skriv varför du tar en affär – det är så du förbättrar dina egna beslut.</div>'}`;
+  $('#jrForm').onsubmit = async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const b = { kind: f.kind, reason: f.reason, lesson: f.lesson, emotion: f.emotion || null, plan_followed: f.plan_followed === '' ? null : f.plan_followed === '1', position_id: f.position_id ? Number(f.position_id) : null, asset_id: S.assetId };
+    try { await api('/api/journal', { method: 'POST', body: b }); renderRight(); } catch (er) { $('#jrMsg').innerHTML = `<span class="no">${esc(er.message)}</span>`; } };
+}
+
+/* ------------------------------------------------------------- modals */
+function modal(title, fields, onOk, okText = 'Spara') {
+  const root = $('#modalRoot');
+  const html = fields.map(f => `<div class="fld" data-f="${f.name}" ${f.showIf ? 'data-showif="' + esc(JSON.stringify(f.showIf)) + '"' : ''}><label>${esc(f.label)}</label>${f.type === 'select' ? `<select name="${f.name}">${f.options.map(o => `<option value="${esc(o[0])}" ${String(o[0]) === String(f.value) ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.step ? 'step="' + f.step + '"' : ''}>`}${f.hint ? `<div class="hint2">${esc(f.hint)}</div>` : ''}</div>`).join('');
+  root.innerHTML = `<div class="back"><form class="modal"><h2>${esc(title)}</h2><div class="grid2">${html}</div><div id="mErr"></div><div class="mfoot"><button type="button" class="btn sec" id="mCancel">Avbryt</button><button class="btn">${okText}</button></div></form></div>`;
+  const form = $('.modal', root);
+  const vals = () => Object.fromEntries([...new FormData(form).entries()]);
+  const upd = () => { const v = vals(); form.querySelectorAll('[data-showif]').forEach(d => { const c = JSON.parse(d.dataset.showif); d.style.display = Object.entries(c).every(([k, a]) => a.includes(v[k])) ? '' : 'none'; }); };
+  form.addEventListener('input', upd); upd();
+  $('#mCancel').onclick = () => root.innerHTML = '';
+  form.onsubmit = async e => { e.preventDefault(); try { await onOk(vals()); root.innerHTML = ''; } catch (er) { $('#mErr').innerHTML = `<div class="errbox">${esc(er.message)}</div>`; } };
+}
+const num = v => v === '' || v == null ? null : Number(String(v).replace(',', '.'));
+function paperModal(p) {
+  const pl = p.snap.plan, an = (S.overview?.assets || []).find(a => a.id === p.asset_id);
+  modal(`Paper-affär: ${an?.name || p.asset_id}`, [
+    { name: 'stake', label: 'Insats (virtuellt, SEK)', type: 'number', value: 10000, hint: 'Allt är simulerat. Modellen drar spread, slippage och courtage (antaganden, se config.json).' },
+    { name: 'itype', label: 'Instrument', type: 'select', value: 'plain', options: [['plain', 'Underliggande/ETF/aktie (ingen hävstång)'], ['daily_leveraged', 'Daglig hävstångsprodukt (BULL/BEAR xN)'], ['mini', 'Mini-future (finansieringsnivå + knock-out)']] },
+    { name: 'lev', label: 'Hävstång', type: 'number', value: 5, showIf: { itype: ['daily_leveraged', 'mini'] }, hint: 'Daglig produkt: ombalanseras dagligen (kedjad avkastning), inte underliggande × hävstång.' },
+    { name: 'dir', label: 'Riktning', type: 'select', value: '1', options: [['1', 'BULL/Long'], ['-1', 'BEAR/Short']], showIf: { itype: ['daily_leveraged', 'mini'] } },
+    { name: 'fl', label: 'Finansieringsnivå (underliggande)', type: 'number', step: 'any', showIf: { itype: ['mini'] } },
+    { name: 'ko', label: 'Knock-out-nivå (underliggande)', type: 'number', step: 'any', showIf: { itype: ['mini'] } },
+    { name: 'ratio', label: 'Ratio (enheter per certifikat)', type: 'number', value: 1, step: 'any', showIf: { itype: ['mini'] } },
+    { name: 'order', label: 'Ordertyp', type: 'select', value: 'limit', options: [['limit', 'Limit vid planens entry'], ['market', 'Marknad (aktuell kurs)']] },
+    { name: 'limit', label: 'Limitpris (underliggande)', type: 'number', step: 'any', value: pl.entries[0].price.toFixed(2), showIf: { order: ['limit'] } },
+  ], async v => {
+    const inst = v.itype === 'plain' ? null : { type: v.itype, leverage: num(v.lev), direction: Number(v.dir), financing_level: num(v.fl), knockout_level: num(v.ko), ratio: num(v.ratio) || 1,
+      name: `${v.dir === '-1' ? 'BEAR' : 'BULL'} ${an?.name || ''} x${v.lev}` };
+    try { await api('/api/paper/positions', { method: 'POST', body: { asset_id: p.asset_id, stake: num(v.stake), proposal_id: p.id, instrument: inst, order_type: v.order, limit_price: v.order === 'limit' ? num(v.limit) : null } }); }
+    catch (er) { if (/Regelbrott/.test(er.message) && confirm(er.message + '\n\nGenomför ändå? (loggas som regelbrott)')) { await api('/api/paper/positions', { method: 'POST', body: { asset_id: p.asset_id, stake: num(v.stake), proposal_id: p.id, instrument: inst, order_type: v.order, limit_price: v.order === 'limit' ? num(v.limit) : null, override: true } }); } else throw er; }
+    S.rightTab = 'pos'; renderRight(); loadAnalysis(true);
+  }, 'Öppna paper-affär');
+}
+function realModal({ proposal, pos, side }) {
+  const asset = proposal?.asset_id || pos?.asset_id || S.assetId;
+  const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const ins = pos?.instrument;
+  const f = [
+    { name: 'side', label: 'Typ', type: 'select', value: side || 'buy', options: [['buy', 'Köp'], ['sell', 'Försäljning']] },
+    { name: 'broker', label: 'Mäklare', value: pos?.broker || 'Avanza' },
+    { name: 'iname', label: 'Instrumentets namn', value: ins?.name || '', hint: 't.ex. BULL GULD X15 AVA 12' },
+    { name: 'ticker', label: 'Ticker', value: ins?.ticker || '' }, { name: 'isin', label: 'ISIN', value: ins?.isin || '' },
+    { name: 'asset', label: 'Underliggande tillgång', type: 'select', value: asset, options: (S.overview?.assets || []).map(a => [a.id, a.name]) },
+    { name: 'itype', label: 'Produkttyp', type: 'select', value: ins?.type || 'plain', options: [['plain', 'Vanlig (aktie/ETF/fond)'], ['daily_leveraged', 'Daglig hävstångsprodukt'], ['mini', 'Mini-future']] },
+    { name: 'lev', label: 'Hävstång', type: 'number', value: ins?.leverage || 1, step: 'any' }, { name: 'dir', label: 'Riktning', type: 'select', value: String(ins?.direction || 1), options: [['1', 'BULL/Long'], ['-1', 'BEAR/Short']] },
+    { name: 'fl', label: 'Finansieringsnivå (mini)', type: 'number', step: 'any', value: ins?.financing_level || '', showIf: { itype: ['mini'] } },
+    { name: 'ko', label: 'Knock-out-nivå (mini)', type: 'number', step: 'any', value: ins?.knockout_level || '', showIf: { itype: ['mini'] } },
+    { name: 'qty', label: 'Antal', type: 'number', step: 'any' }, { name: 'price', label: 'Faktiskt pris (SEK/st)', type: 'number', step: 'any' },
+    { name: 'fees', label: 'Courtage & avgifter (SEK)', type: 'number', step: 'any', value: 0 }, { name: 'ts', label: 'Datum & tid', type: 'datetime-local', value: now },
+    { name: 'psym', label: 'Yahoo-symbol för produktens kurs (valfri)', value: ins?.price_symbol || '', hint: 'Utan symbol följs produkten via manuellt angiven kurs. Saknas kurs visas ingen avkastning.' },
+    { name: 'note', label: 'Notering' },
+  ];
+  modal(side === 'sell' ? 'Registrera försäljning (gjord manuellt)' : 'Registrera verklig affär (gjord manuellt hos mäklare)', f, async v => {
+    const body = { side: v.side, asset_id: v.asset, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: v.broker, instrument_id: pos?.instrument.id || null,
+      instrument_name: v.iname || null, ticker: v.ticker || null, isin: v.isin || null, instrument_type: v.itype, direction: Number(v.dir), leverage: num(v.lev) || 1,
+      financing_level: num(v.fl), knockout_level: num(v.ko), price_symbol: v.psym || null, proposal_id: proposal?.id || pos?.proposal_id || null, ts: Math.floor(new Date(v.ts).getTime() / 1000), note: v.note || '' };
+    const rr = await api('/api/real/trades', { method: 'POST', body }); if ((rr.rule_warnings || []).length) alert('OBS – affären bryter mot dina regler:\n' + rr.rule_warnings.join('\n')); S.rightTab = 'pos'; renderRight(); loadAnalysis(true);
+  }, 'Registrera');
+}
+function quoteModal(p) {
+  modal('Ange produktkurs manuellt', [{ name: 'price', label: `Aktuell kurs för ${p.instrument.name}`, type: 'number', step: 'any' }],
+    async v => { await api(`/api/instruments/${p.instrument.id}/quote`, { method: 'POST', body: { price: num(v.price) } }); renderRight(); }, 'Spara kurs');
+}
+async function acctModal() {
+  const a = await api('/api/paper/account');
+  modal('Virtuellt investeringskapital', [{ name: 'capital', label: 'Kapital (SEK, simulerat)', type: 'number', value: a.capital }],
+    async v => { await api('/api/paper/account', { method: 'POST', body: { capital: num(v.capital) } }); renderRight(); });
+}
+$('#addAsset').onclick = () => modal('Lägg till tillgång', [
+  { name: 'id', label: 'Id (a–z, 0–9, bindestreck)', hint: 't.ex. platina' }, { name: 'name', label: 'Namn' }, { name: 'group', label: 'Grupp', value: 'Övrigt' },
+  { name: 'yahoo', label: 'Yahoo-symbol', hint: 'Verifieras mot datakällan innan den läggs till' }, { name: 'stooq', label: 'Stooq-symbol (reserv, valfri)' }],
+  async v => { await api('/api/assets', { method: 'POST', body: { id: v.id, name: v.name, group: v.group, yahoo: v.yahoo || null, stooq: v.stooq || null } }); await pollOverview(); selectAsset(v.id); }, 'Lägg till');
+
+/* --------------------------------------------------------------- chat */
+const CHIPS = ['Varför är {a} intressant just nu?', 'Vilken tillgång har bäst risk/reward?', 'Vad väntar du på innan du bekräftar en entry?', 'Har Nasdaq 100 en starkare trend än Guld?', 'När ska vi ta hem vinsten?', 'Vad skulle få dig att ändra analysen?'];
+function renderChatChips() {
+  const n = (S.overview?.assets.find(a => a.id === S.assetId)?.name) || 'tillgången';
+  $('#chatChips').innerHTML = CHIPS.map(c => `<button>${esc(c.replace('{a}', n))}</button>`).join('');
+  $('#chatChips').querySelectorAll('button').forEach(b => b.onclick = () => { $('#chatInput').value = b.textContent; $('#chatForm').requestSubmit(); });
+}
+function addMsg(role, text, meta, refs) {
+  const d = document.createElement('div'); d.className = 'msg ' + (role === 'user' ? 'user' : 'ai');
+  d.innerHTML = esc(text).replace(/\[\[([a-z0-9_]+)\]\]/g, (m, id) => `<span class="ref" data-ref="${id}">${esc(id.replace(/_/g, ' '))}</span>`) + (meta ? `<span class="meta">${esc(meta)}</span>` : '');
+  d.querySelectorAll('.ref').forEach(r => r.onclick = () => highlight([r.dataset.ref]));
+  $('#chatLog').appendChild(d); $('#chatLog').scrollTop = 1e9;
+  if (refs && refs.length) highlight(refs);
+}
+$('#chatForm').onsubmit = async e => {
+  e.preventDefault(); const q = $('#chatInput').value.trim(); if (!q) return; $('#chatInput').value = '';
+  addMsg('user', q);
+  try { const r = await api('/api/chat', { method: 'POST', body: { question: q, asset_id: S.assetId } }); addMsg('ai', r.text, r.note, r.refs); }
+  catch (er) { addMsg('ai', 'Fel: ' + er.message); }
+};
+
+/* ------------------------------------------------------------ wiring */
+function syncDetailTabs() { document.querySelectorAll('#detailTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === S.detailTab)); renderDetail(); }
+document.querySelectorAll('#detailTabs button').forEach(b => b.onclick = () => { S.detailTab = b.dataset.t; syncDetailTabs(); });
+document.querySelectorAll('#rightTabs button').forEach(b => b.onclick = () => { S.rightTab = b.dataset.t; renderRight(); });
+document.querySelectorAll('#layers input').forEach(i => i.onchange = () => { S.layers[i.dataset.layer] = i.checked; renderDrawings(); lastSig = ''; });
+$('#bell').onclick = () => { S.rightTab = 'events'; renderRight(); };
+
+(async function boot() {
+  initChart(); renderTfs();
+  await pollOverview();
+  if (!S.overview?.assets.find(a => a.id === S.assetId)) S.assetId = S.overview?.assets[0]?.id;
+  renderAssets(); renderChatChips();
+  try { (await api('/api/chat/history')).forEach(m => addMsg(m.role === 'user' ? 'user' : 'ai', m.content, m.role === 'user' ? '' : (m.mode || ''))); } catch (e) { }
+  if (S.assetId) { await loadBars(); await loadAnalysis(); }
+  renderRight();
+  setInterval(pollOverview, 15000);
+  setInterval(() => { if (S.assetId) loadBars(); }, 10000);
+  setInterval(() => { if (S.assetId) loadAnalysis(); }, 60000);
+  setInterval(() => { if (S.rightTab !== 'stats' || true) renderRight(); }, 30000);
+})();
