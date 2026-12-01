@@ -15,13 +15,63 @@ from . import db, events_cal, positions, proposals, research, risk
 from .config import env
 
 REF = re.compile(r"\[\[([a-z0-9_]+)\]\]")
+GLOSSARY = {
+    "entry": ("Entry", "Det pris där du köper. Ett 'entry-zon' är ett prisområde där köpet är intressant, inte ett exakt pris."),
+    "stop": ("Stop-loss", "Din nödbroms. Går priset ner till den nivån säljer du och accepterar en liten förlust, så att den inte växer. Utan stop kan en dålig affär bli mycket dyr."),
+    "mal": ("Mål (Target)", "Priset där du planerar att sälja med vinst. Mål 1 är ett försiktigt mål (ta gärna hem en del där), mål 2 är ett mer ambitiöst."),
+    "rr": ("Risk/reward (R/R)", "Hur mycket du kan vinna jämfört med hur mycket du riskerar. R/R 2 betyder: du riskerar 1 kr för att kunna vinna 2 kr. Under cirka 1,5–2 är det sällan värt risken."),
+    "atr": ("ATR", "Hur mycket priset i snitt rör sig på en dag. Hög ATR = stora svängningar. Används för att placera stop på rimligt avstånd."),
+    "rsi": ("RSI", "Ett mått mellan 0 och 100 på om en tillgång stigit eller fallit mycket på kort tid. Under 30–40 = har fallit mycket, över 70 = har stigit mycket (kan vara dyr)."),
+    "macd": ("MACD", "En indikator som visar om uppgången eller nedgången tar fart eller tappar kraft."),
+    "trend": ("Trend / SMA200", "SMA200 är genomsnittspriset de senaste 200 dagarna. Ligger priset över den är långsiktiga trenden uppåt, under den är den nedåt. Att köpa mot trenden är svårare."),
+    "stod": ("Stöd", "En prisnivå där priset ofta har vänt uppåt förut – som ett golv. Ju fler gånger den hållit, desto starkare."),
+    "motstand": ("Motstånd", "En prisnivå där priset ofta har vänt nedåt förut – som ett tak."),
+    "gap": ("Gap", "När priset öppnar långt från där det stängde dagen innan (t.ex. efter nyheter eller helg). En stop-order skyddar inte mot gap – du kan stängas ut till ett sämre pris."),
+    "hävstång": ("Hävstång", "Du får större rörelse för samma insats. x10 betyder att en rörelse på 1 % i underliggande blir cirka 10 % i produkten – både vinst och förlust. Därför kan du förlora nästan allt på en vanlig rörelse."),
+    "bull": ("BULL / BEAR", "Produkter som följer en tillgång med hävstång. BULL tjänar när priset stiger, BEAR när det faller. De ombalanseras varje dag, så de är mest lämpade för korta affärer."),
+    "mini": ("Mini-future / knock-out", "Hävstångsprodukt med en spärrnivå. Rör sig priset till spärren stängs produkten och du förlorar insatsen."),
+    "ombalansering": ("Daglig ombalansering", "Hävstångsprodukter nollställer hävstången varje dag. I hackig marknad tappar de värde även om tillgången står still – därför är de dåliga att hålla länge."),
+    "paper": ("Paper trading", "Låtsashandel med låtsaspengar men riktiga kurser. Perfekt för att öva och testa strategin utan att riskera något."),
+    "backtest": ("Backtest", "Att testa en regel på historiska data för att se hur den hade gått. Visar inget om framtiden, och små urval kan vara ren tur."),
+    "pvarde": ("p-värde", "Sannolikheten att resultatet är ren tur. Lågt (under 0,10) = troligen inte bara tur. Högt = vi kan inte skilja det från slump."),
+    "drawdown": ("Drawdown", "Det största fallet från en topp till en botten i din kapitalkurva. Visar hur ont det som mest har gjort."),
+    "spread": ("Spread & courtage", "Spread = skillnaden mellan köp- och säljpris. Courtage = avgift till mäklaren. Båda är kostnader som äter av vinsten, särskilt vid hävstång."),
+    "bevakning": ("Bevakning", "Systemet håller ögonen på en tillgång åt dig och varnar när något händer, utan att du köper något."),
+    "korrelation": ("Korrelation", "Hur lika två tillgångar rör sig. Guld och silver är ofta nära 1 – att köpa båda är ungefär samma satsning två gånger."),
+    "r": ("R (risk-enhet)", "Din risk i en affär räknas som 1R. Vinner du dubbla risken har du +2R, stoppas du ut −1R. Gör olika affärer jämförbara."),
+    "walkforward": ("Walk-forward / out-of-sample", "Reglerna väljs på äldre data och testas på nyare data de aldrig sett. Det är det ärliga testet – annars är det lätt att lura sig själv."),
+    "likviditet": ("Likviditet", "Hur lätt det är att köpa och sälja utan att priset rör sig. Stora index, guld och storbolag har hög likviditet."),
+}
+ALIASES = {"entry": ("entry", "ingång", "köppris"), "stop": ("stop", "stoploss", "stop-loss", "nödbroms"), "mal": ("mål", "target", "vinstmål"),
+           "rr": ("risk/reward", "risk reward", "r/r", "riskreward"), "atr": ("atr",), "rsi": ("rsi",), "macd": ("macd",), "trend": ("trend", "sma200", "sma 200", "200-dagars"),
+           "stod": ("stöd", "support"), "motstand": ("motstånd", "resistance"), "gap": ("gap", "glapp"), "hävstång": ("hävstång", "leverage", "hävstången"),
+           "bull": ("bull", "bear"), "mini": ("mini-future", "mini future", "knock-out", "knockout", "knock out", "mini"), "ombalansering": ("ombalans",),
+           "paper": ("paper", "låtsashandel", "pappershandel"), "backtest": ("backtest", "bakåttest"), "pvarde": ("p-värde", "pvärde", "p värde"),
+           "drawdown": ("drawdown",), "spread": ("spread", "courtage"), "bevakning": ("bevakning", "bevaka"), "korrelation": ("korrelation", "korrelerad"),
+           "r": (" r-enhet", "r-multipel", "vad är r"), "walkforward": ("walk-forward", "walk forward", "out-of-sample", "out of sample"), "likviditet": ("likviditet",)}
+STATUS_PLAIN = {
+    "MÖJLIG ENTRY": ("🟢", "Möjligt köpläge", "Signalerna stämmer och risken i förhållande till vinsten ser rimlig ut. Det är inget löfte – följ alltid planen och ha stop-loss."),
+    "BEVAKA": ("🟡", "Intressant – vänta", "Tillgången närmar sig en bra nivå men har inte gett köpsignal än. Gör inget ännu, låt systemet bevaka."),
+    "AVVAKTA": ("⚪", "Gör inget just nu", "Inget tydligt läge eller för dålig risk i förhållande till vinsten. Att inte handla är ett fullgott beslut."),
+    "KÖP INTE": ("🔴", "Undvik", "Risken är för hög just nu, till exempel nedåtgående trend eller överköpt."),
+}
+
+
+def find_term(ql: str) -> str | None:
+    for key, al in ALIASES.items():
+        if any(a in ql for a in al):
+            return key
+    return None
+
+
 SYSTEM = """Du är AI-analytikern i ett lokalt trading-dashboard. Regler:
 - Använd ENDAST siffror och nivåer som finns i UNDERLAG (JSON). Hitta aldrig på kurser, nivåer, sannolikheter eller nyheter.
 - Hänvisa till nivåer i charten med [[id]] där id finns i drawings (t.ex. [[support_1]], [[stop]], [[t1]]). Ange även priset.
 - Sannolikheter får bara komma från fälten forecast.probabilities (bootstrap-modell) och backtest (historik); säg att de är modellbaserade och osäkra.
 - Fundamenta, makro och nyheter är INTE verifierade av systemet – säg det om frågan rör dem.
 - Du lägger inga order och ändrar inga positioner. Det här är inte finansiell rådgivning; var kortfattad och konkret på svenska.
-- Om underlag saknas (ingen data/analys): säg det rakt ut."""
+- Om underlag saknas (ingen data/analys): säg det rakt ut.
+- Användaren är nybörjare: skriv enkelt, undvik facktermer eller förklara dem med en halv mening, och avsluta med vad personen konkret kan göra härnäst (ofta: vänta, bevaka eller öva med paper trading)."""
 
 
 def context(md, asset_id: str | None) -> dict:
@@ -67,8 +117,14 @@ def context(md, asset_id: str | None) -> dict:
     return ctx
 
 
+def _n1(x):
+    """En decimal med svenskt komma."""
+    return f"{x:.1f}".replace(".", ",")
+
+
 def _fmt(x):
-    return f"{x:,.2f}".replace(",", " ")
+    """Svensk talformatering: 1 234,56"""
+    return f"{x:,.2f}".replace(",", " ").replace(".", ",")
 
 
 def rule_based(question: str, ctx: dict, asset_id: str | None) -> tuple[str, list[str]]:
@@ -76,6 +132,37 @@ def rule_based(question: str, ctx: dict, asset_id: str | None) -> tuple[str, lis
     sel = ctx.get("selected")
     refs: list[str] = []
     ov = [a for a in ctx["assets_overview"] if a.get("status")]
+    term = find_term(ql)
+    if term and any(k in ql for k in ("vad är", "vad betyder", "förklara", "vad innebär", "betyder", "what is", "vad gör")) and not any(k in ql for k in ("det jag ser", "sidan", "charten")):
+        title, text = GLOSSARY[term]
+        return f"{title}: {text}", []
+    if any(k in ql for k in ("det jag ser", "förklara sidan", "förklara charten", "hur läser jag", "vad ser jag", "hur fungerar sidan", "förklara allt")):
+        t = ("Så läser du charten: ljusstaplarna är priset (grönt = steg, rött = föll). Blått band = ENTRY-ZON (där köp är intressant), röd linje = STOP-LOSS (nödbroms), gröna linjer = MÅL (där du säljer med vinst), "
+             "turkosa streck = STÖD (golv), orange streck = MOTSTÅND (tak), grå linjer = gårdagens högsta/lägsta/stängning, gula lodräta linjer = stora nyheter (t.ex. räntebesked), och den grå konen = osäkerheten framåt.")
+        if sel:
+            A = sel["analysis"]
+            icon, head, expl = STATUS_PLAIN.get(A["status"], ("", A["status"], ""))
+            t = f"Just nu för {next((a['name'] for a in ctx['assets_overview'] if a['id'] == sel['asset_id']), sel['asset_id'])}: {icon} {head}. {expl} " + t
+        return t, []
+    if any(k in ql for k in ("vad ska jag göra", "ska jag köpa", "köpa nu", "ska jag sälja", "vad gör jag", "köper jag", "är det bra att köpa", "bör jag")):
+        if not sel:
+            return "Välj först en tillgång i listan till vänster, så säger jag vad systemet ser för just den.", []
+        A = sel["analysis"]
+        icon, head, expl = STATUS_PLAIN.get(A["status"], ("", A["status"], ""))
+        name = next((a["name"] for a in ctx["assets_overview"] if a["id"] == sel["asset_id"]), sel["asset_id"])
+        ev = ctx.get("evidence")
+        t = f"{name}: {icon} {head}. {expl}"
+        if A["status"] in ("MÖJLIG ENTRY", "BEVAKA"):
+            pl = A["plan"]
+            e0 = pl["entries"][0]["price"]
+            risk_pct, gain_pct = abs((pl["stop"] / e0 - 1) * 100), abs((pl["t1"] / e0 - 1) * 100)
+            t += (f" Om du ändå vill: köp runt [[entry_zone]] {_fmt(e0)}, lägg stop-loss vid [[stop]] {_fmt(pl['stop'])}, sälj (del av) vid [[t1]] {_fmt(pl['t1'])}. "
+                  f"Du riskerar ungefär {_n1(risk_pct)} % för att kunna vinna {_n1(gain_pct)} % (utan hävstång).")
+        if ev and ev["verdict"] != "PRELIMINÄRT_OK":
+            t += " Viktigt: systemets regler är ännu EJ bevisade att slå slumpen – öva med paper trading först och riskera aldrig mer än du har råd att förlora."
+        else:
+            t += " Öva gärna med paper trading först, och riskera aldrig mer än du har råd att förlora."
+        return t + " (Inte finansiell rådgivning.)", ["entry_zone", "stop", "t1"] if A["status"] in ("MÖJLIG ENTRY", "BEVAKA") else []
     if any(k in ql for k in ("bevis", "fördel", "edge", "fungerar strategin")):
         ev = ctx.get("evidence")
         if not ev:
@@ -146,7 +233,9 @@ def rule_based(question: str, ctx: dict, asset_id: str | None) -> tuple[str, lis
     pr = sel["forecast"].get("probabilities")
     pt = (f" Modellbaserad (bootstrap, osäker) sannolikhet att Target 1 nås före stop: {pr['t1_first']:.0%}; stop först: {pr['stop_first']:.0%}." if pr else "")
     lv = (f" Entry-zon [[entry_zone]], stop [[stop]] {_fmt(plan['stop'])}, T1 [[t1]] {_fmt(plan['t1'])}, T2 [[t2]] {_fmt(plan['t2'])}, netto-R/R {plan['rr_net']:.1f}." if active else "")
-    return f"{name}: status {A['status']}, styrka {A['score']:.0f}/100, RSI {A['rsi']:.0f}.{lv}{pt}", (["entry_zone", "stop", "t1", "t2"] if active else [])
+    icon, head, expl = STATUS_PLAIN.get(A["status"], ("", A["status"], ""))
+    hint = " Du kan fråga mig t.ex.: 'förklara det jag ser', 'vad ska jag göra?', 'vad betyder stop-loss?', 'varför är det intressant?' eller 'vad väntar du på?'."
+    return f"{name}: {icon} {head}. {expl} (Styrka {A['score']:.0f}/100, RSI {A['rsi']:.0f}.){lv}{pt}{hint}", (["entry_zone", "stop", "t1", "t2"] if active else [])
 
 
 def ask_llm(question: str, ctx: dict, history: list[dict]) -> str:

@@ -1,4 +1,5 @@
 """Tester för förbättringarna: gap/föregående dagar, hävstångsplanering, gränser, kalender, notiser, journal, bevis. SYNTETISK data."""
+import re
 import time
 from datetime import datetime, timezone
 
@@ -461,3 +462,62 @@ def test_bars_are_gzipped_and_limit_param_works(tmp_path, monkeypatch):
         assert full.headers.get("content-encoding") == "gzip" and len(full.json()["bars"]) == 1500      # standardgräns för dagsvy
         assert len(c.get("/api/asset/gold/bars?tf=1d&limit=3", headers=H).json()["bars"]) == 3
         assert len(c.get("/api/asset/gold/bars?tf=1d&limit=99999", headers=H).json()["bars"]) == 2000   # tak 5000
+
+
+# --------------------------------------------------------------- nybörjarhjälp
+def _ctx(status="BEVAKA", evidence=None, selected=True):
+    from analyst import drawings
+    from analyst.analysis import evaluate
+    d = prepare(synth(n=600, seed=32, drift=0.0006))
+    a = evaluate(d, len(d) - 1)
+    a["status"] = status
+    dr = drawings.build(d, a, "gold")
+    ctx = {"assets_overview": [{"id": "gold", "name": "Guld", "status": status, "score": 60.0, "close": 100.0, "rsi": 50.0, "uptrend": True, "downtrend": False,
+                                "pct_from_sma200": 3.0, "rr_net": 2.0, "entry": 1, "stop": 1, "t1": 1, "t2": 1, "basis": "x"}],
+           "evidence": evidence, "risk": {"real_halts": [], "paper_halts": []}, "calendar": []}
+    if selected:
+        ctx["selected"] = {"asset_id": "gold", "analysis": {**{k: a[k] for k in ("status", "score", "close", "atr", "rsi", "sma50", "sma200", "uptrend", "downtrend", "reasons", "against", "plan", "supports", "resistances")},
+                           "backtest": {"n": 0}, "ctx": a["ctx"]}, "drawings": [{k: x.get(k) for k in ("id", "kind", "label", "price", "p1", "p2")} for x in dr],
+                           "forecast": {"probabilities": None, "confirm": [], "invalidate": []}}
+    return ctx, {x["id"] for x in dr}
+
+
+def test_glossary_covers_terms_and_answers_in_plain_swedish():
+    from analyst import chat
+    assert set(chat.ALIASES) == set(chat.GLOSSARY)                       # varje term har alias och definition
+    ctx, _ = _ctx()
+    for q, must in [("Vad betyder stop-loss?", "nödbroms"), ("Vad är hävstång?", "Hävstång"), ("förklara gap", "öppnar"), ("Vad är RSI?", "0 och 100"),
+                    ("vad innebär risk/reward", "1 kr"), ("Vad är paper trading?", "låtsas"), ("Förklara drawdown", "kapitalkurva")]:
+        text, _ = chat.rule_based(q, ctx, "gold")
+        assert must.lower() in text.lower(), (q, text)
+    for t in chat.GLOSSARY.values():
+        assert len(t[1]) > 20 and not any(w in t[1] for w in ("alpha", "heteroskedast"))   # korta, begripliga förklaringar
+
+
+def test_explain_what_i_see_and_what_should_i_do():
+    from analyst import chat
+    ctx, valid = _ctx("BEVAKA", evidence={"verdict": "EJ_BEVISAD", "text": "x"})
+    t, _ = chat.rule_based("Förklara det jag ser", ctx, "gold")
+    assert "Så läser du charten" in t and "STOP-LOSS" in t and "Intressant" in t
+    t, refs = chat.rule_based("Vad ska jag göra nu?", ctx, "gold")
+    assert "Intressant" in t and "inte bevisade" in t.lower().replace("ännu ", "") or "EJ bevisade" in t
+    assert set(chat.REF.findall(t)) <= valid and "Inte finansiell rådgivning" in t
+    assert not re.search(r"\d\.\d", t.split("Om du ändå vill")[1])           # svensk decimalkomma i hela svaret
+    ctx2, _ = _ctx("AVVAKTA", evidence={"verdict": "PRELIMINÄRT_OK", "text": "x"})
+    t2, refs2 = chat.rule_based("ska jag köpa?", ctx2, "gold")
+    assert "Gör inget" in t2 and refs2 == [] and "EJ bevisade" not in t2
+    t3, _ = chat.rule_based("vad ska jag göra", _ctx(selected=False)[0], None)
+    assert "Välj först" in t3
+
+
+def test_default_answer_suggests_what_to_ask_and_glossary_endpoint(tmp_path, monkeypatch):
+    from analyst import chat
+    ctx, _ = _ctx("AVVAKTA")
+    t, _ = chat.rule_based("hej", ctx, "gold")
+    assert "Du kan fråga mig" in t and "Gör inget" in t
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        c.cookies.set("cc_token", server.token())
+        g = c.get("/api/glossary", headers={"X-Requested-With": "cc"}).json()
+        assert g["terms"]["stop"]["title"] == "Stop-loss" and set(g["status"]) == {"MÖJLIG ENTRY", "BEVAKA", "AVVAKTA", "KÖP INTE"}
+        assert all(v["icon"] and v["head"] for v in g["status"].values())

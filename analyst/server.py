@@ -465,6 +465,12 @@ def chat_ep(c: ChatIn):
     return chat.answer(md, c.question, c.asset_id)
 
 
+@app.get("/api/glossary")
+def glossary():
+    return {"terms": {k: {"title": v[0], "text": v[1]} for k, v in chat.GLOSSARY.items()}, "aliases": chat.ALIASES,
+            "status": {k: {"icon": v[0], "head": v[1], "text": v[2]} for k, v in chat.STATUS_PLAIN.items()}}
+
+
 @app.get("/api/chat/history")
 def chat_hist(asset_id: str | None = None):
     rows = db.q("SELECT ts,asset_id,role,content,refs,mode FROM chat ORDER BY id DESC LIMIT 60")

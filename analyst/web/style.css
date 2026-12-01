@@ -77,3 +77,24 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{padding:4px 6px;t
 tr.rec td{background:#13203a}tr.bad td{color:#7b8da6}
 .chk{display:flex;gap:8px;align-items:flex-start;margin:5px 0}.chk b{min-width:18px}
 .gridf{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}.gridf .fld{margin:4px 0}
+
+body.simple .adv{display:none!important}
+.term{border-bottom:1px dotted var(--mut);cursor:help;position:relative}
+.term:hover::after{content:attr(data-tip);position:absolute;left:0;top:120%;width:260px;z-index:60;background:#0b1424;border:1px solid var(--acc);color:var(--tx);padding:8px 10px;border-radius:8px;font-size:11.5px;line-height:1.4;font-weight:400;white-space:normal;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+.welcome{background:linear-gradient(90deg,#13284a,#0f1b30);border-bottom:1px solid var(--acc);padding:10px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.welcome b{color:#fff}
+.summary{border:1px solid var(--bd);border-left:4px solid var(--acc);background:#0f1a2c;border-radius:9px;padding:11px 13px;margin-bottom:12px;font-size:13.5px;line-height:1.55}
+.summary.s-ENTRY{border-left-color:var(--up)}.summary.s-WATCH{border-left-color:var(--yel)}.summary.s-WAIT{border-left-color:#7b8da6}.summary.s-NOBUY{border-left-color:var(--dn)}
+.summary p{margin:5px 0}.summary .next{margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd);color:#cfe1ff}
+.chat-hint{padding:6px 12px;font-size:11.5px;color:var(--mut);background:#0d1626;border-bottom:1px solid var(--bd)}
+.chips .lab{width:100%;font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:var(--mut);margin-top:3px}
+.chips .beg button{border-color:#2a5a9a;color:#9cc4ff}
+#chatInput{font-size:14px;padding:9px 11px}.msg{font-size:13.5px;line-height:1.5}
+.guide h3{margin:14px 0 4px;font-size:13px;color:var(--acc)}.guide p,.guide li{font-size:13px;line-height:1.55;margin:3px 0}.guide ul{padding-left:18px;margin:4px 0}
+.guide .st{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:start}.guide .modal{width:640px}
+.sw{display:inline-block;width:22px;height:0;border-top:3px solid;vertical-align:middle;margin-right:6px}
+
+#main{overflow:hidden}#center{min-height:0;overflow:hidden}#detail{min-height:0}#right{min-height:0;overflow:hidden}
+#rightTop{flex:1 1 46%}#chatPanel{flex:1 1 54%;min-height:260px}
+#chatLog{min-height:90px}
+#chatChips{max-height:112px;overflow:auto;flex:0 0 auto}
+.chips .more{background:transparent;border:0;color:var(--acc);font-size:11px;text-decoration:underline}

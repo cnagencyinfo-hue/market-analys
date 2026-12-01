@@ -230,6 +230,63 @@ function selectAsset(id) {
 }
 function setTf(tf) { S.tf = tf; localStorage.setItem('cc.tf', tf); G._key = null; renderTfs(); loadBars().then(renderDrawings); }
 
+
+/* ------------------------------------------------------- nybörjarhjälp */
+S.gl = null;
+async function loadGlossary() { try { S.gl = await api('/api/glossary'); } catch (e) { S.gl = { terms: {}, status: {} }; } }
+function term(label, key) { const t = S.gl && S.gl.terms && S.gl.terms[key]; return t ? `<span class="term" data-tip="${esc(t.text)}">${label}</span>` : label; }
+function plainStatus(s) { const x = S.gl && S.gl.status && S.gl.status[s]; return x ? `${x.head}. ${x.text}` : s; }
+function plainSummary(a) {
+  const st = (S.gl && S.gl.status && S.gl.status[a.status]) || { icon: '', head: a.status, text: '' };
+  const nm = (S.overview && S.overview.assets.find(x => x.id === a.asset_id) || {}).name || '';
+  const P = [`<p><b>${st.icon} ${esc(nm)}: ${esc(st.head)}.</b> ${esc(st.text)}</p>`];
+  P.push(`<p>${a.uptrend ? 'Långsiktigt pekar priset <b>uppåt</b> (över sitt 200-dagarssnitt).' : a.downtrend ? 'Långsiktigt pekar priset <b>nedåt</b> – att köpa mot trenden är svårare.' : 'Trenden är <b>blandad</b>, ingen tydlig riktning.'} ` +
+    (a.rsi > 70 ? `Priset har stigit mycket på kort tid (${term('RSI', 'rsi')} ${fmt(a.rsi, 0)}) och kan vara dyrt.` : a.rsi < 35 ? `Priset har fallit mycket på kort tid (${term('RSI', 'rsi')} ${fmt(a.rsi, 0)}) – kan vara billigt, men kan också falla vidare.` : '') + '</p>');
+  const active = ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status);
+  if (active) {
+    const p = a.plan, e = p.entries[0].price, risk = Math.abs((p.stop / e - 1) * 100), gain = Math.abs((p.t1 / e - 1) * 100);
+    P.push(`<p><b>Planen i klartext:</b> köp runt <b>${fmt(e)}</b> (${term('entry', 'entry')}). Går priset ner till <b>${fmt(p.stop)}</b> säljer du direkt (${term('stop-loss', 'stop')}) – då förlorar du ca ${fmt(risk, 1)} %. Går det upp till <b>${fmt(p.t1)}</b> säljer du (hela eller en del) med ca ${fmt(gain, 1)} % vinst (${term('mål', 'mal')}). Du riskerar alltså ${fmt(risk, 1)} % för att kunna vinna ${fmt(gain, 1)} % <span class="mut">(utan ${term('hävstång', 'hävstång')})</span>.</p>`);
+  }
+  if (a.ctx && a.ctx.next_is_weekend) P.push(`<p>⚠ Nästa handelsdag kommer efter en helg: ett ${term('stop', 'stop')} fungerar inte när marknaden är stängd, så priset kan öppna på en helt annan nivå (${term('gap', 'gap')}).</p>`);
+  const ev = S.overview && S.overview.evidence;
+  if (!ev || ev.verdict !== 'PRELIMINÄRT_OK') P.push(`<p>ℹ Systemets regler är <b>ännu inte bevisade</b> att slå slumpen. Öva först med ${term('paper trading', 'paper')} (låtsashandel) och riskera aldrig mer än du har råd att förlora.</p>`);
+  const next = a.status === 'MÖJLIG ENTRY' ? 'Titta på planen nedan. Vill du öva: klicka <b>Paper-affär</b> på förslaget i högerspalten.' :
+    a.status === 'BEVAKA' ? 'Klicka <b>Bevaka</b> på förslaget i högerspalten – då varnar systemet när något händer. Köp inte ännu.' :
+    'Inget att göra just nu. Kolla en annan tillgång i listan till vänster, eller kom tillbaka senare.';
+  P.push(`<div class="next"><b>👉 Nästa steg:</b> ${next}</div>`);
+  const cls = { 'MÖJLIG ENTRY': 'ENTRY', 'BEVAKA': 'WATCH', 'KÖP INTE': 'NOBUY' }[a.status] || 'WAIT';
+  return `<div class="summary s-${cls}">${P.join('')}</div>`;
+}
+function openGuide() {
+  const root = $('#modalRoot');
+  root.innerHTML = `<div class="back"><div class="modal guide"><h2>👋 Så använder du sidan</h2>
+   <h3>Vad är det här?</h3><p>Ett verktyg som <b>analyserar marknaden åt dig</b> och föreslår lägen att köpa. Det köper och säljer <b>aldrig</b> något själv – du bestämmer och handlar själv hos din mäklare.</p>
+   <h3>3 steg</h3><ul><li><b>1. Välj en tillgång</b> i listan till vänster (guld, Nasdaq …). Mitten visar kursen som ett diagram.</li>
+   <li><b>2. Läs rutan "Analys"</b> under diagrammet. Överst står det i klartext vad som gäller just nu och vad du kan göra.</li>
+   <li><b>3. Fråga AI:n</b> längst ner till höger om du undrar något. Tryck på en färdig fråga eller skriv som du pratar.</li></ul>
+   <h3>Vad betyder färgerna på tillgångarna?</h3><div class="st"><span>🟢</span><span><b>Möjligt köpläge</b> – signalerna stämmer. Följ alltid planen.</span><span>🟡</span><span><b>Intressant – vänta</b> – inte köpläge än. Bevaka.</span>
+   <span>⚪</span><span><b>Gör inget</b> – inget bra läge just nu. Det är helt okej.</span><span>🔴</span><span><b>Undvik</b> – för hög risk.</span></div>
+   <h3>Linjerna i diagrammet</h3><p><span class="sw" style="border-color:#4f9dff"></span>Blått band = <b>entry-zon</b> (där köp är intressant) &nbsp; <span class="sw" style="border-color:#ff5c6c"></span>Röd = <b>stop-loss</b> (nödbroms) &nbsp; <span class="sw" style="border-color:#2ecc8f"></span>Grön = <b>mål</b> (sälj med vinst) &nbsp; <span class="sw" style="border-color:#27b5a6"></span>Turkos = <b>stöd</b> (golv) &nbsp; <span class="sw" style="border-color:#f0a24a"></span>Orange = <b>motstånd</b> (tak)</p>
+   <p class="mut">Håll musen över understrukna ord för förklaring.</p>
+   <h3>Viktigast att komma ihåg</h3><ul><li>Börja med <b>Paper trading</b> (låtsashandel) – inga riktiga pengar.</li><li>Systemets regler är <b>ännu inte bevisade</b> att slå slumpen.</li><li><b>Hävstång</b> (BULL x10 m.fl.) kan göra att du förlorar nästan allt på en vanlig dagsrörelse.</li><li>Riskera aldrig mer än du har råd att förlora. Det här är inte finansiell rådgivning.</li></ul>
+   <h3>Frågor du kan ställa AI:n</h3><ul><li>"Förklara det jag ser"</li><li>"Vad ska jag göra nu?"</li><li>"Vad betyder stop-loss?" / "Vad är hävstång?"</li><li>"Varför är den här intressant?" / "Vad väntar du på?"</li></ul>
+   <p class="mut">Vill du se mer? Tryck <b>Läge: Enkelt</b> uppe till höger för att visa avancerade flikar (risk, bevis, journal m.m.).</p>
+   <div class="mfoot"><button class="btn" id="gClose">Okej, jag förstår</button></div></div></div>`;
+  $('#gClose').onclick = () => { root.innerHTML = ''; localStorage.setItem('cc.welcomed', '1'); $('#welcome').style.display = 'none'; };
+}
+function applyMode() {
+  const simple = (localStorage.getItem('cc.mode') || 'simple') === 'simple';
+  document.body.classList.toggle('simple', simple);
+  $('#modeBtn').textContent = 'Läge: ' + (simple ? 'Enkelt' : 'Avancerat');
+  if (simple) { if (S.detailTab !== 'analysis') { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos', 'events'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
+}
+function showWelcome() {
+  if (localStorage.getItem('cc.welcomed')) return;
+  const w = $('#welcome'); w.style.display = '';
+  w.innerHTML = `<span><b>Ny här?</b> Välj en tillgång till vänster, läs rutan "Analys" under diagrammet och fråga AI:n om något är oklart. Inget köps automatiskt.</span><button class="btn small" id="wGuide">Visa guiden</button><button class="btn sec small" id="wClose">Stäng</button>`;
+  $('#wGuide').onclick = openGuide; $('#wClose').onclick = () => { localStorage.setItem('cc.welcomed', '1'); w.style.display = 'none'; };
+}
+
 /* ---------------------------------------------------------------- UI */
 function renderTfs() {
   $('#tfs').innerHTML = Object.entries(TFS).map(([k, v]) => `<button data-tf="${k}" class="${S.tf === k ? 'on' : ''}">${v}</button>`).join('');
@@ -259,16 +316,16 @@ function renderTicker() {
   $('#bellCount').textContent = o.alerts_unack;
   const st = $('#stor'); if (o.storage_warning) { st.style.display = ''; st.textContent = '⚠ Data sparas inte permanent'; st.title = o.storage_warning; } else st.style.display = 'none';
   const ev = o.evidence, pe = $('#evid');
-  if (!ev) { pe.textContent = 'Bevis: ej testat'; pe.className = 'pill evidwarn'; pe.title = 'Kör bevistestet under fliken Bevis'; }
-  else { pe.textContent = 'Bevis: ' + ({ PRELIMINÄRT_OK: 'preliminärt OK', EJ_BEVISAD: 'EJ BEVISAD', OTILLRÄCKLIGT: 'otillräckligt underlag' }[ev.verdict] || ev.verdict);
-    pe.className = 'pill ' + (ev.verdict === 'PRELIMINÄRT_OK' ? 'evidok' : ev.verdict === 'EJ_BEVISAD' ? 'evidbad' : 'evidwarn'); pe.title = ev.text; }
+  if (!ev) { pe.textContent = 'Strategi: ej testad ⓘ'; pe.className = 'pill evidwarn'; pe.title = 'Systemets regler har inte testats mot slump än. Behandla förslagen som övningsmaterial. (Kör testet i avancerat läge → fliken Bevis.)'; }
+  else { pe.textContent = 'Strategi: ' + ({ PRELIMINÄRT_OK: 'preliminärt OK', EJ_BEVISAD: 'ej bevisad', OTILLRÄCKLIGT: 'för lite data' }[ev.verdict] || ev.verdict) + ' ⓘ';
+    pe.className = 'pill ' + (ev.verdict === 'PRELIMINÄRT_OK' ? 'evidok' : ev.verdict === 'EJ_BEVISAD' ? 'evidbad' : 'evidwarn'); pe.title = ev.text + ' Förenklat: en "ej bevisad" strategi har i tester inte varit bättre än slump. Öva med paper trading.'; }
 }
 function renderAssets() {
   const o = S.overview; if (!o) return;
   const groups = {}; o.assets.forEach(a => (groups[a.group] ||= []).push(a));
   $('#assetList').innerHTML = Object.entries(groups).map(([g, as]) => `<div class="grp">${esc(g)}</div>` + as.map(a =>
     `<div class="asset ${a.id === S.assetId ? 'sel' : ''}" data-id="${a.id}"><div><div class="nm"><span class="dot ${a.freshness.state}" title="${esc(a.freshness.label)}"></span> ${esc(a.name)}</div>
-     <div class="sub">${a.status ? `<span class="chip ${CLS(a.status)}">${esc(a.status)}</span>` : '<span class="chip">ingen analys</span>'}${a.proposal ? '<span class="badge">förslag</span>' : ''}</div></div>
+     <div class="sub">${a.status ? `<span class="chip ${CLS(a.status)}" title="${esc(plainStatus(a.status))}">${esc(a.status)}</span>` : '<span class="chip">ingen analys</span>'}${a.proposal ? '<span class="badge">förslag</span>' : ''}</div></div>
      <div class="pr"><div>${fmt(a.price)}</div><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div></div>`).join('')).join('');
   $('#assetList').querySelectorAll('.asset').forEach(e => e.onclick = () => selectAsset(e.dataset.id));
 }
@@ -284,13 +341,13 @@ function renderDetail() {
   const T = S.detailTab;
   if (T === 'analysis') {
     const p = a.plan, active = ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status);
-    el.innerHTML = (a.new_blocked || []).map(t => `<div class="errbox">⛔ ${esc(t)}</div>`).join('') + (a.status_note ? `<div class="warnbox">${esc(a.status_note)}</div>` : '') + `<div class="cols"><div>
+    el.innerHTML = plainSummary(a) + (a.new_blocked || []).map(t => `<div class="errbox">⛔ ${esc(t)}</div>`).join('') + (a.status_note ? `<div class="warnbox">${esc(a.status_note)}</div>` : '') + `<div class="cols"><div>
       <div class="row"><span class="chip ${CLS(a.status)}">${esc(a.status)}</span><span class="mut">Styrka ${fmt(a.score, 0)}/100 (heuristik) · RSI ${fmt(a.rsi, 0)} · ATR ${fmt(a.atr)} · ${a.uptrend ? 'upptrend' : a.downtrend ? 'nedtrend' : 'blandad trend'}</span></div>
       <div class="mut small" style="margin-top:4px">${esc(a.analysis_basis)} · beräknad ${dt(a.computed_at)}</div>
       <div class="sec-t">Varför</div><ul class="ul">${a.reasons.map(r => `<li><b>${esc(r[0])}</b>: ${esc(r[2])}</li>`).join('') || '<li class="mut">Inga starka skäl</li>'}</ul>
       <div class="sec-t">Motargument & osäkerheter</div><ul class="ul">${a.against.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
-      <div>${active ? `<div class="sec-t">Handelsplan (underliggande)</div><div class="kv"><div class="e">Entry<b>${p.entries.map(e => fmt(e.price)).join(' / ')}</b></div><div class="s">Stop<b>${fmt(p.stop)}</b></div><div class="t">Mål 1<b>${fmt(p.t1)}</b></div><div class="t">Mål 2<b>${fmt(p.t2)}</b></div></div>
-      <div class="mut small">Risk/reward ${fmt(p.rr1, 1)} brutto · ${fmt(p.rr_net, 1)} netto efter ${p.cost_pct}% kostnad · horisont: ${esc(p.horizon)} · mål 1 från ${esc(p.t1_src)}</div>` : `<div class="warnbox">Ingen aktiv handelsplan – ${esc(a.status)}.</div>`}
+      <div>${active ? `<div class="sec-t">Handelsplan (underliggande)</div><div class="kv"><div class="e">${term('Entry','entry')}<b>${p.entries.map(e => fmt(e.price)).join(' / ')}</b></div><div class="s">${term('Stop','stop')}<b>${fmt(p.stop)}</b></div><div class="t">${term('Mål 1','mal')}<b>${fmt(p.t1)}</b></div><div class="t">${term('Mål 2','mal')}<b>${fmt(p.t2)}</b></div></div>
+      <div class="mut small">${term('Risk/reward','rr')} ${fmt(p.rr1, 1)} brutto · ${fmt(p.rr_net, 1)} netto efter ${p.cost_pct}% kostnad · horisont: ${esc(p.horizon)} · mål 1 från ${esc(p.t1_src)}</div>` : `<div class="warnbox">Ingen aktiv handelsplan – ${esc(a.status)}.</div>`}
       <div class="sec-t">Nivåer</div><table>${a.drawings.filter(d => d.type === 'hline' && ['support', 'resistance'].includes(d.kind)).map(d => `<tr><td><span class="ref" data-ref="${d.id}">${esc(d.label)}</span></td><td class="r">${fmt(d.price)}</td></tr>`).join('')}</table>
       <div class="sec-t">Historisk träffbild (samma regler, in-sample)</div>${a.backtest.n ? `<div>n=${a.backtest.n}${a.backtest.n < 20 ? ' <span class="badge chg">för få för slutsatser</span>' : ''} · mål 1 ${fmt(a.backtest.hit_t1 * 100, 0)}% · stop ${fmt(a.backtest.stopped * 100, 0)}% · snitt ${fmt(a.backtest.avg_R)}R</div>` : '<div class="mut">Inga tidigare signaler.</div>'}</div></div>`;
   } else if (T === 'gap') {
@@ -358,8 +415,8 @@ async function renderProposals(el) {
     return `<div class="card ${p.asset_id === S.assetId ? 'sel' : ''}" data-id="${esc(p.id)}" data-asset="${esc(p.asset_id)}">
     <h3><span>${esc(names[p.asset_id] || p.asset_id)} <span class="chip ${CLS(s.status)}">${esc(s.status)}</span></span><span class="row">${changed ? '<span class="badge chg" title="Planen har ändrats – se Versioner">ändrad v' + p.current_version + '</span>' : ''}<span class="badge">${esc(p.user_state)}</span></span></h3>
     <div class="mut small">Kurs ${fmt(s.price)} · ${esc(s.strategy || '')} · styrka ${fmt(s.score, 0)}/100 · ${esc(pl.horizon)}</div>
-    <div class="kv"><div class="e">Entry<b>${pl.entries.map(e => fmt(e.price)).join('/')}</b></div><div class="s">Stop<b>${fmt(pl.stop)}</b></div><div class="t">Mål 1<b>${fmt(pl.t1)}</b></div><div class="t">Mål 2<b>${fmt(pl.t2)}</b></div></div>
-    <div class="small">R/R netto <b>${fmt(pl.rr_net, 1)}</b> · ${s.model_prob ? 'modell: mål först ' + fmt(s.model_prob.t1_first * 100, 0) + '%' : ''}</div>
+    <div class="kv"><div class="e">${term('Entry','entry')}<b>${pl.entries.map(e => fmt(e.price)).join('/')}</b></div><div class="s">${term('Stop','stop')}<b>${fmt(pl.stop)}</b></div><div class="t">${term('Mål 1','mal')}<b>${fmt(pl.t1)}</b></div><div class="t">${term('Mål 2','mal')}<b>${fmt(pl.t2)}</b></div></div>
+    <div class="small">${term('R/R netto','rr')} <b>${fmt(pl.rr_net, 1)}</b> · ${s.model_prob ? 'modell: mål först ' + fmt(s.model_prob.t1_first * 100, 0) + '%' : ''}</div>
     <div class="small mut" style="margin-top:3px">${esc(s.against[0] || '')}</div>
     <div class="row"><button class="btn small" data-a="open">Granska i chart</button><button class="btn sec small" data-a="watch">Bevaka</button>
       <button class="btn sec small" data-a="paper">Paper-affär</button><button class="btn sec small" data-a="real">Registrera verklig</button><button class="btn dng small" data-a="reject">Avvisa</button></div></div>`; }).join('');
@@ -568,10 +625,15 @@ $('#addAsset').onclick = () => modal('Lägg till tillgång', [
 
 /* --------------------------------------------------------------- chat */
 const CHIPS = ['Varför är {a} intressant just nu?', 'Vilken tillgång har bäst risk/reward?', 'Vad väntar du på innan du bekräftar en entry?', 'Har Nasdaq 100 en starkare trend än Guld?', 'När ska vi ta hem vinsten?', 'Vad skulle få dig att ändra analysen?'];
+let moreChips = false;
 function renderChatChips() {
   const n = (S.overview?.assets.find(a => a.id === S.assetId)?.name) || 'tillgången';
-  $('#chatChips').innerHTML = CHIPS.map(c => `<button>${esc(c.replace('{a}', n))}</button>`).join('');
-  $('#chatChips').querySelectorAll('button').forEach(b => b.onclick = () => { $('#chatInput').value = b.textContent; $('#chatForm').requestSubmit(); });
+  const BEG = ['Förklara det jag ser', 'Vad ska jag göra nu?', 'Vad betyder stop-loss?', 'Vad är hävstång?'];
+  $('#chatChips').innerHTML = '<div class="lab">Ny här? Börja med dessa</div><div class="beg" style="display:contents">' + BEG.map(c => `<button>${esc(c)}</button>`).join('') + '</div>' +
+    (moreChips ? '<div class="lab">Fler frågor</div>' + CHIPS.map(c => `<button>${esc(c.replace('{a}', n))}</button>`).join('') : '') +
+    `<button class="more" id="moreChips">${moreChips ? 'Visa färre' : 'Fler frågor ▾'}</button>`;
+  $('#chatChips').querySelectorAll('button:not(.more)').forEach(b => b.onclick = () => { $('#chatInput').value = b.textContent; $('#chatForm').requestSubmit(); });
+  $('#moreChips').onclick = () => { moreChips = !moreChips; renderChatChips(); };
 }
 function addMsg(role, text, meta, refs) {
   const d = document.createElement('div'); d.className = 'msg ' + (role === 'user' ? 'user' : 'ai');
@@ -594,12 +656,16 @@ document.querySelectorAll('#rightTabs button').forEach(b => b.onclick = () => { 
 document.querySelectorAll('#layers input').forEach(i => i.onchange = () => { S.layers[i.dataset.layer] = i.checked; renderDrawings(); lastSig = ''; });
 $('#bell').onclick = () => { S.rightTab = 'events'; renderRight(); };
 
+$('#helpBtn').onclick = openGuide;
+$('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.getItem('cc.mode') || 'simple') === 'simple' ? 'adv' : 'simple'); applyMode(); renderRight(); renderDetail(); };
+
 (async function boot() {
-  initChart(); renderTfs();
+  initChart(); renderTfs(); await loadGlossary(); applyMode(); showWelcome();
   await pollOverview();
   if (!S.overview?.assets.find(a => a.id === S.assetId)) S.assetId = S.overview?.assets[0]?.id;
   renderAssets(); renderChatChips();
-  try { (await api('/api/chat/history')).forEach(m => addMsg(m.role === 'user' ? 'user' : 'ai', m.content, m.role === 'user' ? '' : (m.mode || ''))); } catch (e) { }
+  try { const hist = await api('/api/chat/history'); hist.forEach(m => addMsg(m.role === 'user' ? 'user' : 'ai', m.content, m.role === 'user' ? '' : (m.mode || '')));
+    if (!hist.length) addMsg('ai', 'Hej! 👋 Jag förklarar vad du ser och vad du kan göra – på vanlig svenska. Tryck på en av frågorna här under (börja med "Förklara det jag ser"), eller skriv egen, t.ex. "ska jag köpa guld nu?". Jag köper eller säljer aldrig något åt dig.'); } catch (e) { }
   if (S.assetId) { await loadBars(); await loadAnalysis(); }
   renderRight();
   setInterval(pollOverview, 15000);

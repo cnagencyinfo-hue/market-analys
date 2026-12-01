@@ -11,10 +11,12 @@
   <div class="brand"><span class="logo">◈</span> Command Center <span class="tag">LOCALHOST</span></div>
   <div id="ticker" class="ticker"></div>
   <div class="status">
+    <button id="helpBtn" class="pill btn-ghost" title="Kort guide till sidan">? Börja här</button>
+    <button id="modeBtn" class="pill btn-ghost" title="Växla mellan enkelt och avancerat läge">Läge: Enkelt</button>
     <span id="stor" class="pill evidbad" style="display:none"></span>
     <span id="evid" class="pill" title="Bevisstatus för strategin"></span>
-    <span id="providers" class="pill"></span>
-    <span id="aimode" class="pill"></span>
+    <span id="providers" class="pill adv"></span>
+    <span id="aimode" class="pill adv"></span>
     <button id="bell" class="pill btn-ghost" title="Varningar">🔔 <b id="bellCount">0</b></button>
   </div>
 </header>
@@ -23,11 +25,12 @@
     <div class="left-foot"><button id="addAsset" class="btn-ghost small">+ Lägg till tillgång</button></div>
   </nav>
   <section id="center">
+    <div id="welcome" class="welcome" style="display:none"></div>
     <div id="chartHead">
       <div class="ch-title"><h1 id="chName">–</h1><span id="chPrice" class="price">–</span><span id="chChg" class="chg"></span><span id="chFresh" class="fresh"></span></div>
       <div class="ch-tools">
         <div id="tfs" class="seg"></div>
-        <div id="layers" class="layers">
+        <div id="layers" class="layers adv">
           <label><input type="checkbox" data-layer="levels" checked> Nivåer</label>
           <label><input type="checkbox" data-layer="plan" checked> Plan</label>
           <label><input type="checkbox" data-layer="trend" checked> Trendlinjer</label>
@@ -39,7 +42,7 @@
     <div id="chartWrap"><div id="chart"></div><canvas id="overlay"></canvas><div id="chartMsg" class="chart-msg"></div></div>
     <div id="detail">
       <div class="tabs" id="detailTabs">
-        <button data-t="analysis" class="on">Analys</button><button data-t="gap">Gap &amp; föreg. dag</button><button data-t="lev">Hävstång</button><button data-t="scen">Scenarier</button><button data-t="versions">Versioner</button><button data-t="history">Historik</button>
+        <button data-t="analysis" class="on">Analys</button><button data-t="gap" class="adv">Gap &amp; föreg. dag</button><button data-t="lev" class="adv">Hävstång</button><button data-t="scen" class="adv">Scenarier</button><button data-t="versions" class="adv">Versioner</button><button data-t="history" class="adv">Historik</button>
       </div>
       <div id="detailBody"></div>
     </div>
@@ -47,15 +50,16 @@
   <aside id="right">
     <div id="rightTop">
       <div class="tabs" id="rightTabs">
-        <button data-t="props" class="on">Förslag</button><button data-t="pos">Positioner</button><button data-t="stats">Statistik</button><button data-t="risk">Risk</button><button data-t="research">Bevis</button><button data-t="journal">Journal</button><button data-t="events">Händelser</button>
+        <button data-t="props" class="on">Förslag</button><button data-t="pos">Positioner</button><button data-t="stats" class="adv">Statistik</button><button data-t="risk" class="adv">Risk</button><button data-t="research" class="adv">Bevis</button><button data-t="journal" class="adv">Journal</button><button data-t="events">Händelser</button>
       </div>
       <div id="rightBody"></div>
     </div>
     <div id="chatPanel">
-      <div class="chat-head"><b>AI-analytiker</b><span id="chatMode" class="pill small"></span></div>
+      <div class="chat-head"><b>🤖 AI-analytiker</b><span id="chatMode" class="pill small adv"></span></div>
+      <div class="chat-hint">Skriv som du pratar – eller tryck på en fråga nedan. Den svarar utifrån just den tillgång du har valt.</div>
       <div id="chatLog"></div>
       <div id="chatChips" class="chips"></div>
-      <form id="chatForm"><input id="chatInput" autocomplete="off" placeholder="Fråga om marknaden, nivåer, risk/reward…"><button class="btn">Skicka</button></form>
+      <form id="chatForm"><input id="chatInput" autocomplete="off" placeholder="Skriv här, t.ex. ”ska jag köpa guld nu?”"><button class="btn">Skicka</button></form>
     </div>
   </aside>
 </main>
