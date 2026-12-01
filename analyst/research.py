@@ -68,7 +68,7 @@ def _mean(x):
     return float(np.mean(x)) if len(x) else None
 
 
-def run(md, asset_ids: list[str] | None = None, horizon: int = 30) -> dict:
+def run(md, asset_ids: list[str] | None = None, horizon: int = 30, deep: bool = False) -> dict:
     cfg_all = load_config()
     cost, cfg = cfg_all["risk"]["cost_pct"], cfg_all["paper"]
     ids = asset_ids or [a["id"] for a in db.q("SELECT id FROM assets WHERE active=1 ORDER BY sort")]
@@ -76,7 +76,7 @@ def run(md, asset_ids: list[str] | None = None, horizon: int = 30) -> dict:
     for n, aid in enumerate(ids):
         STATE["progress"] = f"{aid} ({n + 1}/{len(ids)})"
         try:
-            res = md.get_bars(aid, "1d")
+            res = md.get_bars(aid, "1d", force=True, rng="max", limit=14000) if deep else md.get_bars(aid, "1d")
             rows = res["bars"][:-1] if res["partial_last"] else res["bars"]
             if len(rows) < MIN_BARS + 300:
                 skipped[aid] = f"för kort historik ({len(rows)} barer)"
@@ -111,7 +111,7 @@ def run(md, asset_ids: list[str] | None = None, horizon: int = 30) -> dict:
     Rs = np.array([r["R"] for r in oos]) if n else np.array([])
     rng = np.random.default_rng(zlib.crc32(b"research"))
     out = {"ok": True, "ts": int(time.time()), "assets": list(per), "skipped": skipped, "n_oos": n, "horizon_days": horizon, "folds": fold_res,
-           "criteria": CRIT, "history_from": int(t0), "history_to": int(t1), "n_population": len(oos_pop)}
+           "deep": deep, "criteria": CRIT, "history_from": int(t0), "history_to": int(t1), "n_population": len(oos_pop)}
     if n:
         boot = [rng.choice(Rs, n).mean() for _ in range(3000)]
         pop = np.array([r["R"] for r in oos_pop])
