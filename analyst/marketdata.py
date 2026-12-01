@@ -22,7 +22,7 @@ UA = {"User-Agent": "Mozilla/5.0 (marknadsanalytiker-localhost)"}
 # tf -> (yahoo-intervall, yahoo-range, sekunder/bar, cache-TTL sek)
 TF = {
     "1m": ("1m", "5d", 60, 15), "5m": ("5m", "1mo", 300, 30), "15m": ("15m", "1mo", 900, 60),
-    "1h": ("60m", "6mo", 3600, 120), "1d": ("1d", "10y", 86400, 300), "1wk": ("1wk", "10y", 604800, 900),
+    "1h": ("60m", "6mo", 3600, 120), "1d": ("1d", "10y", 86400, 3600), "1wk": ("1wk", "10y", 604800, 900),
 }
 
 
@@ -273,7 +273,7 @@ class MarketData:
 
     def quote(self, asset_id: str, force: bool = False, cache_only: bool = False) -> dict:
         """Senaste pris + dagsförändring mot förra stängda dagskursen. Hämtar små 1d/5m-anrop."""
-        d = self.get_bars(asset_id, "1d", cache_only=cache_only)
+        d = self.get_bars(asset_id, "1d", cache_only=cache_only, limit=5)
         b5 = self.get_bars(asset_id, "5m", force=force, rng="1d", cache_only=cache_only)
         use = b5 if b5["bars"] else d
         rows = use["bars"]

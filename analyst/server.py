@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 import threading
 
-from . import chat, config, lab, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from . import chat, config, lab, scanner, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
 from .marketdata import HEALTH, TF, MarketData
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -65,29 +65,31 @@ async def _loop(name, fn, every, start_delay=0):
 
 
 def job_quotes():
-    held = {r["asset_id"] for r in db.q("SELECT DISTINCT asset_id FROM positions WHERE state IN ('open','PENDING')")}
     n = 0
-    for a in db.q("SELECT id FROM assets WHERE active=1 ORDER BY sort"):
+    for aid in scanner.priority_batch(md):
         try:
-            md.quote(a["id"], force=True)
+            md.quote(aid, force=True)
             n += 1
         except Exception:  # noqa: BLE001
             pass
-        time.sleep(1.5 if a["id"] not in held else 0.3)  # skonsam mot gratiskällor
+        time.sleep(1.2)  # skonsam mot gratiskällor
     return n
 
 
 def job_analysis():
-    out = {}
+    out, done = {}, 0
     for a in db.q("SELECT id FROM assets WHERE active=1 ORDER BY sort"):
+        if not engine.needs_refresh(a["id"]):
+            continue
         try:
             r = engine.enrich(engine.analyze_asset(md, a["id"]))
             proposals.sync(a["id"], r)
             out[a["id"]] = r.get("status") if r.get("ok") else "ingen analys"
         except Exception as e:  # noqa: BLE001
             out[a["id"]] = f"fel: {e}"
-        time.sleep(0.5)
-    return out
+        done += 1
+        time.sleep(0.8)
+    return {"analyserade": done}
 
 
 def job_monitor():
@@ -200,6 +202,11 @@ def overview():
     rs = research.latest()
     return {"evidence": {"verdict": rs["verdict"], "text": rs["verdict_text"], "ts": rs["ts"]} if rs else None, "assets": items, "providers": HEALTH.snapshot(), "workers": STATE["workers"], "now": int(time.time()), "alerts_unack": ev, "storage_warning": config.STORAGE_WARNING,
             "ai_mode": "LLM" if config.env("ANTHROPIC_API_KEY") else "regelbaserad"}
+
+
+@app.get("/api/scanner")
+def get_scanner(force: bool = False):
+    return scanner.rank(md, force=force)
 
 
 @app.get("/api/assets")

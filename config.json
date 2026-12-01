@@ -1,97 +1,1126 @@
 {
-  "risk": {
-    "capital": 100000,
-    "risk_pct": 1.0,
-    "cost_pct": 0.1,
-    "max_age_days": 5
+ "risk": {
+  "capital": 100000,
+  "risk_pct": 1.0,
+  "cost_pct": 0.1,
+  "max_age_days": 5
+ },
+ "watchlist": [
+  {
+   "name": "Guld",
+   "yahoo": "GC=F",
+   "stooq": "xauusd",
+   "id": "guld",
+   "group": "Råvaror",
+   "sort": 0
   },
-  "watchlist": [
-    {
-      "name": "Guld",
-      "yahoo": "GC=F",
-      "stooq": "xauusd",
-      "id": "guld",
-      "group": "Råvaror",
-      "sort": 0
-    },
-    {
-      "name": "Silver",
-      "yahoo": "SI=F",
-      "stooq": "xagusd",
-      "id": "silver",
-      "group": "Råvaror",
-      "sort": 1
-    },
-    {
-      "name": "Nasdaq 100",
-      "yahoo": "^NDX",
-      "stooq": "^ndx",
-      "id": "nasdaq-100",
-      "group": "Index",
-      "sort": 2
-    },
-    {
-      "name": "S&P 500",
-      "yahoo": "^GSPC",
-      "stooq": "^spx",
-      "id": "sp500",
-      "group": "Index",
-      "sort": 3
-    },
-    {
-      "name": "Apple",
-      "yahoo": "AAPL",
-      "stooq": "aapl.us",
-      "id": "apple",
-      "group": "Aktier",
-      "sort": 4
-    },
-    {
-      "name": "Microsoft",
-      "yahoo": "MSFT",
-      "stooq": "msft.us",
-      "id": "microsoft",
-      "group": "Aktier",
-      "sort": 5
-    },
-    {
-      "name": "Nvidia",
-      "yahoo": "NVDA",
-      "stooq": "nvda.us",
-      "id": "nvidia",
-      "group": "Aktier",
-      "sort": 6
-    },
-    {
-      "name": "Alphabet",
-      "yahoo": "GOOGL",
-      "stooq": "googl.us",
-      "id": "alphabet",
-      "group": "Aktier",
-      "sort": 7
-    },
-    {
-      "name": "Amazon",
-      "yahoo": "AMZN",
-      "stooq": "amzn.us",
-      "id": "amazon",
-      "group": "Aktier",
-      "sort": 8
-    },
-    {
-      "name": "Volvo B",
-      "yahoo": "VOLV-B.ST",
-      "id": "volvo-b",
-      "group": "Aktier",
-      "sort": 9
-    },
-    {
-      "name": "Investor B",
-      "yahoo": "INVE-B.ST",
-      "id": "investor-b",
-      "group": "Aktier",
-      "sort": 10
-    }
-  ],
-  "paper": {}
+  {
+   "name": "Silver",
+   "yahoo": "SI=F",
+   "stooq": "xagusd",
+   "id": "silver",
+   "group": "Råvaror",
+   "sort": 1
+  },
+  {
+   "name": "Nasdaq 100",
+   "yahoo": "^NDX",
+   "stooq": "^ndx",
+   "id": "nasdaq-100",
+   "group": "Index",
+   "sort": 2
+  },
+  {
+   "name": "S&P 500",
+   "yahoo": "^GSPC",
+   "stooq": "^spx",
+   "id": "sp500",
+   "group": "Index",
+   "sort": 3
+  },
+  {
+   "name": "Apple",
+   "yahoo": "AAPL",
+   "stooq": "aapl.us",
+   "id": "apple",
+   "group": "Aktier",
+   "sort": 4
+  },
+  {
+   "name": "Microsoft",
+   "yahoo": "MSFT",
+   "stooq": "msft.us",
+   "id": "microsoft",
+   "group": "Aktier",
+   "sort": 5
+  },
+  {
+   "name": "Nvidia",
+   "yahoo": "NVDA",
+   "stooq": "nvda.us",
+   "id": "nvidia",
+   "group": "Aktier",
+   "sort": 6
+  },
+  {
+   "name": "Alphabet",
+   "yahoo": "GOOGL",
+   "stooq": "googl.us",
+   "id": "alphabet",
+   "group": "Aktier",
+   "sort": 7
+  },
+  {
+   "name": "Amazon",
+   "yahoo": "AMZN",
+   "stooq": "amzn.us",
+   "id": "amazon",
+   "group": "Aktier",
+   "sort": 8
+  },
+  {
+   "name": "Volvo B",
+   "yahoo": "VOLV-B.ST",
+   "id": "volvo-b",
+   "group": "Aktier",
+   "sort": 9
+  },
+  {
+   "name": "Investor B",
+   "yahoo": "INVE-B.ST",
+   "id": "investor-b",
+   "group": "Aktier",
+   "sort": 10
+  },
+  {
+   "id": "meta",
+   "name": "Meta",
+   "group": "USA storbolag",
+   "yahoo": "META",
+   "sort": 11
+  },
+  {
+   "id": "tsla",
+   "name": "Tesla",
+   "group": "USA storbolag",
+   "yahoo": "TSLA",
+   "sort": 12
+  },
+  {
+   "id": "brkb",
+   "name": "Berkshire Hathaway",
+   "group": "USA storbolag",
+   "yahoo": "BRK-B",
+   "sort": 13
+  },
+  {
+   "id": "avgo",
+   "name": "Broadcom",
+   "group": "USA storbolag",
+   "yahoo": "AVGO",
+   "sort": 14
+  },
+  {
+   "id": "jpm",
+   "name": "JPMorgan",
+   "group": "USA storbolag",
+   "yahoo": "JPM",
+   "sort": 15
+  },
+  {
+   "id": "lly",
+   "name": "Eli Lilly",
+   "group": "USA storbolag",
+   "yahoo": "LLY",
+   "sort": 16
+  },
+  {
+   "id": "v",
+   "name": "Visa",
+   "group": "USA storbolag",
+   "yahoo": "V",
+   "sort": 17
+  },
+  {
+   "id": "unh",
+   "name": "UnitedHealth",
+   "group": "USA storbolag",
+   "yahoo": "UNH",
+   "sort": 18
+  },
+  {
+   "id": "xom",
+   "name": "Exxon Mobil",
+   "group": "USA storbolag",
+   "yahoo": "XOM",
+   "sort": 19
+  },
+  {
+   "id": "ma",
+   "name": "Mastercard",
+   "group": "USA storbolag",
+   "yahoo": "MA",
+   "sort": 20
+  },
+  {
+   "id": "cost",
+   "name": "Costco",
+   "group": "USA storbolag",
+   "yahoo": "COST",
+   "sort": 21
+  },
+  {
+   "id": "hd",
+   "name": "Home Depot",
+   "group": "USA storbolag",
+   "yahoo": "HD",
+   "sort": 22
+  },
+  {
+   "id": "pg",
+   "name": "Procter & Gamble",
+   "group": "USA storbolag",
+   "yahoo": "PG",
+   "sort": 23
+  },
+  {
+   "id": "jnj",
+   "name": "Johnson & Johnson",
+   "group": "USA storbolag",
+   "yahoo": "JNJ",
+   "sort": 24
+  },
+  {
+   "id": "abbv",
+   "name": "AbbVie",
+   "group": "USA storbolag",
+   "yahoo": "ABBV",
+   "sort": 25
+  },
+  {
+   "id": "bac",
+   "name": "Bank of America",
+   "group": "USA storbolag",
+   "yahoo": "BAC",
+   "sort": 26
+  },
+  {
+   "id": "wmt",
+   "name": "Walmart",
+   "group": "USA storbolag",
+   "yahoo": "WMT",
+   "sort": 27
+  },
+  {
+   "id": "nflx",
+   "name": "Netflix",
+   "group": "USA storbolag",
+   "yahoo": "NFLX",
+   "sort": 28
+  },
+  {
+   "id": "ko",
+   "name": "Coca-Cola",
+   "group": "USA storbolag",
+   "yahoo": "KO",
+   "sort": 29
+  },
+  {
+   "id": "crm",
+   "name": "Salesforce",
+   "group": "USA storbolag",
+   "yahoo": "CRM",
+   "sort": 30
+  },
+  {
+   "id": "cvx",
+   "name": "Chevron",
+   "group": "USA storbolag",
+   "yahoo": "CVX",
+   "sort": 31
+  },
+  {
+   "id": "mrk",
+   "name": "Merck",
+   "group": "USA storbolag",
+   "yahoo": "MRK",
+   "sort": 32
+  },
+  {
+   "id": "orcl",
+   "name": "Oracle",
+   "group": "USA storbolag",
+   "yahoo": "ORCL",
+   "sort": 33
+  },
+  {
+   "id": "amd",
+   "name": "AMD",
+   "group": "USA storbolag",
+   "yahoo": "AMD",
+   "sort": 34
+  },
+  {
+   "id": "pep",
+   "name": "PepsiCo",
+   "group": "USA storbolag",
+   "yahoo": "PEP",
+   "sort": 35
+  },
+  {
+   "id": "tmo",
+   "name": "Thermo Fisher",
+   "group": "USA storbolag",
+   "yahoo": "TMO",
+   "sort": 36
+  },
+  {
+   "id": "csco",
+   "name": "Cisco",
+   "group": "USA storbolag",
+   "yahoo": "CSCO",
+   "sort": 37
+  },
+  {
+   "id": "acn",
+   "name": "Accenture",
+   "group": "USA storbolag",
+   "yahoo": "ACN",
+   "sort": 38
+  },
+  {
+   "id": "adbe",
+   "name": "Adobe",
+   "group": "USA storbolag",
+   "yahoo": "ADBE",
+   "sort": 39
+  },
+  {
+   "id": "mcd",
+   "name": "McDonald's",
+   "group": "USA storbolag",
+   "yahoo": "MCD",
+   "sort": 40
+  },
+  {
+   "id": "lin",
+   "name": "Linde",
+   "group": "USA storbolag",
+   "yahoo": "LIN",
+   "sort": 41
+  },
+  {
+   "id": "abt",
+   "name": "Abbott",
+   "group": "USA storbolag",
+   "yahoo": "ABT",
+   "sort": 42
+  },
+  {
+   "id": "dhr",
+   "name": "Danaher",
+   "group": "USA storbolag",
+   "yahoo": "DHR",
+   "sort": 43
+  },
+  {
+   "id": "wfc",
+   "name": "Wells Fargo",
+   "group": "USA storbolag",
+   "yahoo": "WFC",
+   "sort": 44
+  },
+  {
+   "id": "txn",
+   "name": "Texas Instruments",
+   "group": "USA storbolag",
+   "yahoo": "TXN",
+   "sort": 45
+  },
+  {
+   "id": "dis",
+   "name": "Disney",
+   "group": "USA storbolag",
+   "yahoo": "DIS",
+   "sort": 46
+  },
+  {
+   "id": "pm",
+   "name": "Philip Morris",
+   "group": "USA storbolag",
+   "yahoo": "PM",
+   "sort": 47
+  },
+  {
+   "id": "intu",
+   "name": "Intuit",
+   "group": "USA storbolag",
+   "yahoo": "INTU",
+   "sort": 48
+  },
+  {
+   "id": "ge",
+   "name": "GE Aerospace",
+   "group": "USA storbolag",
+   "yahoo": "GE",
+   "sort": 49
+  },
+  {
+   "id": "ibm",
+   "name": "IBM",
+   "group": "USA storbolag",
+   "yahoo": "IBM",
+   "sort": 50
+  },
+  {
+   "id": "qcom",
+   "name": "Qualcomm",
+   "group": "USA storbolag",
+   "yahoo": "QCOM",
+   "sort": 51
+  },
+  {
+   "id": "cat",
+   "name": "Caterpillar",
+   "group": "USA storbolag",
+   "yahoo": "CAT",
+   "sort": 52
+  },
+  {
+   "id": "amgn",
+   "name": "Amgen",
+   "group": "USA storbolag",
+   "yahoo": "AMGN",
+   "sort": 53
+  },
+  {
+   "id": "vz",
+   "name": "Verizon",
+   "group": "USA storbolag",
+   "yahoo": "VZ",
+   "sort": 54
+  },
+  {
+   "id": "now",
+   "name": "ServiceNow",
+   "group": "USA storbolag",
+   "yahoo": "NOW",
+   "sort": 55
+  },
+  {
+   "id": "isrg",
+   "name": "Intuitive Surgical",
+   "group": "USA storbolag",
+   "yahoo": "ISRG",
+   "sort": 56
+  },
+  {
+   "id": "gs",
+   "name": "Goldman Sachs",
+   "group": "USA storbolag",
+   "yahoo": "GS",
+   "sort": 57
+  },
+  {
+   "id": "uber",
+   "name": "Uber",
+   "group": "USA storbolag",
+   "yahoo": "UBER",
+   "sort": 58
+  },
+  {
+   "id": "spgi",
+   "name": "S&P Global",
+   "group": "USA storbolag",
+   "yahoo": "SPGI",
+   "sort": 59
+  },
+  {
+   "id": "axp",
+   "name": "American Express",
+   "group": "USA storbolag",
+   "yahoo": "AXP",
+   "sort": 60
+  },
+  {
+   "id": "pfe",
+   "name": "Pfizer",
+   "group": "USA storbolag",
+   "yahoo": "PFE",
+   "sort": 61
+  },
+  {
+   "id": "rtx",
+   "name": "RTX",
+   "group": "USA storbolag",
+   "yahoo": "RTX",
+   "sort": 62
+  },
+  {
+   "id": "t",
+   "name": "AT&T",
+   "group": "USA storbolag",
+   "yahoo": "T",
+   "sort": 63
+  },
+  {
+   "id": "hon",
+   "name": "Honeywell",
+   "group": "USA storbolag",
+   "yahoo": "HON",
+   "sort": 64
+  },
+  {
+   "id": "low",
+   "name": "Lowe's",
+   "group": "USA storbolag",
+   "yahoo": "LOW",
+   "sort": 65
+  },
+  {
+   "id": "nee",
+   "name": "NextEra Energy",
+   "group": "USA storbolag",
+   "yahoo": "NEE",
+   "sort": 66
+  },
+  {
+   "id": "bkng",
+   "name": "Booking",
+   "group": "USA storbolag",
+   "yahoo": "BKNG",
+   "sort": 67
+  },
+  {
+   "id": "amat",
+   "name": "Applied Materials",
+   "group": "USA storbolag",
+   "yahoo": "AMAT",
+   "sort": 68
+  },
+  {
+   "id": "unp",
+   "name": "Union Pacific",
+   "group": "USA storbolag",
+   "yahoo": "UNP",
+   "sort": 69
+  },
+  {
+   "id": "pgr",
+   "name": "Progressive",
+   "group": "USA storbolag",
+   "yahoo": "PGR",
+   "sort": 70
+  },
+  {
+   "id": "ms",
+   "name": "Morgan Stanley",
+   "group": "USA storbolag",
+   "yahoo": "MS",
+   "sort": 71
+  },
+  {
+   "id": "etn",
+   "name": "Eaton",
+   "group": "USA storbolag",
+   "yahoo": "ETN",
+   "sort": 72
+  },
+  {
+   "id": "blk",
+   "name": "BlackRock",
+   "group": "USA storbolag",
+   "yahoo": "BLK",
+   "sort": 73
+  },
+  {
+   "id": "syk",
+   "name": "Stryker",
+   "group": "USA storbolag",
+   "yahoo": "SYK",
+   "sort": 74
+  },
+  {
+   "id": "cop",
+   "name": "ConocoPhillips",
+   "group": "USA storbolag",
+   "yahoo": "COP",
+   "sort": 75
+  },
+  {
+   "id": "ba",
+   "name": "Boeing",
+   "group": "USA storbolag",
+   "yahoo": "BA",
+   "sort": 76
+  },
+  {
+   "id": "tjx",
+   "name": "TJX",
+   "group": "USA storbolag",
+   "yahoo": "TJX",
+   "sort": 77
+  },
+  {
+   "id": "c",
+   "name": "Citigroup",
+   "group": "USA storbolag",
+   "yahoo": "C",
+   "sort": 78
+  },
+  {
+   "id": "vrtx",
+   "name": "Vertex",
+   "group": "USA storbolag",
+   "yahoo": "VRTX",
+   "sort": 79
+  },
+  {
+   "id": "lmt",
+   "name": "Lockheed Martin",
+   "group": "USA storbolag",
+   "yahoo": "LMT",
+   "sort": 80
+  },
+  {
+   "id": "de",
+   "name": "Deere",
+   "group": "USA storbolag",
+   "yahoo": "DE",
+   "sort": 81
+  },
+  {
+   "id": "adp",
+   "name": "ADP",
+   "group": "USA storbolag",
+   "yahoo": "ADP",
+   "sort": 82
+  },
+  {
+   "id": "mu",
+   "name": "Micron",
+   "group": "USA storbolag",
+   "yahoo": "MU",
+   "sort": 83
+  },
+  {
+   "id": "mdt",
+   "name": "Medtronic",
+   "group": "USA storbolag",
+   "yahoo": "MDT",
+   "sort": 84
+  },
+  {
+   "id": "cb",
+   "name": "Chubb",
+   "group": "USA storbolag",
+   "yahoo": "CB",
+   "sort": 85
+  },
+  {
+   "id": "pld",
+   "name": "Prologis",
+   "group": "USA storbolag",
+   "yahoo": "PLD",
+   "sort": 86
+  },
+  {
+   "id": "mmc",
+   "name": "Marsh McLennan",
+   "group": "USA storbolag",
+   "yahoo": "MMC",
+   "sort": 87
+  },
+  {
+   "id": "gild",
+   "name": "Gilead",
+   "group": "USA storbolag",
+   "yahoo": "GILD",
+   "sort": 88
+  },
+  {
+   "id": "adi",
+   "name": "Analog Devices",
+   "group": "USA storbolag",
+   "yahoo": "ADI",
+   "sort": 89
+  },
+  {
+   "id": "ci",
+   "name": "Cigna",
+   "group": "USA storbolag",
+   "yahoo": "CI",
+   "sort": 90
+  },
+  {
+   "id": "regn",
+   "name": "Regeneron",
+   "group": "USA storbolag",
+   "yahoo": "REGN",
+   "sort": 91
+  },
+  {
+   "id": "bmy",
+   "name": "Bristol-Myers",
+   "group": "USA storbolag",
+   "yahoo": "BMY",
+   "sort": 92
+  },
+  {
+   "id": "sbux",
+   "name": "Starbucks",
+   "group": "USA storbolag",
+   "yahoo": "SBUX",
+   "sort": 93
+  },
+  {
+   "id": "mo",
+   "name": "Altria",
+   "group": "USA storbolag",
+   "yahoo": "MO",
+   "sort": 94
+  },
+  {
+   "id": "intc",
+   "name": "Intel",
+   "group": "USA storbolag",
+   "yahoo": "INTC",
+   "sort": 95
+  },
+  {
+   "id": "klac",
+   "name": "KLA",
+   "group": "USA storbolag",
+   "yahoo": "KLAC",
+   "sort": 96
+  },
+  {
+   "id": "so",
+   "name": "Southern Co",
+   "group": "USA storbolag",
+   "yahoo": "SO",
+   "sort": 97
+  },
+  {
+   "id": "duk",
+   "name": "Duke Energy",
+   "group": "USA storbolag",
+   "yahoo": "DUK",
+   "sort": 98
+  },
+  {
+   "id": "ice",
+   "name": "Intercontinental Exchange",
+   "group": "USA storbolag",
+   "yahoo": "ICE",
+   "sort": 99
+  },
+  {
+   "id": "panw",
+   "name": "Palo Alto",
+   "group": "USA storbolag",
+   "yahoo": "PANW",
+   "sort": 100
+  },
+  {
+   "id": "lrcx",
+   "name": "Lam Research",
+   "group": "USA storbolag",
+   "yahoo": "LRCX",
+   "sort": 101
+  },
+  {
+   "id": "nke",
+   "name": "Nike",
+   "group": "USA storbolag",
+   "yahoo": "NKE",
+   "sort": 102
+  },
+  {
+   "id": "mdlz",
+   "name": "Mondelez",
+   "group": "USA storbolag",
+   "yahoo": "MDLZ",
+   "sort": 103
+  },
+  {
+   "id": "tmus",
+   "name": "T-Mobile",
+   "group": "USA storbolag",
+   "yahoo": "TMUS",
+   "sort": 104
+  },
+  {
+   "id": "cl",
+   "name": "Colgate",
+   "group": "USA storbolag",
+   "yahoo": "CL",
+   "sort": 105
+  },
+  {
+   "id": "ups",
+   "name": "UPS",
+   "group": "USA storbolag",
+   "yahoo": "UPS",
+   "sort": 106
+  },
+  {
+   "id": "shw",
+   "name": "Sherwin-Williams",
+   "group": "USA storbolag",
+   "yahoo": "SHW",
+   "sort": 107
+  },
+  {
+   "id": "cme",
+   "name": "CME Group",
+   "group": "USA storbolag",
+   "yahoo": "CME",
+   "sort": 108
+  },
+  {
+   "id": "apd",
+   "name": "Air Products",
+   "group": "USA storbolag",
+   "yahoo": "APD",
+   "sort": 109
+  },
+  {
+   "id": "eog",
+   "name": "EOG Resources",
+   "group": "USA storbolag",
+   "yahoo": "EOG",
+   "sort": 110
+  },
+  {
+   "id": "fdx",
+   "name": "FedEx",
+   "group": "USA storbolag",
+   "yahoo": "FDX",
+   "sort": 111
+  },
+  {
+   "id": "gm",
+   "name": "General Motors",
+   "group": "USA storbolag",
+   "yahoo": "GM",
+   "sort": 112
+  },
+  {
+   "id": "f",
+   "name": "Ford",
+   "group": "USA storbolag",
+   "yahoo": "F",
+   "sort": 113
+  },
+  {
+   "id": "pypl",
+   "name": "PayPal",
+   "group": "USA storbolag",
+   "yahoo": "PYPL",
+   "sort": 114
+  },
+  {
+   "id": "tgt",
+   "name": "Target",
+   "group": "USA storbolag",
+   "yahoo": "TGT",
+   "sort": 115
+  },
+  {
+   "id": "mmm",
+   "name": "3M",
+   "group": "USA storbolag",
+   "yahoo": "MMM",
+   "sort": 116
+  },
+  {
+   "id": "emr",
+   "name": "Emerson",
+   "group": "USA storbolag",
+   "yahoo": "EMR",
+   "sort": 117
+  },
+  {
+   "id": "csx",
+   "name": "CSX",
+   "group": "USA storbolag",
+   "yahoo": "CSX",
+   "sort": 118
+  },
+  {
+   "id": "usb",
+   "name": "US Bancorp",
+   "group": "USA storbolag",
+   "yahoo": "USB",
+   "sort": 119
+  },
+  {
+   "id": "ericbse",
+   "name": "Ericsson B",
+   "group": "Sverige storbolag",
+   "yahoo": "ERIC-B.ST",
+   "sort": 120
+  },
+  {
+   "id": "atcoase",
+   "name": "Atlas Copco A",
+   "group": "Sverige storbolag",
+   "yahoo": "ATCO-A.ST",
+   "sort": 121
+  },
+  {
+   "id": "atcobse",
+   "name": "Atlas Copco B",
+   "group": "Sverige storbolag",
+   "yahoo": "ATCO-B.ST",
+   "sort": 122
+  },
+  {
+   "id": "hmbse",
+   "name": "H&M B",
+   "group": "Sverige storbolag",
+   "yahoo": "HM-B.ST",
+   "sort": 123
+  },
+  {
+   "id": "sebase",
+   "name": "SEB A",
+   "group": "Sverige storbolag",
+   "yahoo": "SEB-A.ST",
+   "sort": 124
+  },
+  {
+   "id": "shbase",
+   "name": "Handelsbanken A",
+   "group": "Sverige storbolag",
+   "yahoo": "SHB-A.ST",
+   "sort": 125
+  },
+  {
+   "id": "swedase",
+   "name": "Swedbank A",
+   "group": "Sverige storbolag",
+   "yahoo": "SWED-A.ST",
+   "sort": 126
+  },
+  {
+   "id": "sandse",
+   "name": "Sandvik",
+   "group": "Sverige storbolag",
+   "yahoo": "SAND.ST",
+   "sort": 127
+  },
+  {
+   "id": "abbse",
+   "name": "ABB",
+   "group": "Sverige storbolag",
+   "yahoo": "ABB.ST",
+   "sort": 128
+  },
+  {
+   "id": "assabse",
+   "name": "Assa Abloy B",
+   "group": "Sverige storbolag",
+   "yahoo": "ASSA-B.ST",
+   "sort": 129
+  },
+  {
+   "id": "alfase",
+   "name": "Alfa Laval",
+   "group": "Sverige storbolag",
+   "yahoo": "ALFA.ST",
+   "sort": 130
+  },
+  {
+   "id": "essitybse",
+   "name": "Essity B",
+   "group": "Sverige storbolag",
+   "yahoo": "ESSITY-B.ST",
+   "sort": 131
+  },
+  {
+   "id": "teliase",
+   "name": "Telia",
+   "group": "Sverige storbolag",
+   "yahoo": "TELIA.ST",
+   "sort": 132
+  },
+  {
+   "id": "hexabse",
+   "name": "Hexagon B",
+   "group": "Sverige storbolag",
+   "yahoo": "HEXA-B.ST",
+   "sort": 133
+  },
+  {
+   "id": "evose",
+   "name": "Evolution",
+   "group": "Sverige storbolag",
+   "yahoo": "EVO.ST",
+   "sort": 134
+  },
+  {
+   "id": "ndasese",
+   "name": "Nordea",
+   "group": "Sverige storbolag",
+   "yahoo": "NDA-SE.ST",
+   "sort": 135
+  },
+  {
+   "id": "skabse",
+   "name": "Skanska B",
+   "group": "Sverige storbolag",
+   "yahoo": "SKA-B.ST",
+   "sort": 136
+  },
+  {
+   "id": "skfbse",
+   "name": "SKF B",
+   "group": "Sverige storbolag",
+   "yahoo": "SKF-B.ST",
+   "sort": 137
+  },
+  {
+   "id": "kinvbse",
+   "name": "Kinnevik B",
+   "group": "Sverige storbolag",
+   "yahoo": "KINV-B.ST",
+   "sort": 138
+  },
+  {
+   "id": "bolse",
+   "name": "Boliden",
+   "group": "Sverige storbolag",
+   "yahoo": "BOL.ST",
+   "sort": 139
+  },
+  {
+   "id": "eluxbse",
+   "name": "Electrolux B",
+   "group": "Sverige storbolag",
+   "yahoo": "ELUX-B.ST",
+   "sort": 140
+  },
+  {
+   "id": "getibse",
+   "name": "Getinge B",
+   "group": "Sverige storbolag",
+   "yahoo": "GETI-B.ST",
+   "sort": 141
+  },
+  {
+   "id": "nibebse",
+   "name": "NIBE B",
+   "group": "Sverige storbolag",
+   "yahoo": "NIBE-B.ST",
+   "sort": 142
+  },
+  {
+   "id": "lifcobse",
+   "name": "Lifco B",
+   "group": "Sverige storbolag",
+   "yahoo": "LIFCO-B.ST",
+   "sort": 143
+  },
+  {
+   "id": "eqtse",
+   "name": "EQT",
+   "group": "Sverige storbolag",
+   "yahoo": "EQT.ST",
+   "sort": 144
+  },
+  {
+   "id": "ssabase",
+   "name": "SSAB A",
+   "group": "Sverige storbolag",
+   "yahoo": "SSAB-A.ST",
+   "sort": 145
+  },
+  {
+   "id": "tel2bse",
+   "name": "Tele2 B",
+   "group": "Sverige storbolag",
+   "yahoo": "TEL2-B.ST",
+   "sort": 146
+  },
+  {
+   "id": "sinchse",
+   "name": "Sinch",
+   "group": "Sverige storbolag",
+   "yahoo": "SINCH.ST",
+   "sort": 147
+  },
+  {
+   "id": "latobse",
+   "name": "Latour B",
+   "group": "Sverige storbolag",
+   "yahoo": "LATO-B.ST",
+   "sort": 148
+  },
+  {
+   "id": "indtse",
+   "name": "Indutrade",
+   "group": "Sverige storbolag",
+   "yahoo": "INDT.ST",
+   "sort": 149
+  },
+  {
+   "id": "secubse",
+   "name": "Securitas B",
+   "group": "Sverige storbolag",
+   "yahoo": "SECU-B.ST",
+   "sort": 150
+  },
+  {
+   "id": "embracbse",
+   "name": "Embracer B",
+   "group": "Sverige storbolag",
+   "yahoo": "EMBRAC-B.ST",
+   "sort": 151
+  },
+  {
+   "id": "baldbse",
+   "name": "Balder B",
+   "group": "Sverige storbolag",
+   "yahoo": "BALD-B.ST",
+   "sort": 152
+  },
+  {
+   "id": "fabgse",
+   "name": "Fabege",
+   "group": "Sverige storbolag",
+   "yahoo": "FABG.ST",
+   "sort": 153
+  },
+  {
+   "id": "husqbse",
+   "name": "Husqvarna B",
+   "group": "Sverige storbolag",
+   "yahoo": "HUSQ-B.ST",
+   "sort": 154
+  },
+  {
+   "id": "scabse",
+   "name": "SCA B",
+   "group": "Sverige storbolag",
+   "yahoo": "SCA-B.ST",
+   "sort": 155
+  },
+  {
+   "id": "holmbse",
+   "name": "Holmen B",
+   "group": "Sverige storbolag",
+   "yahoo": "HOLM-B.ST",
+   "sort": 156
+  },
+  {
+   "id": "aznse",
+   "name": "AstraZeneca",
+   "group": "Sverige storbolag",
+   "yahoo": "AZN.ST",
+   "sort": 157
+  }
+ ],
+ "paper": {}
 }

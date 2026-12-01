@@ -36,6 +36,13 @@ Trendföljning skyddar alltså i kriser men kostar avkastning övriga år – ne
 **Giltighetskontroller:** kraftkontroll (motorn hittar fördelen i konstruerad data med riktiga trender, p<0,05), brustest (hittar ingen i ren slump),
 kausalitetstester (signaler/vikter ser aldrig framåt), exakt eftersläpningstest.
 
+## 4. Rangordning av 151 storbolag (`analyst/ranker.py`, USA 111 + Sverige 40, 2016–2026)
+15 egenskaper (momentum 3/6/12 mån, återgång, volatilitet, avstånd till årshögsta, trend, RSI, volym m.fl.) mot marknadsjusterad avkastning
+5/10/20 dagar framåt. Egenskaper valda på första halvan (krav |t| ≥ 3), testade på andra halvan (2022-06 → 2026-12).
+**Ingen** egenskap klarade kravet; bästa IC ≈ 0,02 (t ≈ 1–2), tecknen växlar mellan halvorna. Utlåtande: INGEN BEVISAD FÖRDEL.
+Därför är hetlistan i dashboarden en prioritering av uppmärksamhet (läge, rörelse, volym, nivåer) och inte en förutsägelse.
+Begränsning: universum = dagens storbolag (urvalsbias).
+
 ## Slutsats
 Inget av det som testats ger en dokumenterad fördel över slump/kontroll efter kostnader. Det som finns är marknadsexponering (beta),
 och trendföljning som krisförsäkring med pris. Handla inte hävstångsprodukter på dessa regler. Ej finansiell rådgivning.

@@ -37,6 +37,15 @@ def stored(md, asset_id: str) -> dict | None:
     return out
 
 
+def needs_refresh(asset_id: str) -> bool:
+    """Billig kontroll för bakgrundsjobbet: finns en giltig sparad analys och är kursdatan färsk (<1 h)? Då behövs ingen ny körning."""
+    c = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (asset_id,))
+    fm = db.one("SELECT fetched_at FROM feed_meta WHERE asset_id=? AND tf='1d'", (asset_id,))
+    if not c or not fm or time.time() - fm["fetched_at"] > 3600:
+        return True
+    return json.loads(c["json"]).get("v") != SCHEMA_V
+
+
 def plan_hash(a: dict) -> str:
     p = a["plan"]
     key = [a["status"], round(p["stop"], 2), round(p["t1"], 2), round(p["t2"], 2)] + [round(e["price"], 2) for e in p["entries"]]
@@ -68,7 +77,9 @@ def analyze_asset(md, asset_id: str, force: bool = False) -> dict:
     df = _df(rows)
     d = prepare(df)
     a = evaluate(d, len(d) - 1, r["cost_pct"], r["capital"], r["risk_pct"])
-    a["backtest"] = backtest(d.iloc[-1300:], r["cost_pct"])   # ~5 år räcker för träffbilden; full historik testas i bevismodulen
+    active = a["status"] in ("MÖJLIG ENTRY", "BEVAKA")
+    # historisk träffbild räknas bara för aktiva lägen (dyrt: ~2 s/tillgång). Full historik testas i bevismodulen.
+    a["backtest"] = backtest(d.iloc[-1300:], r["cost_pct"]) if active else {"n": 0, "skipped": True}
     bt = a["backtest"]
     if a["status"] in ("MÖJLIG ENTRY", "BEVAKA") and bt["n"] >= 8 and bt["avg_R"] < 0:
         a["against"].insert(0, f"Samma regler har historiskt förlorat på denna tillgång (n={bt['n']}, snitt {bt['avg_R']:+.2f}R) – nedgraderad.")

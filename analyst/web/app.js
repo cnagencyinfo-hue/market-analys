@@ -15,6 +15,7 @@ const S = {
   overview: null, analysis: null, bars: null, layers: { levels: true, plan: true, trend: true, scen: true },
   rightTab: 'props', detailTab: 'analysis', reqSeq: 0, sel: null,
 };
+S.view = localStorage.getItem('cc.view') || 'heat'; S.q = ''; S.scan = null;
 const CACHE = {};   // senaste analys + staplar per tillgång: byte mellan tillgångar visas direkt, uppdateras i bakgrunden
 const G = { chart: null, candle: null, vol: null, lines: new Map(), series: [], zones: [], lastBarTime: null, futureTimes: [], cone: null, hi: null };
 
@@ -322,13 +323,46 @@ function renderTicker() {
 }
 function renderAssets() {
   const o = S.overview; if (!o) return;
+  if (S.q) return renderSearch();
+  if (S.view === 'heat' && S.scan) return renderHeat();
+  return renderGroups();
+}
+function bindAssetClicks() { $('#assetList').querySelectorAll('.asset').forEach(e => e.onclick = () => selectAsset(e.dataset.id)); }
+
+function priceCols(a) { return `<div class="pr"><div>${fmt(a.price)}</div><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div>`; }
+function renderSearch() {
+  const q = S.q.toLowerCase(), o = S.overview;
+  const hits = o.assets.filter(a => a.name.toLowerCase().includes(q) || a.id.includes(q));
+  $('#assetList').innerHTML = `<div class="hsec"><span>Sökträffar (${hits.length})</span></div>` + (hits.slice(0, 60).map(a => `<div class="asset compact ${a.id === S.assetId ? 'sel' : ''}" data-id="${a.id}"><div><div class="nm"><span class="dot ${a.freshness.state}"></span> ${esc(a.name)}</div><div class="sub">${a.status ? `<span class="chip ${CLS(a.status)}">${esc(a.status)}</span>` : ''}<span class="mut">${esc(a.group)}</span></div></div>${priceCols(a)}</div>`).join('') || '<div class="mut small" style="padding:10px 12px">Inga träffar.</div>');
+  bindAssetClicks();
+}
+function renderHeat() {
+  const items = S.scan.items, live = Object.fromEntries((S.overview?.assets || []).map(a => [a.id, a]));
+  const L = i => ({ ...i, ...(live[i.id] ? { price: live[i.id].price, change_pct: live[i.id].change_pct } : {}) });
+  const hot = items.filter(i => i.tier === 'hot').map(L), watch = items.filter(i => i.tier === 'watch').map(L), rest = items.filter(i => i.tier === 'rest').map(L), pend = items.filter(i => i.tier === 'pending');
+  const selInRest = rest.some(i => i.id === S.assetId);
+  const row = (i, cls) => `<div class="asset heat ${cls} ${i.id === S.assetId ? 'sel' : ''}" data-id="${i.id}"><div><div class="nm"><span class="hot-badge">🔥</span> ${esc(i.name)}${i.proposal ? ' <span class="badge">förslag</span>' : ''}</div>
+      <div class="sub">${i.status ? `<span class="chip ${CLS(i.status)}" title="${esc(plainStatus(i.status))}">${esc(i.status)}</span>` : ''}<span class="heatnum" title="Hetta 0–100: läge, styrka, dagens rörelse/volym, närhet till nivåer">hetta ${fmt(i.heat, 0)}</span></div></div>${priceCols(i)}
+      <div class="hbar"><i style="width:${Math.min(100, i.heat)}%"></i></div><div class="rs">${i.reasons.slice(0, 2).map(esc).join(' · ')}</div></div>`;
+  const small = (i, cls) => `<div class="asset compact ${cls} ${i.id === S.assetId ? 'sel' : ''}" data-id="${i.id}"><div><div class="nm">${esc(i.name)}</div><div class="sub">${i.status ? `<span class="chip ${CLS(i.status)}">${esc(i.status)}</span>` : ''}<span class="heatnum">hetta ${fmt(i.heat, 0)}</span></div></div>${priceCols(i)}</div>`;
+  $('#assetList').innerHTML =
+    `<div class="hsec"><span>🔥 Hetast just nu (${hot.length})</span><span class="why term" data-tip="${esc(S.scan.explain)}">ⓘ vad är det?</span></div>` +
+    (hot.map(i => row(i, '')).join('') || '<div class="mut small" style="padding:6px 12px 10px">Inget sticker ut just nu – lugnt på marknaden. Det är också en information.</div>') +
+    (watch.length ? `<div class="hsec"><span>👀 Värda en titt (${watch.length})</span></div>` + watch.map(i => small(i, '')).join('') : '') +
+    `<details class="restbox" ${selInRest ? 'open' : ''}><summary>▸ Övriga ${rest.length} – ointressanta just nu (nedtonade)${pend.length ? ` · ${pend.length} analyseras…` : ''}</summary>${rest.map(i => small(i, 'dim')).join('')}</details>`;
+  bindAssetClicks();
+}
+
+function renderGroups() {
+  const o = S.overview; if (!o) return;
   const groups = {}; o.assets.forEach(a => (groups[a.group] ||= []).push(a));
   $('#assetList').innerHTML = Object.entries(groups).map(([g, as]) => `<div class="grp">${esc(g)}</div>` + as.map(a =>
     `<div class="asset ${a.id === S.assetId ? 'sel' : ''}" data-id="${a.id}"><div><div class="nm"><span class="dot ${a.freshness.state}" title="${esc(a.freshness.label)}"></span> ${esc(a.name)}</div>
      <div class="sub">${a.status ? `<span class="chip ${CLS(a.status)}" title="${esc(plainStatus(a.status))}">${esc(a.status)}</span>` : '<span class="chip">ingen analys</span>'}${a.proposal ? '<span class="badge">förslag</span>' : ''}</div></div>
      <div class="pr"><div>${fmt(a.price)}</div><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div></div>`).join('')).join('');
-  $('#assetList').querySelectorAll('.asset').forEach(e => e.onclick = () => selectAsset(e.dataset.id));
+  bindAssetClicks();
 }
+async function pollScanner() { try { S.scan = await api('/api/scanner'); renderAssets(); } catch (e) { } }
 async function pollOverview() {
   try { S.overview = await api('/api/overview'); if (!S.assetId) S.assetId = S.overview.assets[0]?.id; renderTicker(); renderAssets(); renderHead(); } catch (e) { }
 }
@@ -656,6 +690,8 @@ document.querySelectorAll('#rightTabs button').forEach(b => b.onclick = () => { 
 document.querySelectorAll('#layers input').forEach(i => i.onchange = () => { S.layers[i.dataset.layer] = i.checked; renderDrawings(); lastSig = ''; });
 $('#bell').onclick = () => { S.rightTab = 'events'; renderRight(); };
 
+$('#assetSearch').oninput = e => { S.q = e.target.value.trim(); renderAssets(); };
+document.querySelectorAll('#viewSeg button').forEach(b => { b.classList.toggle('on', b.dataset.v === S.view); b.onclick = () => { S.view = b.dataset.v; localStorage.setItem('cc.view', S.view); document.querySelectorAll('#viewSeg button').forEach(x => x.classList.toggle('on', x === b)); renderAssets(); }; });
 $('#helpBtn').onclick = openGuide;
 $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.getItem('cc.mode') || 'simple') === 'simple' ? 'adv' : 'simple'); applyMode(); renderRight(); renderDetail(); };
 
@@ -668,7 +704,7 @@ $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.ge
     if (!hist.length) addMsg('ai', 'Hej! 👋 Jag förklarar vad du ser och vad du kan göra – på vanlig svenska. Tryck på en av frågorna här under (börja med "Förklara det jag ser"), eller skriv egen, t.ex. "ska jag köpa guld nu?". Jag köper eller säljer aldrig något åt dig.'); } catch (e) { }
   if (S.assetId) { await loadBars(); await loadAnalysis(); }
   renderRight();
-  setInterval(pollOverview, 15000);
+  pollScanner(); setInterval(pollOverview, 15000); setInterval(pollScanner, 30000);
   setInterval(() => { if (S.assetId) loadBars(false, true); }, 10000);
   setInterval(() => { if (S.assetId) loadAnalysis(); }, 60000);
   setInterval(() => { if (S.rightTab !== 'stats' || true) renderRight(); }, 30000);
