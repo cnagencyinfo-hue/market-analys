@@ -17,6 +17,8 @@ Dashboarden visar detta som *EJ BEVISAD* i toppraden tills ett test klarar det f
 Nytt: hävstångsmedveten planering (flik *Hävstång*), gap/föregående dag (flik *Gap*), risk- och förlustgränser (*Risk*), händelsekalender, mobilnotiser
 (ntfy/Telegram via `.env`), handelsjournal och beredskapschecklista.
 
+**Resultat av alla kontrollerade tester:** se `RESEARCH.md` (egna regler, 8 strategier, trendföljning över 19 marknader – ingen dokumenterad fördel).
+
 **Strategilabb** (`Bevis → Kör strategilabb`, eller `analyst/lab.py`): prövar 8 kandidatstrategier med förhandsfastställda parametrar, entry nästa öppning,
 gapmedvetna utgångar, out-of-sample (sista 40 %), jämförelse mot slumpade entries och Bonferroni-korrigering. Resultat 2026-12-01 på 11 tillgångar/10 år:
 ingen strategi har bevisad fördel (bekräftat på 26–55 års data för guld, silver, Nasdaq 100 och S&P 500; med hävstång är medianaffären negativ för alla); allt är positivt även för slump (urvalsbias: dagens vinnare i lång uppgång); alla long-strategier förlorade 2022.
