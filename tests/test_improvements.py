@@ -412,3 +412,52 @@ def test_full_pipeline_stores_gap_context_and_feeds_chat_and_enrich(tdb, monkeyp
     e = engine.enrich(forced)
     row15 = next(r for r in e["leverage_plan"]["rows"] if r["lev"] == 15)
     assert row15["weekend_gap_loss_pct"] == pytest.approx(30.0, abs=1.0)           # 15 × 2 %
+
+
+# ------------------------------------------------------------------ prestanda
+def _client(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "perf.db")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setenv("ANALYST_NO_WORKERS", "1")
+    from fastapi.testclient import TestClient
+    from analyst import server
+    c = TestClient(server.app, base_url="http://127.0.0.1:8765")
+    return server, c
+
+
+def test_analysis_endpoint_never_computes_in_request_path(tmp_path, monkeypatch):
+    from analyst import engine, server as _s
+    server, c = _client(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(server, "spawn_analysis", lambda aid, force=False: calls.append((aid, force)))
+    monkeypatch.setattr(engine, "analyze_asset", lambda *a, **k: (_ for _ in ()).throw(AssertionError("analys får inte räknas i request-vägen")))
+    with c:
+        c.cookies.set("cc_token", server.token())
+        H = {"X-Requested-With": "cc"}
+        db.x("INSERT INTO assets(id,name,grp,sort) VALUES('gold','Gold','R',1)")
+        r = c.get("/api/asset/gold/analysis", headers=H).json()
+        assert r["ok"] is False and r["pending"] is True and calls == [("gold", False)]      # svarar direkt, räknar i bakgrunden
+        a = {**fake_analysis(status="AVVAKTA"), "asset_id": "gold", "v": engine.SCHEMA_V, "computed_at": 1, "drawings": [], "forecast": {"available": False}}
+        db.x("INSERT OR REPLACE INTO analysis_latest(asset_id,bar_ts,computed_at,json) VALUES('gold',1,1,?)", (db.dumps(a),))
+        t0 = time.time()
+        r2 = c.get("/api/asset/gold/analysis", headers=H).json()
+        assert r2["ok"] and r2["from_store"] and time.time() - t0 < 1.0 and len(calls) == 1      # sparad analys serveras direkt, ingen ny beräkning
+        c.get("/api/asset/gold/analysis?refresh=true", headers=H)
+        assert calls[-1] == ("gold", True)                                                       # refresh sker i bakgrunden
+    # gammalt schemaformat räknas som "saknas" (och räknas om i bakgrunden), inte som kraschande data
+    db.x("UPDATE analysis_latest SET json=?", (db.dumps({**a, "v": 1}),))
+    assert engine.stored(server.md, "gold") is None
+
+
+def test_bars_are_gzipped_and_limit_param_works(tmp_path, monkeypatch):
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        c.cookies.set("cc_token", server.token())
+        H = {"X-Requested-With": "cc", "Accept-Encoding": "gzip"}
+        db.x("INSERT INTO assets(id,name,grp,sort) VALUES('gold','Gold','R',1)")
+        with db.tx() as cx:
+            cx.executemany("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v) VALUES('gold','1d',?,1,2,0.5,1.5,100)", [(1_700_000_000 + k * 86400,) for k in range(2000)])
+        full = c.get("/api/asset/gold/bars?tf=1d", headers=H)
+        assert full.headers.get("content-encoding") == "gzip" and len(full.json()["bars"]) == 1500      # standardgräns för dagsvy
+        assert len(c.get("/api/asset/gold/bars?tf=1d&limit=3", headers=H).json()["bars"]) == 3
+        assert len(c.get("/api/asset/gold/bars?tf=1d&limit=99999", headers=H).json()["bars"]) == 2000   # tak 5000

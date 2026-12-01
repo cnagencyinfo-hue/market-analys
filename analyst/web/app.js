@@ -15,6 +15,7 @@ const S = {
   overview: null, analysis: null, bars: null, layers: { levels: true, plan: true, trend: true, scen: true },
   rightTab: 'props', detailTab: 'analysis', reqSeq: 0, sel: null,
 };
+const CACHE = {};   // senaste analys + staplar per tillgång: byte mellan tillgångar visas direkt, uppdateras i bakgrunden
 const G = { chart: null, candle: null, vol: null, lines: new Map(), series: [], zones: [], lastBarTime: null, futureTimes: [], cone: null, hi: null };
 
 async function api(path, opt = {}) {
@@ -177,12 +178,17 @@ function highlight(ids) {
 function toast(t) { const m = $('#chartMsg'); const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'position:absolute;right:70px;top:8px;background:#13203a;border:1px solid #1c2738;padding:4px 9px;border-radius:6px;font-size:11px;z-index:6'; $('#chartWrap').appendChild(d); setTimeout(() => d.remove(), 2500); }
 
 /* ---------------------------------------------------------------- data */
-async function loadBars(force = false) {
+async function loadBars(force = false, incremental = false) {
   const my = ++S.reqSeq, id = S.assetId, tf = S.tf;
   let r;
-  try { r = await api(`/api/asset/${id}/bars?tf=${tf}${force ? '&force=true' : ''}`); }
+  incremental = incremental && G._key === id + tf && G._len;
+  try { r = await api(`/api/asset/${id}/bars?tf=${tf}${force ? '&force=true' : ''}${incremental ? '&limit=3' : ''}`); }
   catch (e) { showMsg('Kunde inte läsa data: ' + e.message); return; }
   if (my !== S.reqSeq || r.asset_id !== S.assetId || r.tf !== S.tf) return;   // gammalt svar – kasta
+  if (incremental && r.bars.length) {        // liten uppdatering: bara de senaste staplarna
+    for (const b of r.bars) { try { G.candle.update({ time: b.ts, open: b.o, high: b.h, low: b.l, close: b.c }); G.vol.update({ time: b.ts, value: b.v, color: b.c >= b.o ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)' }); } catch (e) { } }
+    G.lastBarTime = r.bars[r.bars.length - 1].ts; S.bars = { ...S.bars, freshness: r.freshness, partial_last: r.partial_last }; renderHead(); return;
+  }
   S.bars = r;
   if (!r.bars.length) { showMsg(`Ingen verifierad data för ${esc(id)} (${esc(r.freshness.label)}). ${(r.freshness.errors || []).map(esc).join('; ')}<br>Systemet visar aldrig påhittad data.`); G.candle.setData([]); G.vol.setData([]); renderHead(); return; }
   showMsg(null);
@@ -192,6 +198,7 @@ async function loadBars(force = false) {
   if (same && cs.length === prevLen && prevLen) { G.candle.update(cs[cs.length - 1]); G.vol.update(vs[vs.length - 1]); }
   else { G.candle.setData(cs); G.vol.setData(vs); if (!same) G.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, cs.length - 150), to: cs.length + 32 }); }
   G._len = cs.length; G._key = id + tf; G.lastBarTime = cs[cs.length - 1].time;
+  (CACHE[id] ||= {}).bars = { tf, data: r };
   renderHead();
 }
 function showMsg(html) { const m = $('#chartMsg'); if (html) { m.innerHTML = html; m.style.display = 'flex'; } else m.style.display = 'none'; }
@@ -201,6 +208,8 @@ async function loadAnalysis(refresh = false) {
   try {
     const a = await api(`/api/asset/${id}/analysis${refresh ? '?refresh=true' : ''}`);
     if (id !== S.assetId) return;                                          // användaren har bytt tillgång
+    if (a.pending) { S.analysis = a; renderDetail(); clearTimeout(S.pend); S.pend = setTimeout(() => { if (id === S.assetId) loadAnalysis(); }, 4000); return; }
+    (CACHE[id] ||= {}).analysis = a;
     const changed = !S.analysis || S.analysis.plan_hash !== a.plan_hash || S.analysis.asset_id !== a.asset_id || (a.positions || []).length !== (S.analysis.positions || []).length;
     S.analysis = a; renderDetail();
     if (changed || refresh) renderDrawings();
@@ -211,8 +220,11 @@ async function loadAnalysis(refresh = false) {
 function selectAsset(id) {
   if (id === S.assetId && S.analysis) return;
   S.assetId = id; localStorage.setItem('cc.asset', id);
+  clearTimeout(S.pend);
   S.analysis = null; S.bars = null; G._key = null; clearDrawings(); G.candle.setData([]); G.vol.setData([]);   // rensa allt tidigare asset
-  $('#detailBody').innerHTML = '<div class="mut">Laddar analys…</div>';
+  const cached = CACHE[id];
+  if (cached && cached.analysis && cached.analysis.asset_id === id) { S.analysis = cached.analysis; renderDetail(); }   // visa direkt, uppdatera sedan
+  else $('#detailBody').innerHTML = '<div class="mut">Laddar analys…</div>';
   renderAssets(); renderHead(); renderChatChips();
   loadBars().then(() => loadAnalysis()); renderRight();
 }
@@ -268,7 +280,7 @@ async function pollOverview() {
 function renderDetail() {
   const a = S.analysis, el = $('#detailBody');
   if (!a) return;
-  if (!a.ok) { el.innerHTML = `<div class="errbox">${esc(a.error || 'Ingen analys')}</div><div class="mut">Utan färsk, verifierad data görs ingen analys.</div>`; return; }
+  if (!a.ok) { el.innerHTML = a.pending ? `<div class="warnbox">⏳ ${esc(a.error)}</div>` : `<div class="errbox">${esc(a.error || 'Ingen analys')}</div><div class="mut">Utan färsk, verifierad data görs ingen analys.</div>`; return; }
   const T = S.detailTab;
   if (T === 'analysis') {
     const p = a.plan, active = ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status);
@@ -591,7 +603,7 @@ $('#bell').onclick = () => { S.rightTab = 'events'; renderRight(); };
   if (S.assetId) { await loadBars(); await loadAnalysis(); }
   renderRight();
   setInterval(pollOverview, 15000);
-  setInterval(() => { if (S.assetId) loadBars(); }, 10000);
+  setInterval(() => { if (S.assetId) loadBars(false, true); }, 10000);
   setInterval(() => { if (S.assetId) loadAnalysis(); }, 60000);
   setInterval(() => { if (S.rightTab !== 'stats' || true) renderRight(); }, 30000);
 })();

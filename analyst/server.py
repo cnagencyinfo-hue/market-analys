@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -135,6 +136,9 @@ def _client_ip(request: Request) -> str:
     return (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
 
 
+app.add_middleware(GZipMiddleware, minimum_size=800)
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
@@ -229,11 +233,11 @@ def add_asset(a: AssetIn):
 
 
 @app.get("/api/asset/{aid}/bars")
-def bars(aid: str, tf: str = "1d", force: bool = False):
+def bars(aid: str, tf: str = "1d", force: bool = False, limit: int | None = None):
     if tf not in TF:
         raise HTTPException(400, "okänt tf")
     try:
-        r = md.get_bars(aid, tf, force=force)
+        r = md.get_bars(aid, tf, force=force, limit=min(limit, 5000) if limit else {"1d": 1500, "1wk": 800}.get(tf))
     except KeyError:
         raise HTTPException(404, "okänd tillgång")
     return r
@@ -247,11 +251,37 @@ def quote(aid: str):
         raise HTTPException(404, "okänd tillgång")
 
 
+PENDING: set[str] = set()
+
+
+def spawn_analysis(aid: str, force: bool = False) -> None:
+    """Räknar analysen i bakgrunden (aldrig i request-vägen). En beräkning per tillgång åt gången."""
+    if aid in PENDING:
+        return
+    PENDING.add(aid)
+
+    def work():
+        try:
+            r = engine.enrich(engine.analyze_asset(md, aid, force=force))
+            proposals.sync(aid, r)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            PENDING.discard(aid)
+    threading.Thread(target=work, daemon=True).start()
+
+
 @app.get("/api/asset/{aid}/analysis")
 def analysis(aid: str, refresh: bool = False):
     if not md.asset(aid):
         raise HTTPException(404, "okänd tillgång")
-    r = engine.enrich(engine.analyze_asset(md, aid, force=refresh))
+    st = engine.stored(md, aid)
+    if st is None:                                     # inget sparat än: räkna i bakgrunden och be klienten fråga igen
+        spawn_analysis(aid)
+        return {"ok": False, "pending": True, "asset_id": aid, "error": "Analysen beräknas i bakgrunden – visas om en liten stund."}
+    if refresh:
+        spawn_analysis(aid, force=True)
+    r = engine.enrich(st)
     prop = proposals.sync(aid, r) if r.get("ok") else None
     r = dict(r)
     pid = prop["id"] if prop else (db.one("SELECT id FROM proposals WHERE asset_id=? AND engine_state='AKTIV' ORDER BY created_at DESC LIMIT 1", (aid,)) or {}).get("id")

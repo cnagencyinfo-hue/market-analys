@@ -21,6 +21,22 @@ def _df(rows):
 SCHEMA_V = 3  # höj när lagrad analys ändrar form (ogiltigförklarar cache)
 
 
+def stored(md, asset_id: str) -> dict | None:
+    """Sparad analys utan att räkna om eller hämta något (snabbt, används i request-vägen). None om ingen finns/gammalt format."""
+    cached = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (asset_id,))
+    if not cached:
+        return None
+    out = json.loads(cached["json"])
+    if out.get("v") != SCHEMA_V:
+        return None
+    try:
+        out["freshness"] = md.get_bars(asset_id, "1d", cache_only=True)["freshness"]
+    except Exception:  # noqa: BLE001
+        pass
+    out["from_store"] = True
+    return out
+
+
 def plan_hash(a: dict) -> str:
     p = a["plan"]
     key = [a["status"], round(p["stop"], 2), round(p["t1"], 2), round(p["t2"], 2)] + [round(e["price"], 2) for e in p["entries"]]
@@ -44,7 +60,7 @@ def analyze_asset(md, asset_id: str, force: bool = False) -> dict:
     if len(rows) < MIN_BARS:
         return {**base, "ok": False, "error": f"För kort historik ({len(rows)} barer, behöver {MIN_BARS})."}
     cached = db.one("SELECT * FROM analysis_latest WHERE asset_id=?", (asset_id,))
-    if cached and cached["bar_ts"] == rows[-1]["ts"] and not force and time.time() - cached["computed_at"] < 3600 and json.loads(cached["json"]).get("v") == SCHEMA_V:
+    if cached and cached["bar_ts"] == rows[-1]["ts"] and not force and json.loads(cached["json"]).get("v") == SCHEMA_V:
         out = json.loads(cached["json"])
         out["freshness"] = fr
         out["from_store"] = True
@@ -52,7 +68,7 @@ def analyze_asset(md, asset_id: str, force: bool = False) -> dict:
     df = _df(rows)
     d = prepare(df)
     a = evaluate(d, len(d) - 1, r["cost_pct"], r["capital"], r["risk_pct"])
-    a["backtest"] = backtest(d, r["cost_pct"])
+    a["backtest"] = backtest(d.iloc[-1300:], r["cost_pct"])   # ~5 år räcker för träffbilden; full historik testas i bevismodulen
     bt = a["backtest"]
     if a["status"] in ("MÖJLIG ENTRY", "BEVAKA") and bt["n"] >= 8 and bt["avg_R"] < 0:
         a["against"].insert(0, f"Samma regler har historiskt förlorat på denna tillgång (n={bt['n']}, snitt {bt['avg_R']:+.2f}R) – nedgraderad.")
