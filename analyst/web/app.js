@@ -358,7 +358,7 @@ function applyMode() {
   $('#modeBtn').textContent = 'Läge: ' + (simple ? 'Enkelt' : 'Avancerat');
   if (simple && !['1d', '1wk'].includes(S.tf)) { S.tf = '1d'; localStorage.setItem('cc.tf', '1d'); G._key = null; if (S.assetId) loadBars(); }
   renderTfs(); if (S.analysis) renderDrawings();
-  if (simple) { if (S.detailTab !== 'analysis') { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos', 'events', 'learn', 'fwd'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
+  if (simple) { if (S.detailTab !== 'analysis') { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
 }
 const isSimple = () => (localStorage.getItem('cc.mode') || 'simple') === 'simple';
 function showWelcome() {
@@ -371,7 +371,8 @@ function showWelcome() {
 
 /* ------------------------------------------------------ Hem (Idag) & Lär dig */
 S.page = 'home';
-function showHome(on) { S.home = on; $('#center').classList.toggle('homeon', on); $('#home').style.display = on ? '' : 'none'; $('#homeBtn').classList.toggle('ok', on && S.page==='home'); $('#histBtn').classList.toggle('ok', on && S.page==='hist'); if (!on) window.dispatchEvent(new Event('resize')); }
+function showHome(on) { document.querySelectorAll('#pages button').forEach(b => b.classList.toggle('on', on ? b.dataset.p === S.page : b.dataset.p === 'chart'));
+  S.home = on; $('#center').classList.toggle('homeon', on); $('#home').style.display = on ? '' : 'none'; if (!on) window.dispatchEvent(new Event('resize')); }
 async function renderHome() {
   const el = $('#home');
   let t; try { t = await api('/api/today'); } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
@@ -391,7 +392,7 @@ async function renderHome() {
     <div class="safety">🛡 ${esc(t.safety)} Det här är inte finansiell rådgivning. ${t.counts.pending ? `<br><span class="mut">${t.counts.pending} av ${t.counts.total} tillgångar analyseras fortfarande i bakgrunden.</span>` : ''}</div>`;
   el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   $('#hGuide').onclick = openGuide;
-  $('#hLearn').onclick = () => { S.rightTab = 'learn'; renderRight(); toast('Lektionerna finns i högerspalten'); };
+  $('#hLearn').onclick = () => { $('#modalRoot').innerHTML = ''; gotoPage('learn'); };
   $('#hAsk').onclick = () => { localStorage.setItem('cc.chatopen', '1'); applyChat(); };
 }
 
@@ -550,7 +551,7 @@ async function pollScanner() {
     const buy = S.scan.items.filter(i => i.signal && i.signal.kind === 'buy'), el = $('#buyNow');
     el.style.display = buy.length ? '' : 'none'; el.textContent = `🟢 ${buy.length} köpläge${buy.length > 1 ? 'n' : ''} nu`; el.title = buy.map(i => i.name).join(', ');
     el.onclick = () => { S.view = 'heat'; S.cls = 'all'; document.querySelectorAll('#viewSeg button').forEach(x => x.classList.toggle('on', x.dataset.v === 'heat')); renderAssets(); };
-    renderAssets();
+    renderAssets(); if (S.home && CLASSP.includes(S.page)) renderClassPage(S.page);
     if (S.scan.items.some(i => i.tier === 'pending')) { clearTimeout(S.scanT); S.scanT = setTimeout(pollScanner, 5000); }   // analyseras fortfarande – titta igen snart
   } catch (e) { }
 }
@@ -631,7 +632,7 @@ async function renderRight() {
   const T = S.rightTab, el = $('#rightBody');
   document.querySelectorAll('#rightTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === T));
   try {
-    if (T === 'props') await renderProposals(el); else if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'research') await renderResearch(el); else if (T === 'journal') await renderJournal(el); else if (T === 'learn') renderLearn(el); else if (T === 'fwd') await renderForward(el); else await renderEvents(el);
+    if (T === 'props') await renderProposals(el); else if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'journal') await renderJournal(el); else await renderProposals(el);
   } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
 }
 async function renderProposals(el) {
@@ -739,8 +740,8 @@ async function renderEvents(el) {
   const sub = nt.topic ? `<div class="small" style="margin-top:6px">I ntfy-appen: prenumerera på <code>${esc(nt.topic)}</code> (server ${esc(nt.server.replace('https://', ''))}). Håll namnet hemligt – den som känner till det kan läsa dina notiser.</div>` : '';
   const host = nt.public ? `<div class="warnbox">⚠ <b>Så här får du notiser på riktigt (Render):</b><br>1) Gratis Render sover efter 15 min utan besök – då skickas inga notiser. Lägg en gratis pingtjänst (t.ex. UptimeRobot) som öppnar <code>${esc(location.origin)}/healthz</code> var 5:e minut.<br>2) Appen glömmer inställningar vid ny version. ${nt.env_topic ? 'Kanalnamnet ligger redan som NTFY_TOPIC i Render ✓' : (nt.topic ? `Lägg kanalnamnet <code>${esc(nt.topic)}</code> i Render → Environment som <b>NTFY_TOPIC</b>.` : 'Skapa kanalen och lägg den sedan i Render → Environment som <b>NTFY_TOPIC</b>.')}</div>` : '';
   el.innerHTML = setup + sub + host + `<div class="row" style="margin:10px 0 8px"><button class="btn sec small" id="ack">Markera som lästa</button></div>` + (ev.length ? ev.map(e => `<div class="hint ${e.severity}"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}</span><br>${esc(e.message)}</div>`).join('') : '<div class="mut">Inga händelser ännu.</div>');
-  $('#ack').onclick = async () => { await api('/api/events/ack', { method: 'POST' }); pollOverview(); renderRight(); };
-  const g = $('#ntGen'); if (g) g.onclick = async () => { if (on && !confirm('Byta kanalnamn? Du måste prenumerera på det nya i ntfy-appen.')) return; await api('/api/notify/generate', { method: 'POST' }); renderRight(); };
+  $('#ack').onclick = async () => { await api('/api/events/ack', { method: 'POST' }); pollOverview(); renderPage(); };
+  const g = $('#ntGen'); if (g) g.onclick = async () => { if (on && !confirm('Byta kanalnamn? Du måste prenumerera på det nya i ntfy-appen.')) return; await api('/api/notify/generate', { method: 'POST' }); renderPage(); };
   const t = $('#ntTest'); if (t) t.onclick = async () => { try { await api('/api/notify/test', { method: 'POST' }); toast('Testnotis skickad – kolla mobilen.'); } catch (e) { toast(e.message); } };
 }
 
@@ -791,7 +792,7 @@ async function renderResearch(el) {
       <div class="${rd.ready ? 'ok' : 'no'}"><b>${rd.ready ? 'Kriterierna uppfyllda' : 'EJ REDO för riktiga pengar'}</b></div><div class="mut small">${esc(rd.note)}</div></div>`;
   $('#labRun').onclick = async () => { try { await api('/api/lab/run', { method: 'POST' }); } catch (e) { alert(e.message); } setTimeout(renderRight, 3000); };
   $('#labDeep').onclick = async () => { try { await api('/api/lab/run?deep=true', { method: 'POST' }); } catch (e) { alert(e.message); } setTimeout(renderRight, 6000); };
-  $('#rsRun').onclick = async () => { try { await api('/api/research/run', { method: 'POST' }); } catch (e) { alert(e.message); } renderRight(); const t = setInterval(async () => { const s = (await api('/api/research')).state; if (!s.running) { clearInterval(t); pollOverview(); } if (S.rightTab === 'research') renderRight(); }, 4000); };
+  $('#rsRun').onclick = async () => { try { await api('/api/research/run', { method: 'POST' }); } catch (e) { alert(e.message); } renderPage(); const t = setInterval(async () => { const s = (await api('/api/research')).state; if (!s.running) { clearInterval(t); pollOverview(); } if (S.page === 'research' && S.home) renderPage(); }, 4000); };
 }
 async function renderJournal(el) {
   const j = await api('/api/journal'); const sm = j.summary;
@@ -931,7 +932,7 @@ function syncDetailTabs() { document.querySelectorAll('#detailTabs button').forE
 document.querySelectorAll('#detailTabs button').forEach(b => b.onclick = () => { S.detailTab = b.dataset.t; syncDetailTabs(); });
 document.querySelectorAll('#rightTabs button').forEach(b => b.onclick = () => { S.rightTab = b.dataset.t; renderRight(); });
 document.querySelectorAll('#layers input').forEach(i => i.onchange = () => { S.layers[i.dataset.layer] = i.checked; renderDrawings(); lastSig = ''; });
-$('#bell').onclick = () => { S.rightTab = 'events'; renderRight(); };
+$('#bell').onclick = () => gotoPage('events');
 
 $('#assetSearch').oninput = e => { S.q = e.target.value.trim(); renderAssets(); };
 document.querySelectorAll('#viewSeg button').forEach(b => { b.classList.toggle('on', b.dataset.v === S.view); b.onclick = () => { S.view = b.dataset.v; localStorage.setItem('cc.view', S.view); document.querySelectorAll('#viewSeg button').forEach(x => x.classList.toggle('on', x === b)); renderAssets(); }; });
@@ -952,8 +953,37 @@ $('#chatBig').onclick = () => { localStorage.setItem('cc.chatwide', localStorage
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#chatPanel').classList.contains('open') && document.activeElement === $('#chatInput')) $('#chatMin').onclick(); });
 applyChat();
 $('#helpBtn').onclick = openGuide;
-$('#homeBtn').onclick = () => { S.page = 'home'; showHome(true); renderHome(); };
-$('#histBtn').onclick = () => { S.page = 'hist'; showHome(true); renderHistory(); };
+const CLASSP = ['råvaror', 'index', 'aktier'];
+function gotoPage(p) {
+  if (p === 'chart') { showHome(false); return; }
+  S.page = p; localStorage.setItem('cc.page', p); showHome(true); renderPage();
+}
+function renderPage() {
+  const el = $('#home'), p = S.page;
+  const wrap = t => { el.innerHTML = `<div class="pagewrap"><h2>${t}</h2><div id="pgBody"></div></div>`; return $('#pgBody'); };
+  if (p === 'home') return renderHome();
+  if (p === 'hist') return renderHistory();
+  if (CLASSP.includes(p)) return renderClassPage(p);
+  const m = { fwd: ['🧪 Framåttest', renderForward], events: ['🔔 Notiser', renderEvents], research: ['🔬 Bevis', renderResearch], learn: ['🎓 Lär dig', renderLearn] }[p];
+  if (!m) return renderHome();
+  const b = wrap(m[0]); Promise.resolve(m[1](b)).catch(e => { b.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; });
+}
+function renderClassPage(cls) {
+  const el = $('#home'), names = { 'råvaror': 'Råvaror', index: 'Index', aktier: 'Aktier' };
+  if (!S.scan) { el.innerHTML = `<h2>${names[cls]}</h2><div class="skel"></div>`; return; }
+  const live = Object.fromEntries((S.overview?.assets || []).map(a => [a.id, a]));
+  const all = S.scan.items.filter(i => i.cls === cls).map(i => ({ ...i, ...(live[i.id] ? { price: live[i.id].price, change_pct: live[i.id].change_pct } : {}) }));
+  const on = all.filter(i => i.market_open === true), off = all.length - on.length;
+  const rank = i => (i.signal?.kind === 'buy' ? 0 : ['watch', 'blocked'].includes(i.signal?.kind) ? 1 : 2);
+  on.sort((a, b) => rank(a) - rank(b) || (b.heat || 0) - (a.heat || 0));
+  const buys = on.filter(i => i.signal?.kind === 'buy').length;
+  el.innerHTML = `<div class="pagewrap"><h2>${names[cls]}</h2><div class="sub">${on.length} öppna just nu${buys ? ` · <b class="up">${buys} köpläge${buys > 1 ? 'n' : ''}</b>` : ''}${off ? ` · ${off} stängda är dolda och dyker upp när marknaden öppnar` : ''}</div>
+    <div class="clsgrid">${on.map(i => assetRow(i, true)).join('') || '<div class="mut">Inga marknader är öppna just nu.</div>'}</div></div>`;
+  el.querySelectorAll('.asset').forEach(e => e.onclick = () => selectAsset(e.dataset.id));
+}
+document.querySelectorAll('#pages button').forEach(b => b.onclick = () => gotoPage(b.dataset.p));
+$('#layBtn').onclick = e => { e.stopPropagation(); $('#layers').hidden = !$('#layers').hidden; };
+document.addEventListener('click', e => { if (!e.target.closest('.lay-wrap')) $('#layers').hidden = true; });
 $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.getItem('cc.mode') || 'simple') === 'simple' ? 'adv' : 'simple'); applyMode(); renderRight(); renderDetail(); };
 
 (async function boot() {
@@ -965,7 +995,9 @@ $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.ge
     if (!hist.length) addMsg('ai', 'Hej! 👋 Fråga mig vad som helst om det du ser. Tryck på en fråga nedan eller skriv egen.'); } catch (e) { }
   if (S.assetId) { await loadBars(); await loadAnalysis(); }
   renderRight();
-  if (isSimple()) { showHome(true); renderHome(); setInterval(() => { if (S.home && S.page === 'home') renderHome(); }, 60000); }
+  if (isSimple()) { const sp = localStorage.getItem('cc.page'); S.page = ['home', 'hist', ...CLASSP].includes(sp) ? sp : 'home'; showHome(true); renderPage(); }
+  else showHome(false);
+  setInterval(() => { if (S.home && S.page === 'home') renderHome(); }, 60000);
   pollScanner(); setInterval(pollOverview, 15000); setInterval(pollScanner, 30000);
   setInterval(() => { if (S.assetId) loadBars(false, true); }, 10000);
   setInterval(() => { if (S.assetId) loadAnalysis(); }, 60000);

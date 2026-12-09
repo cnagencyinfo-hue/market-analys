@@ -9,16 +9,17 @@
 <body>
 <header id="top">
   <div class="brand"><span class="logo">◈</span> Command Center <span class="tag" id="envTag">PRIVAT</span></div>
-  <div id="ticker" class="ticker"></div>
+  <nav id="pages" class="pages">
+    <button data-p="home">Översikt</button><button data-p="råvaror">Råvaror</button><button data-p="index">Index</button><button data-p="aktier">Aktier</button><button data-p="chart">Diagram</button><button data-p="hist">Historik</button><button data-p="fwd">Framåttest</button><button data-p="events">Notiser</button><button data-p="research">Bevis</button><button data-p="learn">Lär dig</button>
+  </nav>
+  <div id="ticker" hidden></div>
   <div class="status">
-    <button id="homeBtn" class="pill btn-ghost" title="Tillbaka till dagens översikt">🏠 Hem</button>
-    <button id="histBtn" class="pill btn-ghost" title="Vinster och förluster – historik">📊 Historik</button>
     <button id="helpBtn" class="pill btn-ghost" title="Kort guide till sidan">? Börja här</button>
     <button id="modeBtn" class="pill btn-ghost" title="Växla mellan enkelt och avancerat läge">Läge: Enkelt</button>
     <span id="buyNow" class="pill buy-pill" style="display:none"></span><span id="stor" class="pill evidbad" style="display:none"></span>
-    <span id="evid" class="pill" title="Bevisstatus för strategin"></span>
-    <span id="providers" class="pill adv"></span>
-    <span id="aimode" class="pill adv"></span>
+    <span id="evid" hidden></span>
+    <span id="providers" hidden></span>
+    <span id="aimode" hidden></span>
     <button id="bell" class="pill btn-ghost" title="Varningar">🔔 <b id="bellCount">0</b></button>
   </div>
 </header>
@@ -35,12 +36,13 @@
       <div class="ch-title"><h1 id="chName">–</h1><span id="chPrice" class="price">–</span><span id="chChg" class="chg"></span><span id="chFresh" class="fresh"></span></div>
       <div class="ch-tools">
         <div id="tfs" class="seg"></div>
-        <div id="layers" class="layers adv">
+        <div class="lay-wrap"><button id="layBtn" class="btn-ghost small" title="Visa/dölj nivåer, plan, trendlinjer och scenarier i diagrammet">⚙ Lager ▾</button>
+        <div id="layers" class="layers pop" hidden>
           <label><input type="checkbox" data-layer="levels" checked> Nivåer</label>
           <label><input type="checkbox" data-layer="plan" checked> Plan</label>
           <label><input type="checkbox" data-layer="trend" checked> Trendlinjer</label>
           <label><input type="checkbox" data-layer="scen" checked> Scenarier</label>
-        </div>
+        </div></div>
       </div>
     </div>
     <div id="legend" class="legend"></div>
@@ -55,7 +57,7 @@
   <aside id="right">
     <div id="rightTop">
       <div class="tabs" id="rightTabs">
-        <button data-t="props" class="on">Lägen att titta på</button><button data-t="pos">Mina affärer</button><button data-t="stats" class="adv">Statistik</button><button data-t="risk" class="adv">Risk</button><button data-t="research" class="adv">Bevis</button><button data-t="journal" class="adv">Journal</button><button data-t="fwd">🧪 Framåttest</button><button data-t="events">Notiser</button><button data-t="learn">🎓 Lär dig</button>
+        <button data-t="props" class="on">Lägen att titta på</button><button data-t="pos">Mina affärer</button><button data-t="stats" class="adv">Statistik</button><button data-t="risk" class="adv">Risk</button><button data-t="journal" class="adv">Journal</button>
       </div>
       <div id="rightBody"></div>
     </div>
