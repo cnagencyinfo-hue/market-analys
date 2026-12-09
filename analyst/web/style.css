@@ -147,3 +147,52 @@ details.moreall{margin-top:10px;border-top:1px dashed var(--bd);padding-top:6px}
 ul.hl{list-style:none;margin:6px 0 4px;padding:0}ul.hl li{display:flex;gap:8px;font-size:13px;line-height:1.45;margin:4px 0}ul.hl li>span:first-child{flex:none;width:20px}
 
 body.simple #chartWrap{flex:1 1 40%;min-height:220px}body.simple #detail{flex:1 1 56%}
+
+/* ===================== MODERN TEMA v2 ===================== */
+:root{--bg:#070a12;--p1:#0c121d;--p2:#111a2a;--bd:#1b2740;--acc:#5aa7ff;--acc2:#7c6bff;--glow:0 0 0 1px rgba(90,167,255,.25),0 8px 30px rgba(20,60,140,.25);--r:14px;--right-w:420px}
+html,body{background:radial-gradient(1200px 600px at 20% -10%,#12203a 0%,transparent 60%),radial-gradient(900px 500px at 100% 0,#1a1440 0%,transparent 55%),var(--bg);background-attachment:fixed}
+#top{height:54px;background:rgba(12,18,29,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(90,120,180,.18);position:relative;z-index:20}
+.brand{font-size:15px;background:linear-gradient(90deg,#fff,#9cc4ff);-webkit-background-clip:text;background-clip:text;color:transparent}.brand .logo{color:var(--acc);-webkit-text-fill-color:var(--acc)}
+.brand .tag{-webkit-text-fill-color:var(--mut)}
+.pill{border-radius:999px;background:rgba(17,26,42,.8);transition:.15s}.btn-ghost.pill:hover{border-color:var(--acc);color:#fff;transform:translateY(-1px)}
+.buy-pill{color:#04130c;background:linear-gradient(90deg,#2ecc8f,#6be6b4);border-color:transparent;font-weight:700;cursor:pointer;animation:pulse 2.2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(46,204,143,.55)}70%{box-shadow:0 0 0 10px rgba(46,204,143,0)}100%{box-shadow:0 0 0 0 rgba(46,204,143,0)}}
+#main{grid-template-columns:300px minmax(0,1fr) var(--right-w);height:calc(100vh - 54px - 22px);gap:0;transition:grid-template-columns .25s}
+#left,#right,#detail,#chartHead,.legend,.tabs{background:rgba(12,18,29,.82)}
+.card,.summary,.hotcard,.histcard,details.lesson,.planline,.example{border-radius:var(--r)}
+.card,.hotcard{box-shadow:0 2px 14px rgba(0,0,0,.25);transition:transform .15s,border-color .15s}.hotcard:hover,.card:hover{transform:translateY(-1px);border-color:#2b4673}
+.btn{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;border-radius:10px;padding:7px 14px;transition:.15s;box-shadow:0 4px 14px rgba(90,100,255,.3)}.btn:hover{filter:brightness(1.1);transform:translateY(-1px)}.btn.sec{background:var(--p2);box-shadow:none}
+.seg{border-radius:10px}.seg button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff}
+.tabs button.on{border-bottom-width:2px;color:#fff}
+#assetSearch{border-radius:10px}.left-top{gap:7px}
+.inact{display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--mut);cursor:pointer}.inact input{accent-color:var(--acc)}
+.inact-note{padding:10px 14px;font-size:11.5px;color:var(--mut);border-top:1px dashed var(--bd);margin-top:8px}
+.hsec.buyh{color:var(--up)}
+/* signal-skyltar */
+.sig{font-size:10px;font-weight:800;letter-spacing:.4px;padding:2px 7px;border-radius:6px;white-space:nowrap}
+.sig.buy{background:linear-gradient(90deg,#1fbf7f,#5be3ae);color:#04130c}.sig.watch{background:#3a2f0c;color:var(--yel);border:1px solid #6a5a1d}.sig.blk{background:#2a1018;color:#ff9aa6;border:1px solid #6a2430}
+.asset.buyrow{background:linear-gradient(90deg,rgba(46,204,143,.12),transparent);border-left-color:var(--up)}
+.mk{font-size:10px;color:var(--mut)}.mk.on{color:var(--up)}.mk.off{color:#5a6a85}
+.asset .pr{display:flex;flex-direction:column;align-items:flex-end}.spark{display:block;margin-bottom:1px}.spark.up{color:var(--up)}.spark.dn{color:var(--dn)}
+.asset{border-radius:0}.asset:hover{background:#121d31}
+/* plankort */
+.tradecard{margin:10px 0;padding:12px 14px;border:1px solid #27407a;border-radius:var(--r);background:linear-gradient(160deg,#0f1c35,#0d1424);box-shadow:var(--glow)}
+.tc-head{display:flex;justify-content:space-between;align-items:center;font-size:15px;margin-bottom:8px}
+.tc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.tc-row .lbl{font-size:11px;color:var(--mut);min-width:78px;text-transform:uppercase;letter-spacing:.5px}
+.levbtn{background:var(--p2);border:1px solid var(--bd);color:var(--tx);border-radius:999px;padding:3px 11px;font-size:12.5px;transition:.12s}.levbtn:hover{border-color:var(--acc)}.levbtn.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;border-color:transparent;font-weight:700}.levbtn.off{opacity:.55;border-style:dashed}
+ol.steps{margin:8px 0;padding-left:20px}ol.steps li{margin:6px 0;line-height:1.5;font-size:13.5px}
+.histline{margin:8px 0;padding:8px 10px;border-radius:10px;font-size:12.5px;line-height:1.5}.histline.good{background:#0c2219;border:1px solid #1d5a44}.histline.bad{background:#251a0a;border:1px solid #6a4a1d}
+.goalrow input{width:110px;background:var(--p2);border:1px solid var(--bd);color:var(--tx);border-radius:999px;padding:3px 10px}
+.goalout{margin:8px 0;padding:8px 10px;border-radius:10px;background:#101d36;border:1px solid #27407a;font-size:13px;line-height:1.5}
+.tc-foot{margin-top:8px;font-size:11.5px;color:var(--mut);line-height:1.5}
+.notibox{border:1px solid #27407a;background:#0f1c35;border-radius:var(--r);padding:11px 13px;margin-bottom:8px;font-size:13px;line-height:1.5}.notibox.ok{border-color:#1d5a44;background:#0c2219}
+code{background:#0a1220;padding:1px 6px;border-radius:5px;font-size:11.5px}
+/* AI-chatten: större + hopfällbar */
+#rightTop{flex:1 1 34%}#chatPanel{flex:1 1 66%;min-height:320px;transition:flex .2s}
+.chat-head{background:linear-gradient(90deg,#10203d,#141235)}.chat-btns{margin-left:auto;display:flex;gap:4px}.chat-btns button{background:rgba(255,255,255,.06);border:1px solid var(--bd);border-radius:7px;color:var(--tx);width:26px;height:24px;line-height:1}.chat-btns button:hover{border-color:var(--acc)}
+.chat-head{gap:8px;justify-content:flex-start}
+#chatLog{font-size:14px}.msg{border-radius:14px}.msg.ai{background:linear-gradient(160deg,#121d33,#0f1829)}.msg.user{background:linear-gradient(135deg,#1c3b73,#2a2f7a)}
+#right.chat-min #chatPanel{flex:0 0 auto;min-height:0}#right.chat-min #chatLog,#right.chat-min #chatChips,#right.chat-min #chatForm,#right.chat-min .chat-hint{display:none}#right.chat-min #rightTop{flex:1 1 auto}
+#right.chat-wide #rightTop{flex:1 1 28%}
+@media(max-width:1250px){#main{grid-template-columns:240px minmax(0,1fr) 360px}}
+@media(max-width:900px){#main{grid-template-columns:1fr;height:auto;overflow:visible}#left{max-height:46vh}#right{min-height:70vh}body{overflow:auto}}

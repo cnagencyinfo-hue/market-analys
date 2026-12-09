@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import time
 
-from . import db
+from . import db, events_cal, risk
 
 HOT_N, HOT_MIN = 8, 35.0
 WATCH_N, WATCH_MIN = 20, 22.0
@@ -113,6 +113,24 @@ def tiering(items: list[dict]) -> list[dict]:
     return ranked + pend
 
 
+def asset_class(grp: str) -> str:
+    """råvaror / index / aktier – används för flikar i listan och för spelboken."""
+    return "råvaror" if grp == "Råvaror" else "index" if grp == "Index" else "aktier"
+
+
+def _signal(a: dict | None, blackout) -> dict:
+    """Tydlig åtgärd i en mening: buy (köpläge nu), watch (bevaka), blocked (nyhet), none."""
+    if not a or not a.get("ok"):
+        return {"kind": "none", "text": "Analyseras…"}
+    if a["status"] in ("MÖJLIG ENTRY", "BEVAKA") and blackout:
+        return {"kind": "blocked", "text": "VÄNTA – stor nyhet nära"}
+    if a["status"] == "MÖJLIG ENTRY":
+        return {"kind": "buy", "text": "KÖPLÄGE NU"}
+    if a["status"] == "BEVAKA":
+        return {"kind": "watch", "text": "BEVAKA – inte köp än"}
+    return {"kind": "none", "text": "Inget att göra"}
+
+
 def _percentiles(vals: dict) -> dict:
     """Percentil (0–1) för varje tillgångs 3-månadersavkastning inom sin marknadsgrupp."""
     out, groups = {}, {}
@@ -132,6 +150,10 @@ def rank(md, force: bool = False) -> dict:
     if not force and _CACHE["v"] and time.time() - _CACHE["t"] < 20:
         return _CACHE["v"]
     items, loaded = [], []
+    try:
+        blackout = events_cal.blackout(risk.profile())
+    except Exception:  # noqa: BLE001
+        blackout = None
     for asset in db.q("SELECT id,name,grp FROM assets WHERE active=1"):
         row = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (asset["id"],))
         a = json.loads(row["json"]) if row else None
@@ -151,6 +173,9 @@ def rank(md, force: bool = False) -> dict:
                       "status": a["status"] if a and a.get("ok") else None, "score": a.get("score") if a and a.get("ok") else None,
                       "heat": h["heat"], "reasons": h["reasons"], "parts": h["parts"], "proposal": prop["user_state"] if prop else None,
                       "uptrend": bool(a and a.get("ok") and a.get("uptrend")), "downtrend": bool(a and a.get("ok") and a.get("downtrend")),
+                      "cls": asset_class(asset["grp"]), "spark": [round(b["c"], 4) for b in bars[-40:]],
+                      "market_open": None if not q else (q["freshness"]["state"] not in ("STÄNGD", "NO_DATA")),
+                      "signal": _signal(a, blackout),
                       "freshness": q["freshness"]["label"] if q else None})
     out = {"ts": int(time.time()), "items": tiering(items), "thresholds": {"hot": HOT_MIN, "watch": WATCH_MIN},
            "explain": "Hetast = där det händer mest och läget ser intressant ut just nu (köpläge, stor rörelse/volym, nära viktiga nivåer). "

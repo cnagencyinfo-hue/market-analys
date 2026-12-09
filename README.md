@@ -64,6 +64,13 @@ python3 -m pytest                       # tester (syntetisk data)
 Proaktiv körning via cron (vardagar efter börsstängning):
 `30 22 * * 1-5  cd /sökväg/marknadsanalytiker && python3 -m analyst follow && python3 -m analyst scan --save >> rapport.log`
 
+## Nytt: köpläge, plankort och mobilnotiser
+- Hetlistan har flikar (Råvaror/Index/Aktier), visar bara aktiva (knapp *Visa inaktiva*), skylt **KÖPLÄGE NU / BEVAKA / VÄNTA – nyhet**, online/stängd och minikurva.
+- *Så gör du*-kortet: hävstång, insats, stop-loss (nivå + % + kr), mål, hålltid, strategi och en målräknare ("jag vill tjäna 2 000 kr").
+- Mobilnotis vid köpläge: fliken Notiser → *Skapa min kanal* → installera appen ntfy och prenumerera på kanalnamnet. Inga belopp skickas.
+- AI-chatten är större och kan fällas ihop/göras bredare (kom ihåg valet).
+- Förberäknad spelbok: `analyst/static_data/playbook.json.gz` (se RESEARCH.md §5). Hämta ny djup data: `scripts/fetch_extra.py`.
+
 ## Datakällor
 Yahoo Finance (chart-API) → Stooq → egen CSV (`{"name": "X", "csv": "fil.csv"}`, kolumner Date,Open,High,Low,Close,Volume).
 Svarta lådor eller delay hos källorna är inte verifierade av verktyget; kontrollera kursen mot din mäklare före handel.

@@ -18,9 +18,27 @@ MAX_PER_HOUR = 12
 QUIET = (22, 7)   # tysta timmar: bara 'critical'
 
 
+def ntfy_topic() -> str | None:
+    """Topic från miljövariabel eller från appens egna inställning (så att du slipper ändra Render)."""
+    return env("NTFY_TOPIC") or db.setting("ntfy_topic", None)
+
+
+def set_topic(topic: str | None) -> str | None:
+    import re
+    if topic and not re.fullmatch(r"[A-Za-z0-9_-]{12,64}", topic):
+        raise ValueError("Topic ska vara 12–64 tecken (a–z, A–Z, 0–9, _ och -). Använd gärna den slumpade.")
+    db.set_setting("ntfy_topic", topic or None)
+    return topic or None
+
+
+def generate_topic() -> str:
+    import secrets
+    return set_topic("cc-" + secrets.token_urlsafe(18).replace("=", ""))
+
+
 def channels() -> list[str]:
     out = []
-    if env("NTFY_TOPIC"):
+    if ntfy_topic():
         out.append("ntfy")
     if env("TELEGRAM_BOT_TOKEN") and env("TELEGRAM_CHAT_ID"):
         out.append("telegram")
@@ -38,7 +56,7 @@ def send(title: str, message: str, severity: str = "high", transport=None) -> li
     prio = {"critical": "urgent", "high": "high"}.get(severity, "default")
     if "ntfy" in channels():
         try:
-            transport(f"{env('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')}/{env('NTFY_TOPIC')}", message.encode("utf-8"),
+            transport(f"{env('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')}/{ntfy_topic()}", message.encode("utf-8"),
                       {"Title": title.encode("utf-8").decode("latin-1", "ignore"), "Priority": prio, "Tags": "chart_with_upwards_trend"})
             res.append({"channel": "ntfy", "ok": True})
         except Exception as e:  # noqa: BLE001

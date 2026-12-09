@@ -1120,6 +1120,468 @@
    "group": "Sverige storbolag",
    "yahoo": "AZN.ST",
    "sort": 157
+  },
+  {
+   "id": "xplf",
+   "name": "Platina",
+   "group": "Råvaror",
+   "yahoo": "PL=F",
+   "sort": 158
+  },
+  {
+   "id": "xpaf",
+   "name": "Palladium",
+   "group": "Råvaror",
+   "yahoo": "PA=F",
+   "sort": 159
+  },
+  {
+   "id": "xhgf",
+   "name": "Koppar",
+   "group": "Råvaror",
+   "yahoo": "HG=F",
+   "sort": 160
+  },
+  {
+   "id": "xclf",
+   "name": "Olja WTI",
+   "group": "Råvaror",
+   "yahoo": "CL=F",
+   "sort": 161
+  },
+  {
+   "id": "xbzf",
+   "name": "Olja Brent",
+   "group": "Råvaror",
+   "yahoo": "BZ=F",
+   "sort": 162
+  },
+  {
+   "id": "xngf",
+   "name": "Naturgas",
+   "group": "Råvaror",
+   "yahoo": "NG=F",
+   "sort": 163
+  },
+  {
+   "id": "xrbf",
+   "name": "Bensin",
+   "group": "Råvaror",
+   "yahoo": "RB=F",
+   "sort": 164
+  },
+  {
+   "id": "xhof",
+   "name": "Eldningsolja",
+   "group": "Råvaror",
+   "yahoo": "HO=F",
+   "sort": 165
+  },
+  {
+   "id": "xzcf",
+   "name": "Majs",
+   "group": "Råvaror",
+   "yahoo": "ZC=F",
+   "sort": 166
+  },
+  {
+   "id": "xzwf",
+   "name": "Vete",
+   "group": "Råvaror",
+   "yahoo": "ZW=F",
+   "sort": 167
+  },
+  {
+   "id": "xzsf",
+   "name": "Sojabönor",
+   "group": "Råvaror",
+   "yahoo": "ZS=F",
+   "sort": 168
+  },
+  {
+   "id": "xkcf",
+   "name": "Kaffe",
+   "group": "Råvaror",
+   "yahoo": "KC=F",
+   "sort": 169
+  },
+  {
+   "id": "xsbf",
+   "name": "Socker",
+   "group": "Råvaror",
+   "yahoo": "SB=F",
+   "sort": 170
+  },
+  {
+   "id": "xctf",
+   "name": "Bomull",
+   "group": "Råvaror",
+   "yahoo": "CT=F",
+   "sort": 171
+  },
+  {
+   "id": "xccf",
+   "name": "Kakao",
+   "group": "Råvaror",
+   "yahoo": "CC=F",
+   "sort": 172
+  },
+  {
+   "id": "xdji",
+   "name": "Dow Jones",
+   "group": "Index",
+   "yahoo": "^DJI",
+   "sort": 173
+  },
+  {
+   "id": "xixic",
+   "name": "Nasdaq Composite",
+   "group": "Index",
+   "yahoo": "^IXIC",
+   "sort": 174
+  },
+  {
+   "id": "xrut",
+   "name": "Russell 2000",
+   "group": "Index",
+   "yahoo": "^RUT",
+   "sort": 175
+  },
+  {
+   "id": "xmid",
+   "name": "S&P MidCap 400",
+   "group": "Index",
+   "yahoo": "^MID",
+   "sort": 176
+  },
+  {
+   "id": "xnya",
+   "name": "NYSE Composite",
+   "group": "Index",
+   "yahoo": "^NYA",
+   "sort": 177
+  },
+  {
+   "id": "xxlk",
+   "name": "USA Teknik (XLK)",
+   "group": "Index",
+   "yahoo": "XLK",
+   "sort": 178
+  },
+  {
+   "id": "xxlf",
+   "name": "USA Finans (XLF)",
+   "group": "Index",
+   "yahoo": "XLF",
+   "sort": 179
+  },
+  {
+   "id": "xxle",
+   "name": "USA Energi (XLE)",
+   "group": "Index",
+   "yahoo": "XLE",
+   "sort": 180
+  },
+  {
+   "id": "xxlv",
+   "name": "USA Hälsa (XLV)",
+   "group": "Index",
+   "yahoo": "XLV",
+   "sort": 181
+  },
+  {
+   "id": "xxly",
+   "name": "USA Sällanköp (XLY)",
+   "group": "Index",
+   "yahoo": "XLY",
+   "sort": 182
+  },
+  {
+   "id": "xxlp",
+   "name": "USA Dagligvaror (XLP)",
+   "group": "Index",
+   "yahoo": "XLP",
+   "sort": 183
+  },
+  {
+   "id": "xxli",
+   "name": "USA Industri (XLI)",
+   "group": "Index",
+   "yahoo": "XLI",
+   "sort": 184
+  },
+  {
+   "id": "xxlb",
+   "name": "USA Material (XLB)",
+   "group": "Index",
+   "yahoo": "XLB",
+   "sort": 185
+  },
+  {
+   "id": "xxlu",
+   "name": "USA Elbolag (XLU)",
+   "group": "Index",
+   "yahoo": "XLU",
+   "sort": 186
+  },
+  {
+   "id": "xxlre",
+   "name": "USA Fastighet (XLRE)",
+   "group": "Index",
+   "yahoo": "XLRE",
+   "sort": 187
+  },
+  {
+   "id": "xxlc",
+   "name": "USA Kommunikation (XLC)",
+   "group": "Index",
+   "yahoo": "XLC",
+   "sort": 188
+  },
+  {
+   "id": "xsmh",
+   "name": "Halvledare (SMH)",
+   "group": "Index",
+   "yahoo": "SMH",
+   "sort": 189
+  },
+  {
+   "id": "xxbi",
+   "name": "Bioteknik (XBI)",
+   "group": "Index",
+   "yahoo": "XBI",
+   "sort": 190
+  },
+  {
+   "id": "xkre",
+   "name": "Regionbanker (KRE)",
+   "group": "Index",
+   "yahoo": "KRE",
+   "sort": 191
+  },
+  {
+   "id": "xgdx",
+   "name": "Guldgruvor (GDX)",
+   "group": "Index",
+   "yahoo": "GDX",
+   "sort": 192
+  },
+  {
+   "id": "xita",
+   "name": "Försvar (ITA)",
+   "group": "Index",
+   "yahoo": "ITA",
+   "sort": 193
+  },
+  {
+   "id": "xftse",
+   "name": "FTSE 100",
+   "group": "Index",
+   "yahoo": "^FTSE",
+   "sort": 194
+  },
+  {
+   "id": "xgdaxi",
+   "name": "DAX",
+   "group": "Index",
+   "yahoo": "^GDAXI",
+   "sort": 195
+  },
+  {
+   "id": "xfchi",
+   "name": "CAC 40",
+   "group": "Index",
+   "yahoo": "^FCHI",
+   "sort": 196
+  },
+  {
+   "id": "xstoxx50e",
+   "name": "Euro Stoxx 50",
+   "group": "Index",
+   "yahoo": "^STOXX50E",
+   "sort": 197
+  },
+  {
+   "id": "xibex",
+   "name": "IBEX 35",
+   "group": "Index",
+   "yahoo": "^IBEX",
+   "sort": 198
+  },
+  {
+   "id": "xftsemibmi",
+   "name": "FTSE MIB",
+   "group": "Index",
+   "yahoo": "FTSEMIB.MI",
+   "sort": 199
+  },
+  {
+   "id": "xaex",
+   "name": "AEX",
+   "group": "Index",
+   "yahoo": "^AEX",
+   "sort": 200
+  },
+  {
+   "id": "xbfx",
+   "name": "BEL 20",
+   "group": "Index",
+   "yahoo": "^BFX",
+   "sort": 201
+  },
+  {
+   "id": "xssmi",
+   "name": "SMI",
+   "group": "Index",
+   "yahoo": "^SSMI",
+   "sort": 202
+  },
+  {
+   "id": "xomx",
+   "name": "OMX Stockholm 30",
+   "group": "Index",
+   "yahoo": "^OMX",
+   "sort": 203
+  },
+  {
+   "id": "xosebxol",
+   "name": "Oslo Børs",
+   "group": "Index",
+   "yahoo": "OSEBX.OL",
+   "sort": 204
+  },
+  {
+   "id": "xomxh25",
+   "name": "OMX Helsinki 25",
+   "group": "Index",
+   "yahoo": "^OMXH25",
+   "sort": 205
+  },
+  {
+   "id": "xomxc25",
+   "name": "OMX Köpenhamn 25",
+   "group": "Index",
+   "yahoo": "^OMXC25",
+   "sort": 206
+  },
+  {
+   "id": "xatx",
+   "name": "ATX Wien",
+   "group": "Index",
+   "yahoo": "^ATX",
+   "sort": 207
+  },
+  {
+   "id": "xn225",
+   "name": "Nikkei 225",
+   "group": "Index",
+   "yahoo": "^N225",
+   "sort": 208
+  },
+  {
+   "id": "xhsi",
+   "name": "Hang Seng",
+   "group": "Index",
+   "yahoo": "^HSI",
+   "sort": 209
+  },
+  {
+   "id": "x000001ss",
+   "name": "Shanghai",
+   "group": "Index",
+   "yahoo": "000001.SS",
+   "sort": 210
+  },
+  {
+   "id": "xks11",
+   "name": "KOSPI",
+   "group": "Index",
+   "yahoo": "^KS11",
+   "sort": 211
+  },
+  {
+   "id": "xtwii",
+   "name": "Taiwan",
+   "group": "Index",
+   "yahoo": "^TWII",
+   "sort": 212
+  },
+  {
+   "id": "xsti",
+   "name": "Singapore STI",
+   "group": "Index",
+   "yahoo": "^STI",
+   "sort": 213
+  },
+  {
+   "id": "xaxjo",
+   "name": "ASX 200",
+   "group": "Index",
+   "yahoo": "^AXJO",
+   "sort": 214
+  },
+  {
+   "id": "xnz50",
+   "name": "NZX 50",
+   "group": "Index",
+   "yahoo": "^NZ50",
+   "sort": 215
+  },
+  {
+   "id": "xbsesn",
+   "name": "BSE Sensex",
+   "group": "Index",
+   "yahoo": "^BSESN",
+   "sort": 216
+  },
+  {
+   "id": "xnsei",
+   "name": "Nifty 50",
+   "group": "Index",
+   "yahoo": "^NSEI",
+   "sort": 217
+  },
+  {
+   "id": "xjkse",
+   "name": "Jakarta",
+   "group": "Index",
+   "yahoo": "^JKSE",
+   "sort": 218
+  },
+  {
+   "id": "xklse",
+   "name": "Kuala Lumpur",
+   "group": "Index",
+   "yahoo": "^KLSE",
+   "sort": 219
+  },
+  {
+   "id": "xgsptse",
+   "name": "TSX Kanada",
+   "group": "Index",
+   "yahoo": "^GSPTSE",
+   "sort": 220
+  },
+  {
+   "id": "xbvsp",
+   "name": "Bovespa",
+   "group": "Index",
+   "yahoo": "^BVSP",
+   "sort": 221
+  },
+  {
+   "id": "xmxx",
+   "name": "IPC Mexiko",
+   "group": "Index",
+   "yahoo": "^MXX",
+   "sort": 222
+  },
+  {
+   "id": "xta125ta",
+   "name": "Tel Aviv 125",
+   "group": "Index",
+   "yahoo": "^TA125.TA",
+   "sort": 223
   }
  ],
  "paper": {}

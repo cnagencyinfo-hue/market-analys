@@ -69,6 +69,22 @@ def _add_version(pid: str, snap: dict, reason: str) -> int:
     return v
 
 
+def buy_message(asset_id: str, a: dict) -> str:
+    """Kort, konkret instruktion: produkt, stop och mål i produktens termer. Inga belopp (notiser innehåller aldrig insatser)."""
+    name = (db.one("SELECT name FROM assets WHERE id=?", (asset_id,)) or {"name": asset_id})["name"]
+    lp = a.get("leverage_plan")
+    p = a["plan"]
+    e = p["entries"][0]["price"]
+    sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")            # svenskt talformat: 1 234,56
+    base = f"🟢 KÖPLÄGE: {name}. Köp runt {sv(e)}, stop {sv(p['stop'])}, mål {sv(p['t1'])}."
+    if lp:
+        r = next((x for x in lp["rows"] if x["lev"] == lp["recommended"]), None)
+        if r and lp["recommended"] > 1:
+            return base + f" Rekommenderad hävstång x{r['lev']}: stop ≈ −{r['loss_at_stop_pct']:.0f} % och mål ≈ +{r['gain_t1_pct']:.0f} % i produkten."
+        return base + " Ingen hävstång passar dina regler – använd x1 eller avstå."
+    return base
+
+
 def sync(asset_id: str, a: dict) -> dict | None:
     """Anropas efter varje ny analys. Returnerar förslaget om något hände."""
     if not a.get("ok"):
@@ -90,6 +106,8 @@ def sync(asset_id: str, a: dict) -> dict | None:
              (pid, asset_id, db.now(), a.get("strategy"), a["status"], a["score"]))
         _add_version(pid, snap, "Första analys")
         db.event("proposal_new", f"Nytt förslag {a['status']} ({a['score']:.0f}/100)", "info", asset_id, pid, dedupe=f"new:{pid}")
+        if a["status"] == "MÖJLIG ENTRY":
+            db.event("buy_signal", buy_message(asset_id, a), "high", asset_id, pid, dedupe=f"buy:{pid}:1")
         return db.one("SELECT * FROM proposals WHERE id=?", (pid,))
     pid = cur["id"]
     old = latest_snap(pid)
@@ -114,6 +132,8 @@ def sync(asset_id: str, a: dict) -> dict | None:
             db.event("plan_suggestion", f"AI föreslår ändrad plan för position #{p['id']}: {'; '.join(ch)}. Ingenting ändrat förrän du godkänner.",
                      "high", asset_id, pid, p["id"], dedupe=f"sug:{pid}:{p['id']}:{v}")
         db.event("plan_changed", f"Plan uppdaterad v{v}: {'; '.join(ch)}", "info", asset_id, pid, dedupe=f"chg:{pid}:{v}")
+        if old["status"] != "MÖJLIG ENTRY" and snap["status"] == "MÖJLIG ENTRY":
+            db.event("buy_signal", buy_message(asset_id, a), "high", asset_id, pid, dedupe=f"buy:{pid}:{v}")
     else:
         db.x("UPDATE proposals SET score=?, status=? WHERE id=?", (a["score"], a["status"], pid))
     if cur["user_state"] in ("NY", "BEVAKAS") and time.time() - cur["created_at"] > 12 * 86400:

@@ -43,6 +43,17 @@ kausalitetstester (signaler/vikter ser aldrig framåt), exakt eftersläpningstes
 Därför är hetlistan i dashboarden en prioritering av uppmärksamhet (läge, rörelse, volym, nivåer) och inte en förutsägelse.
 Begränsning: universum = dagens storbolag (urvalsbias).
 
+## 5. Spelbok med 235 miljoner scenarier (`analyst/playbook.py`)
+Varje måndag som ingångsdag, per marknad: stop 0,75–2 ATR × mål 0,5–3 ATR × hålltid 3/5/10/20 dagar × hävstång x1–x15 (dagligen ombalanserad produkt,
+gap-medvetna utgångar, spread, slippage, finansiering, avgift). 217 marknader: 15 råvaror (2001–), 51 index (1971–), 151 storbolag (1971–) = **235 014 528 scenarier**.
+Inställningen väljs på första 60 % av tiden (högsta t-värde, minst 150 affärer/48 månader) och redovisas på sista 40 %.
+
+Resultat (utanför urvalet, per affär, efter kostnader): index x5 +0,41 %, x10 +1,21 %; aktier x5 +0,63 %, x10 +1,32 %; råvaror x5 +0,75 %, x10 +2,64 %. Vinstandel 38–48 %.
+**Tolkning – ingen bevisad träffsäkerhet:** utan hävstång (x1) blir snittet +0,11 %, i nivå med marknadens vanliga uppgång på 3–5 dagar (ca 0,15 %).
+Hävstångsresultaten är i huvudsak drift × hävstång minus kostnad. Aktier har överlevnadsbias (dagens storbolag), affärer överlappar mellan marknader (n är inte oberoende),
+och i upptrendsregimen försvinner det mesta av överskottet (index x10 +0,60 %). Färre än hälften av affärerna vinner – "små frekventa vinster" uppnås inte; snittet bärs av ett fåtal stora.
+Dashboarden visar därför närmaste historiska inställning vid varje plan, med den här varningen.
+
 ## Slutsats
 Inget av det som testats ger en dokumenterad fördel över slump/kontroll efter kostnader. Det som finns är marknadsexponering (beta),
 och trendföljning som krisförsäkring med pris. Handla inte hävstångsprodukter på dessa regler. Ej finansiell rådgivning.
