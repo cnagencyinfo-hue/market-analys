@@ -535,6 +535,20 @@ def for_asset(aid: str) -> dict | None:
     return (t or {}).get("per_asset", {}).get(aid)
 
 
+def arrays(rows: list[dict]) -> dict:
+    ts = np.array([r["ts"] for r in rows], dtype=np.int64)
+    a = {k: np.array([r[k] for r in rows], dtype=float) for k in ("o", "h", "l", "c")}
+    a["ts"] = ts
+    c = a["c"]
+    prev = np.r_[c[0], c[:-1]]
+    tr = np.maximum.reduce([a["h"] - a["l"], np.abs(a["h"] - prev), np.abs(a["l"] - prev)])
+    a["atr"] = pd.Series(tr).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean().values
+    a["sma200"] = pd.Series(c).rolling(200).mean().values
+    r = np.r_[0.0, c[1:] / c[:-1] - 1]
+    a["r"] = np.where(np.abs(r) > 0.35, 0.0, r)
+    return a
+
+
 def _alts(pk: dict) -> list[dict]:
     return pk.get("alts") or [{"strategy": pk["strategy"], "stop_atr": pk["stop_atr"], "target_atr": pk["target_atr"], "hold": pk["hold"]}]
 
@@ -550,14 +564,8 @@ def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
     rows, _ = consistent_suffix(rows, "1d")
     if len(rows) < 300:
         return None
-    ts = np.array([r["ts"] for r in rows], dtype=np.int64)
-    a = {k: np.array([r[k] for r in rows], dtype=float) for k in ("o", "h", "l", "c")}
-    a["ts"] = ts
-    c = a["c"]
-    prev = np.r_[c[0], c[:-1]]
-    tr = np.maximum.reduce([a["h"] - a["l"], np.abs(a["h"] - prev), np.abs(a["l"] - prev)])
-    a["atr"] = pd.Series(tr).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean().values
-    a["sma200"] = pd.Series(c).rolling(200).mean().values
+    a = arrays(rows)
+    ts, c = a["ts"], a["c"]
     p = _prep(a)
     first = _alts(pk)[0]
     for alt in _alts(pk):

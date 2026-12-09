@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 import threading
 
-from . import chat, config, history, lab, playbook, scanner, strategies, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from . import chat, config, forward, history, lab, playbook, scanner, strategies, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
 from .marketdata import HEALTH, TF, MarketData
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -574,6 +574,14 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
                        "vs_plan_t1": need_und / max(1e-9, abs(pl["t1"] / e - 1) * 100),
                        "history": playbook.lookup(pbk, cls, regime, L, (e - pl["stop"]) / atr, (e * need_und / 100) / atr, hold)}
     return out
+
+
+@app.get("/api/forward")
+def get_forward():
+    """Framåttest: signaler uppspelade sedan startdatumet, utvärderade per klass/strategi/hävstång."""
+    r = forward.report()
+    r["trades"] = [{k: v for k, v in x.items() if k in ("name", "cls", "strategy_name", "signal_ts", "state", "reason", "bars", "ret", "entry", "stop", "target", "hold", "asset_id")} for x in r["trades"][-80:]]
+    return r
 
 
 @app.get("/api/strategies")

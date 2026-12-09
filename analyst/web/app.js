@@ -358,7 +358,7 @@ function applyMode() {
   $('#modeBtn').textContent = 'Läge: ' + (simple ? 'Enkelt' : 'Avancerat');
   if (simple && !['1d', '1wk'].includes(S.tf)) { S.tf = '1d'; localStorage.setItem('cc.tf', '1d'); G._key = null; if (S.assetId) loadBars(); }
   renderTfs(); if (S.analysis) renderDrawings();
-  if (simple) { if (S.detailTab !== 'analysis') { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos', 'events', 'learn'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
+  if (simple) { if (S.detailTab !== 'analysis') { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos', 'events', 'learn', 'fwd'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
 }
 const isSimple = () => (localStorage.getItem('cc.mode') || 'simple') === 'simple';
 function showWelcome() {
@@ -593,7 +593,7 @@ async function renderRight() {
   const T = S.rightTab, el = $('#rightBody');
   document.querySelectorAll('#rightTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === T));
   try {
-    if (T === 'props') await renderProposals(el); else if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'research') await renderResearch(el); else if (T === 'journal') await renderJournal(el); else if (T === 'learn') renderLearn(el); else await renderEvents(el);
+    if (T === 'props') await renderProposals(el); else if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'research') await renderResearch(el); else if (T === 'journal') await renderJournal(el); else if (T === 'learn') renderLearn(el); else if (T === 'fwd') await renderForward(el); else await renderEvents(el);
   } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
 }
 async function renderProposals(el) {
@@ -671,6 +671,23 @@ function statBlock(s) {
 async function renderStats(el) {
   const [r, p] = await Promise.all([api('/api/stats?mode=real'), api('/api/stats?mode=paper')]);
   el.innerHTML = '<div class="warnbox">Verkliga och simulerade resultat redovisas alltid separat och summeras aldrig ihop.</div>' + statBlock(r) + statBlock(p);
+}
+async function renderForward(el) {
+  const r = await api('/api/forward'), w = r.window, pc = x => x == null ? '–' : (x >= 0 ? '+' : '') + fmt(x * 100, 1) + ' %';
+  const clsN = { 'index': 'Index', 'aktier': 'Aktier', 'råvaror': 'Råvaror' };
+  const head = `<div class="card"><h3><span>🧪 Framåttest ${esc(w.start)} → 21 dagar</span><span class="badge">${w.finished ? 'KLART' : w.started ? 'dag ' + w.day + ' av ' + w.days : 'startar ' + esc(w.start)}</span></h3>
+    <div class="prog"><i style="width:${Math.round(w.day / w.days * 100)}%"></i></div>
+    <div class="small mut">Systemet spelar upp alla köplägen sedan start och räknar vad de hade gett (stop/mål/tid, kostnader). Ingen order läggs. Efter ${w.days} dagar får du en utvärdering av vad som funkade och missade.</div></div>`;
+  const notes = r.notes.map(n => `<div class="warnbox">${esc(n)}</div>`).join('');
+  const t = r.total, lv = L => t[L];
+  const sum = r.trades.length ? `<div class="card"><h3>Totalt</h3><table><tr><th></th><th class="r">Signaler</th><th class="r">Dagar</th><th class="r">Avslutade</th><th class="r">Vinst</th><th class="r">Snitt</th><th class="r">Mittersta</th><th class="r">Sämsta</th></tr>
+    ${['1', '3', '5', '10'].map(L => `<tr><td>x${L}</td><td class="r">${lv(L).signals}</td><td class="r">${lv(L).days}</td><td class="r">${lv(L).closed}</td><td class="r">${lv(L).win == null ? '–' : fmt(lv(L).win * 100, 0) + ' %'}</td><td class="r ${lv(L).mean >= 0 ? 'up' : 'dn'}">${pc(lv(L).mean)}</td><td class="r">${pc(lv(L).median)}</td><td class="r dn">${pc(lv(L).worst)}</td></tr>`).join('')}</table></div>` : '';
+  const cls = Object.entries(r.by_class).map(([c, v]) => `<tr><td><b>${esc(clsN[c] || c)}</b></td><td class="r">${v['5'].signals}</td><td class="r">${v['5'].closed}</td><td class="r">${v['5'].win == null ? '–' : fmt(v['5'].win * 100, 0) + ' %'}</td><td class="r ${v['5'].mean >= 0 ? 'up' : 'dn'}">${pc(v['5'].mean)}</td><td class="r">${v['5'].stops}/${v['5'].targets}/${v['5'].timeouts}</td></tr>`).join('');
+  const byc = cls ? `<div class="card"><h3>Inriktning (x5)</h3><table><tr><th>Klass</th><th class="r">Signaler</th><th class="r">Klara</th><th class="r">Vinst</th><th class="r">Snitt</th><th class="r" title="stop / mål / tid">S/M/T</th></tr>${cls}</table></div>` : '';
+  const vs = r.vs_backtest.length ? `<div class="card"><h3>Live mot backtest (x5)</h3><table><tr><th>Strategi</th><th class="r">Live</th><th class="r">Backtest</th></tr>${r.vs_backtest.map(x => `<tr><td>${esc(clsN[x.cls] || x.cls)} · ${esc(x.name)}${x.enough ? '' : ' <span class="mut small">(för få)</span>'}</td><td class="r">${pc(x.live_mean)} <span class="mut small">n=${x.live_n}, ${x.signal_days} dagar</span></td><td class="r">${pc(x.backtest_mean)}</td></tr>`).join('')}</table></div>` : '';
+  const tr = r.trades.length ? `<div class="sec-t">Senaste signaler</div><table><tr><th>Datum</th><th>Marknad</th><th>Utfall</th><th class="r">x5</th></tr>${r.trades.slice().reverse().map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">${esc(x.strategy_name)}</div></td><td>${esc(x.reason)}${x.bars ? ' · ' + x.bars + ' d' : ''}</td><td class="r ${x.ret['5'] >= 0 ? 'up' : 'dn'}">${pc(x.ret['5'])}</td></tr>`).join('')}</table>` : '';
+  const ki = `<details class="more"><summary>Kända svagheter (${r.known_issues.length})</summary><ul class="ul">${r.known_issues.map(k => `<li class="small">${esc(k)}</li>`).join('')}</ul></details>`;
+  el.innerHTML = head + notes + sum + byc + vs + tr + ki;
 }
 async function renderEvents(el) {
   const [ev, nt] = await Promise.all([api('/api/events?limit=80'), api('/api/notify')]);

@@ -1,0 +1,92 @@
+"""Tester: framåttestets uppspelning (exakta utgångar, öppna affärer, fönster, rapport, slutnotis)."""
+import numpy as np
+import pytest
+
+from analyst import config, db, forward, monitor, strategies
+from test_command_center import tdb  # noqa: F401
+from test_improvements import _client
+from test_strategies import series, PK
+
+
+def mk(c, o=None, h=None, l=None):
+    c = np.array(c, float)
+    o = np.array(o if o is not None else c, float)
+    h = np.array(h if h is not None else np.maximum(o, c), float)
+    l = np.array(l if l is not None else np.minimum(o, c), float)
+    n = len(c)
+    r = np.r_[0.0, c[1:] / c[:-1] - 1]
+    return {"o": o, "h": h, "l": l, "c": c, "ts": (1_600_000_000 + np.arange(n) * 86400).astype(np.int64), "atr": np.full(n, 2.0), "r": r}
+
+
+CFG = {"spread_pct": 0, "slippage_pct": 0, "lev_spread_pct": 0, "financing_rate_pct": 0, "product_fee_pct": 0}
+
+
+def test_simulate_exits_are_exact_and_gap_aware():
+    # entry 100, ATR 2: stop 1,5 ATR = 97, mål 2 ATR = 104
+    base = [100, 100, 100, 100, 100, 100, 100]
+    a = mk(base, l=[100, 99, 100, 100, 100, 100, 100], h=[100, 101, 100, 100, 100, 100, 100])
+    s = forward._simulate(a, 0, 1.5, 2.0, 5, CFG)
+    assert s["state"] == "stängd" and s["reason"] == "tid" and s["bars"] == 5 and s["ret"][1] == pytest.approx(0, abs=1e-9)
+    a = mk([100, 100, 100], l=[100, 96, 100], h=[100, 101, 100]); s = forward._simulate(a, 0, 1.5, 2.0, 5, CFG)
+    assert s["reason"] == "stop" and s["exit_px"] == 97 and s["ret"][1] == pytest.approx(-0.03) and s["ret"][5] < s["ret"][1]       # hävstång förstärker förlusten
+    a = mk([100, 100, 100], o=[100, 95, 100], l=[100, 94, 100]); s = forward._simulate(a, 0, 1.5, 2.0, 5, CFG)
+    assert s["reason"] == "stop (gap)" and s["exit_px"] == 95                                                                    # fylls på öppningen, sämre än stop
+    a = mk([100, 100, 100], h=[100, 105, 100]); s = forward._simulate(a, 0, 1.5, 2.0, 5, CFG)
+    assert s["reason"] == "mål" and s["exit_px"] == 104 and s["ret"][1] == pytest.approx(0.04)
+    a = mk([100, 100, 100], l=[100, 96, 100], h=[100, 105, 100]); s = forward._simulate(a, 0, 1.5, 2.0, 5, CFG)
+    assert s["reason"] == "stop"                                                                                                 # stop före mål samma dag
+    a = mk([100, 101, 102], l=[100, 100.5, 101], h=[100, 101, 102]); s = forward._simulate(a, 0, 1.5, 2.0, 5, CFG)
+    assert s["state"] == "öppen" and s["bars"] == 2 and s["ret"][1] == pytest.approx(0.02)                                       # ännu inte klar: värderas på senaste stängning
+    assert forward._simulate(mk([100]), 0, 1.5, 2.0, 5, CFG)["state"] == "ny"
+
+
+def _seed(aid, a, name="Testindex", grp="Index"):
+    db.x("INSERT INTO assets(id,name,grp,sort) VALUES(?,?,?,1)", (aid, name, grp))
+    for i in range(len(a["c"])):
+        db.x("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v) VALUES(?,'1d',?,?,?,?,?,1000)", (aid, int(a["ts"][i]), a["o"][i], a["h"][i], a["l"][i], a["c"][i]))
+
+
+def test_trades_replay_only_signals_inside_window_and_dedupe(tdb, monkeypatch):
+    a = series(500, 2, jump=True)
+    _seed("ix", a)
+    pk = {**PK, "alts": [{"strategy": "brytning20", "stop_atr": 1.5, "target_atr": 2.0, "hold": 10}], "cls": "index", "name": "Testindex"}
+    strategies._CACHE["v"] = {"per_asset": {"ix": pk}, "economics": {}}
+    last = int(a["ts"][-1])
+    ts = forward.trades(last - 86400)                                     # fönster som bara innehåller sista stapeln
+    assert len(ts) == 1 and ts[0]["state"] == "ny" and ts[0]["signal_ts"] == last and ts[0]["cls"] == "index"
+    assert forward.trades(last + 86400) == []                              # inget före start räknas
+    allts = forward.trades(0)
+    assert all(b["signal_ts"] - a["signal_ts"] >= 5 * 86400 for a, b in zip(allts, allts[1:])) and len(allts) >= 1
+
+
+def test_report_structure_notes_and_independence_warning(tdb, monkeypatch):
+    a = series(500, 2, jump=True)
+    _seed("ix", a)
+    strategies._CACHE["v"] = {"per_asset": {"ix": {**PK, "strategy": "manadsskifte", "alts": [{"strategy": "manadsskifte", "stop_atr": 2.0, "target_atr": 3.0, "hold": 3}], "cls": "index", "name": "Testindex"}},
+                              "economics": {"index|manadsskifte|5": {"n": 100, "mean": 0.01, "median": 0.0, "win": 0.5, "p10": -0.1, "big_win": 0.01, "big_loss": 0.02}}}
+    st = int(a["ts"][-1]) - 25 * 86400
+    monkeypatch.setattr(forward, "window", lambda: {"start_ts": st, "start": "x", "days": 21, "end_ts": st + 21 * 86400, "day": 21, "started": True, "finished": True})
+    r = forward.report()
+    assert r["trades"] and set(r["total"]) == {"1", "3", "5", "10"} and r["known_issues"] and r["vs_backtest"][0]["backtest_mean"] == 0.01
+    assert any("oberoende" in n for n in r["notes"]) and any("för få" in n for n in r["notes"])
+    assert r["vs_backtest"][0]["enough"] is False
+
+
+def test_window_reads_config_and_notice_once(tdb, monkeypatch):
+    w = forward.window()
+    assert w["start"] == "2026-12-10" and w["days"] == 21 and w["end_ts"] - w["start_ts"] == 21 * 86400
+    strategies._CACHE["v"] = {"per_asset": {}, "economics": {}}
+    monkeypatch.setattr(forward, "window", lambda: {"start_ts": 0, "start": "2026-01-01", "days": 21, "end_ts": 1, "day": 21, "started": True, "finished": True})
+    assert monitor.check_forward_done() == 1 and monitor.check_forward_done() == 0
+    ev = db.one("SELECT * FROM events WHERE kind='forward_report'")
+    assert ev["severity"] == "high" and "3-veckorstestet är slut" in ev["message"]
+    monkeypatch.setattr(forward, "window", lambda: {"start_ts": 0, "start": "2027-01-01", "days": 21, "end_ts": 1, "day": 3, "started": True, "finished": False})
+    assert monitor.check_forward_done() == 0
+
+
+def test_forward_endpoint(tmp_path, monkeypatch):
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        c.cookies.set("cc_token", server.token())
+        r = c.get("/api/forward", headers={"X-Requested-With": "cc"}).json()
+        assert r["window"]["days"] == 21 and "known_issues" in r and "total" in r and isinstance(r["trades"], list)

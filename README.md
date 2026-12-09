@@ -73,6 +73,9 @@ Proaktiv körning via cron (vardagar efter börsstängning):
 - AI-chatten är en flytande knapp (🤖) som öppnas/stängs, valet minns.
 - Förberäknad spelbok: `analyst/static_data/playbook.json.gz` (se RESEARCH.md §5). Hämta ny djup data: `scripts/fetch_extra.py`.
 
+## Framåttest (3 veckor)
+Fliken **🧪 Framåttest** spelar upp alla köplägen sedan startdatumet (`config.json` → `forward`, standard 2026-12-10, 21 dagar) och visar utfall per klass (index/aktier/råvaror), per strategi och hävstång, mot backtestens förväntan. Tillståndslöst (räknas om från marknadsdata), så Renders omstarter spelar ingen roll. Vid dag 21 skickas en notis. Se även *Kända svagheter* i fliken.
+
 ## Datakällor
 Yahoo Finance (chart-API) → Stooq → egen CSV (`{"name": "X", "csv": "fil.csv"}`, kolumner Date,Open,High,Low,Close,Volume).
 Svarta lådor eller delay hos källorna är inte verifierade av verktyget; kontrollera kursen mot din mäklare före handel.

@@ -145,5 +145,18 @@ def check_strategy_signals(md) -> int:
     return n
 
 
+def check_forward_done() -> int:
+    """När framåttestet är slut: en notis (en gång) om att utvärderingen är klar."""
+    from . import db, forward
+    w = forward.window()
+    if not w["finished"]:
+        return 0
+    r = forward.report()
+    t5 = r["total"]["5"]
+    msg = (f"🧪 3-veckorstestet är slut ({w['start']} + {w['days']} dagar): {t5['signals']} signaler, {t5['closed']} avslutade affärer"
+           + (f", vinst i {t5['win'] * 100:.0f} % (x5)" if t5["win"] is not None else "") + ". Öppna fliken Framåttest för utvärderingen.")
+    return 1 if db.event("forward_report", msg, "high", dedupe=f"forward:{w['start']}") else 0
+
+
 def run_all(md) -> dict:
-    return {"filled": check_pending(md), "position_events": check_positions(md), "watch_events": check_watched(md), "fast": check_fast_moves(md), "hot": check_hot(md), "strategy": check_strategy_signals(md)}
+    return {"filled": check_pending(md), "position_events": check_positions(md), "watch_events": check_watched(md), "fast": check_fast_moves(md), "hot": check_hot(md), "strategy": check_strategy_signals(md), "forward": check_forward_done()}
