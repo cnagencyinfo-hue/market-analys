@@ -117,3 +117,13 @@ Strategin ger få affärer (index ca 3 per marknad och år för Bollinger-studs)
 ## Slutsats
 Inget av det som testats ger en dokumenterad fördel över slump/kontroll efter kostnader. Det som finns är marknadsexponering (beta),
 och trendföljning som krisförsäkring med pris. Handla inte hävstångsprodukter på dessa regler. Ej finansiell rådgivning.
+
+## 7. Strategiförbättring (2026-12-09): utgångar och tidsuppdelad kontroll
+
+Bredare sökning: 22 strategier × med/utan trendfilter × stop (1/1,5/2/3 ATR) × mål (1,5–6 ATR) × håll (5/10/20 d), index och aktier. Urval på de första 60 % av varje tillgångs historia, kontroll på de sista 40 %. Allt jämfört med slumpade entries med samma utgång.
+
+- Det mesta av det "positiva" är marknadens drift: snittet över alla kombinationer är ca +0,1–0,2 %/affär, men **överskottet mot slump är ≈ 0** (index −0,02 %, aktier −0,07 % på testdelen).
+- Överskottet **består inte** för index (korrelation tränings-/testdel −0,17). För aktier krymper de 30 bästa från +0,60 % till +0,08 % ut ur urvalet – dvs. ~85 % av vad urvalet "hittar" är brus.
+- Det som håller i båda perioderna: **aktier/bb_studs med stop 3 ATR, mål 6 ATR, håll 20 d** (överskott +0,25 % tränings-, +0,30 % testdel, t≈5 på testdelen). Det ersätter (2/3/10), vars överskott på testdelen bara var +0,05 %. Observera survivorship bias i aktieuniversumet.
+- Index/bb_studs visar överskott bara på testdelen (+0,24…+0,5 %) men inte på träningsdelen – lämnas oförändrad och märks osäker. Månadsskifte (index) ligger kvar (t≈1,9 på testdelen: svag).
+- Priset: längre håll och bredare stop ⇒ fler tidsutgångar, större svängningar. x5 på aktier: snitt +4,2 %, median −1,5 %, ≥+40 % i 16 %, ≤−25 % i 24 % av affärerna. Använd lägre hävstång (x2–x3) på aktier.

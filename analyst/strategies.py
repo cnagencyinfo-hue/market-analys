@@ -30,7 +30,7 @@ IS_T_MIN = 2.0
 # Valda efter att ha sett resultatet bland 22 strategier => indikation, inte bevis (kontrolleras framåt med live-/övningsresultat).
 CLASS_STRATS = {
     "index": [("bb_studs", 2.0, 3.0, 10), ("manadsskifte", 2.0, 3.0, 3)],
-    "aktier": [("bb_studs", 2.0, 3.0, 10)],
+    "aktier": [("bb_studs", 3.0, 6.0, 20)],
     "råvaror": [],
 }
 STATIC = Path(__file__).resolve().parent / "static_data" / "strategies.json.gz"
