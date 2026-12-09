@@ -56,18 +56,20 @@ function renderDrawings() {
   const a = S.analysis;
   if (!a || !a.ok || a.asset_id !== S.assetId) return;          // aldrig rita en annan tillgångs analys
   const L = S.layers, leg = [];
+  const simple = document.body.classList.contains('simple');   // enkelt läge: bara det viktigaste i diagrammet
   const okAsset = d => d.asset_id === S.assetId;
   for (const d of (a.drawings || [])) {
     if (!okAsset(d)) continue;
     const planKind = ['entry', 'stop', 'target', 'breakout', 'confirm'].includes(d.kind);
     if (d.type === 'hline') {
+      if (simple && d.kind === 'prevday') continue;
       if (planKind ? !L.plan : !L.levels) continue;
       const line = G.candle.createPriceLine({ price: d.price, color: d.color, lineWidth: d.width || 1, lineStyle: LS[d.style] ?? 0, axisLabelVisible: true, title: d.label });
       G.lines.set(d.id, { line, d });
     } else if (d.type === 'zone') {
       if (!L.plan) continue; G.zones.push(d);
     } else if (d.type === 'trend') {
-      if (!L.trend) continue;
+      if (!L.trend || simple) continue;
       const s = G.chart.addLineSeries({ color: d.color, lineWidth: d.width || 1, lineStyle: LS[d.style] ?? 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, title: '' });
       s.setData(d.points.map(p => ({ time: p.t, value: p.p })).sort((x, y) => x.time - y.time));
       G.series.push(s); G.lines.set(d.id, { series: s, d });
@@ -91,7 +93,7 @@ function renderDrawings() {
   }
   // prognos: endast i dagsvy (analysen bygger på dagsbarer)
   const f = a.forecast;
-  if (L.scen && f && f.available && f.asset_id === S.assetId && S.tf === '1d') {
+  if (L.scen && !simple && f && f.available && f.asset_id === S.assetId && S.tf === '1d') {
     G.futureTimes = f.times;
     const mk = (pts, color, style, w, title) => { const s = G.chart.addLineSeries({ color, lineWidth: w, lineStyle: style, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, title }); s.setData(pts); G.series.push(s); return s; };
     const base = { time: f.base_ts, value: f.base_price };
@@ -110,6 +112,7 @@ function renderDrawings() {
   if (a.status === 'MÖJLIG ENTRY' || a.status === 'BEVAKA') {
     leg.unshift(`<div><i style="border-color:#4f9dff"></i>Entry-zon <i style="border-color:#ff5c6c;margin-left:8px"></i>Stop <i style="border-color:#2ecc8f;margin-left:8px"></i>Mål</div>`);
   }
+  if (simple && (a.supports || []).length + (a.resistances || []).length) leg.push(`<div><i style="border-color:#27b5a6"></i>Stöd (golv) <i style="border-color:#f0a24a;margin-left:8px"></i>Motstånd (tak)</div>`);
   $('#legend').innerHTML = leg.join('');
   G.chart.timeScale().applyOptions({ rightOffset: G.cone ? 40 : 14 });
 }
@@ -176,7 +179,7 @@ function highlight(ids) {
   const first = ids.map(i => G.lines.get(i)).find(e => e && e.d && e.d.price);
   if (first) toast('Markerat i charten: ' + ids.join(', '));
 }
-function toast(t) { const m = $('#chartMsg'); const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'position:absolute;right:70px;top:8px;background:#13203a;border:1px solid #1c2738;padding:4px 9px;border-radius:6px;font-size:11px;z-index:6'; $('#chartWrap').appendChild(d); setTimeout(() => d.remove(), 2500); }
+function toast(t) { const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'position:fixed;right:420px;top:56px;background:#13284a;border:1px solid #4f9dff;padding:8px 14px;border-radius:8px;font-size:13px;z-index:70;box-shadow:0 6px 24px rgba(0,0,0,.5)'; document.body.appendChild(d); setTimeout(() => d.remove(), 3500); }
 
 /* ---------------------------------------------------------------- data */
 async function loadBars(force = false, incremental = false) {
@@ -219,6 +222,7 @@ async function loadAnalysis(refresh = false) {
 }
 
 function selectAsset(id) {
+  localStorage.setItem('cc.viewed', '1'); showHome(false);
   if (id === S.assetId && S.analysis) return;
   S.assetId = id; localStorage.setItem('cc.asset', id);
   clearTimeout(S.pend);
@@ -237,6 +241,20 @@ S.gl = null;
 async function loadGlossary() { try { S.gl = await api('/api/glossary'); } catch (e) { S.gl = { terms: {}, status: {} }; } }
 function term(label, key) { const t = S.gl && S.gl.terms && S.gl.terms[key]; return t ? `<span class="term" data-tip="${esc(t.text)}">${label}</span>` : label; }
 function plainStatus(s) { const x = S.gl && S.gl.status && S.gl.status[s]; return x ? `${x.head}. ${x.text}` : s; }
+function riskLevel(a) {
+  const p = a.plan, e = p.entries[0].price, stop = Math.abs((p.stop / e - 1) * 100), atr = a.atr / a.close * 100;
+  const lvl = stop <= 2.5 && atr <= 1.8 ? 'Låg' : stop <= 5 && atr <= 3.5 ? 'Medel' : 'Hög';
+  return { lvl, cls: { Låg: 'ok', Medel: 'mid', Hög: 'hi' }[lvl], stop, atr, why: `Stoppen ligger ${fmt(stop, 1)} % under köpkursen och tillgången rör sig normalt ca ${fmt(atr, 1)} % per dag.` };
+}
+function bindSummary(a) {
+  document.querySelectorAll('.stakebtn').forEach(b => b.onclick = () => { S.stake = Number(b.dataset.s); localStorage.setItem('cc.stake', S.stake); renderDetail(); });
+  const act = n => document.querySelector(`.actbar [data-act=${n}]`);
+  if (act('watch')) act('watch').onclick = async () => { try { await api(`/api/proposals/${a.proposal.id}/action`, { method: 'POST', body: { action: 'watch' } }); toast('Bevakning på – systemet varnar när något händer.'); loadAnalysis(true); renderRight(); } catch (e) { alert(e.message); } };
+  if (act('paper')) act('paper').onclick = () => paperModal(a.proposal);
+  if (act('ask')) act('ask').onclick = () => { $('#chatInput').value = 'Förklara det jag ser'; $('#chatForm').requestSubmit(); };
+  if (act('next')) act('next').onclick = () => { const t = (S.scan?.items || []).find(i => i.tier === 'hot' && i.id !== S.assetId); if (t) selectAsset(t.id); else toast('Inget annat sticker ut just nu.'); };
+}
+S.stake = Number(localStorage.getItem('cc.stake')) || 10000;
 function plainSummary(a) {
   const st = (S.gl && S.gl.status && S.gl.status[a.status]) || { icon: '', head: a.status, text: '' };
   const nm = (S.overview && S.overview.assets.find(x => x.id === a.asset_id) || {}).name || '';
@@ -251,10 +269,22 @@ function plainSummary(a) {
   if (a.ctx && a.ctx.next_is_weekend) P.push(`<p>⚠ Nästa handelsdag kommer efter en helg: ett ${term('stop', 'stop')} fungerar inte när marknaden är stängd, så priset kan öppna på en helt annan nivå (${term('gap', 'gap')}).</p>`);
   const ev = S.overview && S.overview.evidence;
   if (!ev || ev.verdict !== 'PRELIMINÄRT_OK') P.push(`<p>ℹ Systemets regler är <b>ännu inte bevisade</b> att slå slumpen. Öva först med ${term('paper trading', 'paper')} (låtsashandel) och riskera aldrig mer än du har råd att förlora.</p>`);
-  const next = a.status === 'MÖJLIG ENTRY' ? 'Titta på planen nedan. Vill du öva: klicka <b>Paper-affär</b> på förslaget i högerspalten.' :
+  if (active && !(a.new_blocked || []).length) {
+    const rk = riskLevel(a), p2 = a.plan, e2 = p2.entries[0].price, gainP = Math.abs((p2.t1 / e2 - 1) * 100), stake = Number(S.stake || 10000);
+    P.push(`<div class="riskbox"><span class="rl ${rk.cls}">Risknivå: ${rk.lvl}</span><span class="small mut">${esc(rk.why)} Låg risk betyder inte ofarligt – du kan alltid förlora.</span></div>
+      <div class="example"><b>Räkneexempel</b> – om du köper för ${[1000, 5000, 10000, 25000].map(v => `<button class="stakebtn ${v === stake ? 'on' : ''}" data-s="${v}">${fmt(v, 0)}</button>`).join('')} kr:<br>
+      • Går det <b>mot</b> dig och stop-loss utlöses förlorar du ca <span class="loss">${fmt(stake * rk.stop / 100, 0)} kr</span>.<br>
+      • Når priset <b>målet</b> vinner du ca <span class="gain">${fmt(stake * gainP / 100, 0)} kr</span>.<br>
+      <span class="small mut">Före avgifter, utan hävstång. Det är en plan – inte en garanti.</span></div>`);
+  }
+  const blocked = (a.new_blocked || []).length > 0;
+  if (blocked) P.splice(1, 0, `<p class="blk" style="background:#2a1018;border:1px solid #6a2430;border-radius:8px;padding:8px 11px">⛔ <b>Inga nya förslag just nu.</b> ${esc(a.new_blocked[0])}</p>`);
+  const next = blocked ? 'Vänta tills nyheten är över (några timmar) och kom tillbaka. Under tiden kan du läsa en lektion under <b>🎓 Lär dig</b> eller titta på en annan tillgång.' : a.status === 'MÖJLIG ENTRY' ? 'Titta på planen nedan. Vill du öva: klicka <b>Paper-affär</b> på förslaget i högerspalten.' :
     a.status === 'BEVAKA' ? 'Klicka <b>Bevaka</b> på förslaget i högerspalten – då varnar systemet när något händer. Köp inte ännu.' :
     'Inget att göra just nu. Kolla en annan tillgång i listan till vänster, eller kom tillbaka senare.';
   P.push(`<div class="next"><b>👉 Nästa steg:</b> ${next}</div>`);
+  const hasProp = active && a.proposal && a.proposal.snap;
+  P.push(`<div class="actbar">${hasProp ? '<button class="btn" data-act="watch">👀 Bevaka det här</button><button class="btn sec" data-act="paper">🧪 Öva med låtsaspengar</button>' : '<button class="btn sec" data-act="next">🔥 Visa nästa hetaste</button>'}<button class="btn sec" data-act="ask">🤖 Förklara det här för mig</button></div>`);
   const cls = { 'MÖJLIG ENTRY': 'ENTRY', 'BEVAKA': 'WATCH', 'KÖP INTE': 'NOBUY' }[a.status] || 'WAIT';
   return `<div class="summary s-${cls}">${P.join('')}</div>`;
 }
@@ -279,8 +309,11 @@ function applyMode() {
   const simple = (localStorage.getItem('cc.mode') || 'simple') === 'simple';
   document.body.classList.toggle('simple', simple);
   $('#modeBtn').textContent = 'Läge: ' + (simple ? 'Enkelt' : 'Avancerat');
-  if (simple) { if (S.detailTab !== 'analysis') { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos', 'events'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
+  if (simple && !['1d', '1wk'].includes(S.tf)) { S.tf = '1d'; localStorage.setItem('cc.tf', '1d'); G._key = null; if (S.assetId) loadBars(); }
+  renderTfs(); if (S.analysis) renderDrawings();
+  if (simple) { if (S.detailTab !== 'analysis') { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos', 'events', 'learn'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
 }
+const isSimple = () => (localStorage.getItem('cc.mode') || 'simple') === 'simple';
 function showWelcome() {
   if (localStorage.getItem('cc.welcomed')) return;
   const w = $('#welcome'); w.style.display = '';
@@ -288,9 +321,50 @@ function showWelcome() {
   $('#wGuide').onclick = openGuide; $('#wClose').onclick = () => { localStorage.setItem('cc.welcomed', '1'); w.style.display = 'none'; };
 }
 
+
+/* ------------------------------------------------------ Hem (Idag) & Lär dig */
+function showHome(on) { S.home = on; $('#center').classList.toggle('homeon', on); $('#home').style.display = on ? '' : 'none'; $('#homeBtn').classList.toggle('ok', on); if (!on) window.dispatchEvent(new Event('resize')); }
+async function renderHome() {
+  const el = $('#home');
+  let t; try { t = await api('/api/today'); } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  const gl = (S.gl && S.gl.status) || {};
+  const cl = [{ label: 'Läs guiden (knappen ? Börja här)', done: !!localStorage.getItem('cc.welcomed') }, { label: 'Titta på en tillgång i listan till vänster', done: !!localStorage.getItem('cc.viewed') }, ...t.checklist];
+  const done = cl.filter(x => x.done).length;
+  const ev = t.next_event ? `<div class="evline">⚠ <b>Nästa stora händelse:</b> ${esc(t.next_event.name)}${t.next_event.verified ? '' : ' (uppskattad tid)'} ${t.next_event.hours_to < 48 ? 'om ca ' + Math.round(t.next_event.hours_to) + ' timmar' : 'om ca ' + Math.round(t.next_event.hours_to / 24) + ' dagar'}. Stora nyheter kan flytta priserna snabbt – undvik att köpa strax innan.</div>` : '';
+  el.innerHTML = `<h2>👋 Så här ser det ut idag</h2><div class="sub">Din startsida. Allt här är förklarat på vanlig svenska.</div>
+    <div class="headline">${esc(t.headline)}</div>
+    <div class="moodline"><span class="mood ${esc(t.mood.label)}">Marknaden: ${esc(t.mood.label)}</span><span>${esc(t.mood.text)}</span></div>
+    <h3>🔥 Mest intressant just nu</h3>
+    ${t.hot.length ? `<div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { icon: '', head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.icon)} ${esc(g.head)}</span> <span class="mut small">${fmt(h.price)} ${pct(h.change_pct)}</span></div><div class="why">${esc(h.reason)}</div><button class="btn small" data-open="${esc(h.id)}">Titta på den →</button></div>`; }).join('')}</div>` : '<div class="mut">Inget sticker ut just nu. Det är också en information – att vänta är ett bra beslut.</div>'}
+    ${ev}
+    <h3>✅ Kom igång – ${done} av ${cl.length} klara</h3><div class="prog"><i style="width:${Math.round(done / cl.length * 100)}%"></i></div>
+    ${cl.map(x => `<div class="ck ${x.done ? 'done' : ''}"><div class="bx">${x.done ? '✓' : ''}</div><span>${esc(x.label)}</span></div>`).join('')}
+    <div class="row" style="margin-top:12px"><button class="btn" id="hGuide">📖 Öppna guiden</button><button class="btn sec" id="hLearn">🎓 Lär dig grunderna</button><button class="btn sec" id="hAsk">🤖 Fråga AI-analytikern</button></div>
+    <div class="safety">🛡 ${esc(t.safety)} Det här är inte finansiell rådgivning. ${t.counts.pending ? `<br><span class="mut">${t.counts.pending} av ${t.counts.total} tillgångar analyseras fortfarande i bakgrunden.</span>` : ''}</div>`;
+  el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  $('#hGuide').onclick = openGuide;
+  $('#hLearn').onclick = () => { S.rightTab = 'learn'; renderRight(); toast('Lektionerna finns i högerspalten'); };
+  $('#hAsk').onclick = () => { $('#chatInput').focus(); };
+}
+const LESSONS = [
+  ['📈 Så läser du ett diagram', `<p>Varje <b>stapel</b> är en dag. Grön = priset steg, röd = priset föll. Streckerna upp och ner visar dagens högsta och lägsta pris.</p><p><b>Stöd</b> är en nivå där priset ofta vänt uppåt förut (ett golv). <b>Motstånd</b> är där det ofta vänt nedåt (ett tak). Ju fler gånger en nivå hållit, desto starkare.</p><p>Staplarna längst ned är <b>volym</b> – hur mycket som handlades. Hög volym vid en stor rörelse betyder att många brydde sig.</p>`, 'Förklara det jag ser'],
+  ['🛑 Stop-loss – din nödbroms', `<p>Innan du köper bestämmer du <b>vilket pris du ger upp vid</b>. Går priset dit säljer du direkt och accepterar en liten förlust i stället för att hoppas.</p><p><b>Exempel:</b> du köper för 10 000 kr och sätter stop 3 % under. Utlöses den förlorar du ca 300 kr. Utan stop kan förlusten växa till 2 000 kr, 5 000 kr eller mer.</p><p>Viktigt: över natten och helger kan priset <b>hoppa förbi</b> din stop (gap). Den skyddar inte helt.</p>`, 'Vad betyder stop-loss?'],
+  ['💰 Hur mycket ska jag satsa?', `<p>En vanlig tumregel: riskera <b>högst 1 %</b> av dina pengar per affär. Har du 100 000 kr är det 1 000 kr som du kan förlora om stoppen utlöses.</p><p>Satsningen räknas baklänges: <i>insats = det du accepterar att förlora ÷ stop-avståndet</i>. Med stop 4 under och 1 000 kr risk blir insatsen 25 000 kr.</p><p>Börja <b>mycket mindre</b> än så när du lär dig.</p>`, 'Hur mycket bör jag satsa?'],
+  ['⚖ Risk/reward på en minut', `<p>Jämför hur mycket du kan <b>förlora</b> med hur mycket du kan <b>vinna</b>. Förlorar du 2 % om det går fel och vinner 6 % om det går rätt är det 1 : 3.</p><p>Även med 1 : 3 behöver du inte ha rätt varje gång – men om målet är nära och stoppen är långt bort är affären sällan värd det. Systemet kräver minst ungefär 1 : 2.</p>`, 'Vad är risk/reward?'],
+  ['⚠ Varför hävstång är farligt', `<p><b>Hävstång</b> förstorar rörelsen. Med x10 blir 1 % i tillgången ca 10 % i din produkt – åt båda hållen.</p><p>Guldet kan lätt röra sig 3 % på en dag. Med x10 är det <b>±30 %</b> på en dag, och faller det 10 % är produkten i princip värdelös. Dagliga BULL/BEAR-produkter tappar dessutom värde i hackig marknad även om priset står still.</p><p>Våra tester visar att systemets regler <b>inte</b> är bevisat bättre än slump – därför är hävstång extra riskabelt.</p>`, 'Vad är hävstång?'],
+  ['🧪 Paper trading – så övar du', `<p>Paper trading är <b>låtsashandel med riktiga kurser</b>. Du ser exakt vad som hade hänt – utan att riskera pengar.</p><ol><li>Välj ett läge (🔥 Hetast eller 👀 Värda en titt).</li><li>Klicka <b>Öva med låtsaspengar</b>.</li><li>Följ affären under <b>Mina affärer</b>.</li><li>Stäng den och skriv i journalen varför.</li></ol><p>Gör minst <b>30 övningsaffärer</b> innan du ens överväger riktiga pengar.</p>`, 'Vad är paper trading?'],
+  ['🧠 Känslor: tre regler', `<p><b>FOMO</b> (rädsla att missa något) får dig att köpa när priset redan rusat. <b>Hämnd</b> får dig att öka satsningen efter en förlust. Båda är de vanligaste sätten att förlora pengar.</p><p>Tre regler: 1) Följ planen du skrev <i>innan</i> du köpte. 2) Efter två förluster i rad: pausa. 3) Öka aldrig risken för att ta igen en förlust.</p>`, 'Hur undviker jag att handla på känslor?'],
+  ['🔍 Vad systemet kan – och inte kan', `<p><b>Kan:</b> visa var det händer, förklara lägen i klartext, räkna ut stop och mål, varna när något förändras.</p><p><b>Kan inte:</b> förutsäga marknaden. Alla våra tester på 10–50 års data visar att reglerna ännu <b>inte</b> slår slumpen. Använd det som övning och som en prioriteringslista för vad du bör titta på – aldrig som en garanti.</p><p>Systemet köper och säljer aldrig något åt dig, och det är inte finansiell rådgivning.</p>`, 'Kan jag lita på analysen?'],
+];
+function renderLearn(el) {
+  el.innerHTML = `<div class="mut small" style="margin-bottom:8px">Åtta korta lektioner. Klicka för att öppna – och fråga AI:n om något är oklart.</div>` +
+    LESSONS.map((l, i) => `<details class="lesson" ${i === 0 ? 'open' : ''}><summary>${l[0]}</summary><div class="lb">${l[1]}<p><button class="btn sec small" data-q="${esc(l[2])}">🤖 Fråga AI om detta</button></p></div></details>`).join('');
+  el.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { $('#chatInput').value = b.dataset.q; $('#chatForm').requestSubmit(); });
+}
+
 /* ---------------------------------------------------------------- UI */
 function renderTfs() {
-  $('#tfs').innerHTML = Object.entries(TFS).map(([k, v]) => `<button data-tf="${k}" class="${S.tf === k ? 'on' : ''}">${v}</button>`).join('');
+  $('#tfs').innerHTML = Object.entries(TFS).map(([k, v]) => `<button data-tf="${k}" class="${S.tf === k ? 'on' : ''}${['1d', '1wk'].includes(k) ? '' : ' adv'}">${v}</button>`).join('');
   $('#tfs').querySelectorAll('button').forEach(b => b.onclick = () => setTf(b.dataset.tf));
 }
 function freshBadge(fr) { if (!fr) return ''; return `<span class="fresh ${fr.state}" title="${esc(fr.note || '')}">● ${esc(fr.label)} · ${ago(fr.age_s)} sedan · ${esc(fr.source || '')}</span>`; }
@@ -432,6 +506,7 @@ function renderDetail() {
       ${p.snap ? `<div class="small">Plan: entry ${fmt(p.snap.plan.entries[0].price)} · stop ${fmt(p.snap.plan.stop)} · mål ${fmt(p.snap.plan.t1)}/${fmt(p.snap.plan.t2)}</div>` : ''}</div>`).join('') : '<div class="mut">Ingen historik för denna tillgång ännu.</div>';
   }
   el.querySelectorAll('.ref').forEach(r => r.onclick = () => highlight([r.dataset.ref]));
+  bindSummary(a);
 }
 
 /* right column */
@@ -439,7 +514,7 @@ async function renderRight() {
   const T = S.rightTab, el = $('#rightBody');
   document.querySelectorAll('#rightTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === T));
   try {
-    if (T === 'props') await renderProposals(el); else if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'research') await renderResearch(el); else if (T === 'journal') await renderJournal(el); else await renderEvents(el);
+    if (T === 'props') await renderProposals(el); else if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'research') await renderResearch(el); else if (T === 'journal') await renderJournal(el); else if (T === 'learn') renderLearn(el); else await renderEvents(el);
   } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
 }
 async function renderProposals(el) {
@@ -470,7 +545,7 @@ function posCard(p) {
   const pr = p.price || {};
   const pnl = p.unrealized, closed = p.state === 'closed';
   return `<div class="card" data-id="${p.id}"><h3><span>${esc(p.instrument.name)}</span><span class="badge ${p.mode}">${real ? 'VERKLIG' : 'PAPER'}</span></h3>
-  <div class="mut small">${esc(p.asset)} · ${esc(p.instrument.type)}${p.instrument.leverage > 1 ? ' x' + p.instrument.leverage : ''} · ${esc(p.state)}${p.broker ? ' · ' + esc(p.broker) : ''}${p.strategy ? ' · ' + esc(p.strategy) : ''}</div>
+  <div class="mut small">${esc(p.asset)} · ${esc(({ plain: 'vanlig tillgång', daily_leveraged: 'hävstång (daglig)', mini: 'mini-future' })[p.instrument.type] || p.instrument.type)}${p.instrument.leverage > 1 ? ' x' + p.instrument.leverage : ''} · ${esc(({ open: 'öppen', closed: 'stängd', PENDING: 'väntar på pris', cancelled: 'avbruten' })[p.state] || p.state)}${p.broker ? ' · ' + esc(p.broker) : ''}${p.strategy ? ' · ' + esc(p.strategy) : ''}</div>
   ${p.state === 'PENDING' ? `<div class="warnbox">${esc(p.status_text)}</div>` : `
   <div class="kv"><div>Antal<b>${fmt(p.qty, 4)}</b></div><div>Snittkurs<b>${fmt(p.avg_cost, 4)}</b></div><div>Investerat<b>${fmt(p.invested)}</b></div>
    <div>${closed ? 'Realiserat' : 'Orealiserat'}<b class="${((closed ? p.realized : pnl) ?? 0) >= 0 ? 'up' : 'dn'}">${closed ? fmt(p.realized) : pnl == null ? 'ej visad' : fmt(pnl) + ' (' + pct(p.unrealized_pct) + ')'}</b></div></div>
@@ -486,9 +561,11 @@ function posCard(p) {
 async function renderPositions(el) {
   const [paper, real] = await Promise.all([api('/api/positions?mode=paper'), api('/api/positions?mode=real')]);
   const sect = (t, cls, arr, hint) => `<div class="sec-t"><span class="badge ${cls}">${t}</span> ${hint}</div>` + (arr.length ? arr.map(posCard).join('') : '<div class="mut small">Inga.</div>');
-  el.innerHTML = `<div class="row" style="margin:0 0 8px"><button class="btn small" id="newReal">+ Registrera verklig affär (Avanza)</button><button class="btn sec small" id="acct">Virtuellt kapital</button></div>` +
-    sect('VERKLIGA – manuellt registrerade', 'real', real, 'Inga order skickas från systemet.') + sect('PAPER – simulerade', 'paper', paper, 'Modell med antagna kostnader.');
-  $('#newReal').onclick = () => realModal({}); $('#acct').onclick = acctModal;
+  const simple = isSimple();
+  el.innerHTML = (simple ? `<div class="mut small" style="margin-bottom:8px">🧪 Här ser du dina <b>övningsaffärer</b> (låtsaspengar). Verkliga affärer finns i Avancerat läge – börja med att öva.</div>` :
+    `<div class="row" style="margin:0 0 8px"><button class="btn small" id="newReal">+ Registrera verklig affär (Avanza)</button><button class="btn sec small" id="acct">Virtuellt kapital</button></div>` +
+    sect('VERKLIGA – manuellt registrerade', 'real', real, 'Inga order skickas från systemet.')) + sect(simple ? 'ÖVNINGSAFFÄRER (låtsas)' : 'PAPER – simulerade', 'paper', paper, simple ? 'Inga riktiga pengar.' : 'Modell med antagna kostnader.');
+  if ($('#newReal')) $('#newReal').onclick = () => realModal({}); if ($('#acct')) $('#acct').onclick = acctModal;
   const all = [...paper, ...real];
   el.querySelectorAll('.card').forEach(c => {
     const p = all.find(x => String(x.id) === c.dataset.id); if (!p) return;
@@ -598,8 +675,23 @@ function modal(title, fields, onOk, okText = 'Spara') {
   form.onsubmit = async e => { e.preventDefault(); try { await onOk(vals()); root.innerHTML = ''; } catch (er) { $('#mErr').innerHTML = `<div class="errbox">${esc(er.message)}</div>`; } };
 }
 const num = v => v === '' || v == null ? null : Number(String(v).replace(',', '.'));
+function infoModal(title, html, okText = 'Okej', extra = '') {
+  const root = $('#modalRoot');
+  root.innerHTML = `<div class="back"><div class="modal guide"><h2>${title}</h2>${html}<div class="mfoot">${extra}<button class="btn" id="imOk">${esc(okText)}</button></div></div></div>`;
+  $('#imOk').onclick = () => root.innerHTML = '';
+}
 function paperModal(p) {
   const pl = p.snap.plan, an = (S.overview?.assets || []).find(a => a.id === p.asset_id);
+  if (isSimple()) {
+    const name = an?.name || p.asset_id, e = pl.entries[0].price;
+    modal(`🧪 Öva: ${name}`, [{ name: 'stake', label: 'Hur mycket låtsaspengar vill du satsa?', type: 'select', value: String(S.stake || 10000), options: [1000, 5000, 10000, 25000].map(v => [String(v), fmt(v, 0) + ' kr (låtsas)']),
+      hint: 'Inga riktiga pengar. Systemet räknar med avgifter och små prisavvikelser så det blir realistiskt. Hävstång finns i Avancerat läge.' }], async v => {
+      await api('/api/paper/positions', { method: 'POST', body: { asset_id: p.asset_id, stake: num(v.stake), proposal_id: p.id, instrument: null, order_type: 'limit', limit_price: e } });
+      S.stake = num(v.stake); localStorage.setItem('cc.stake', S.stake); S.rightTab = 'pos'; renderRight(); loadAnalysis(true);
+      setTimeout(() => infoModal('✅ Din övningsaffär är skapad', `<p>Det här är <b>låtsas</b> – inga riktiga pengar. Så här fortsätter det:</p><ol><li>Systemet köper åt dig i övningen när priset når <b>${fmt(e)}</b> (eller direkt om det redan är där).</li><li>Du ser vinst eller förlust under fliken <b>Mina affärer</b>.</li><li>Går priset ner till <b>${fmt(pl.stop)}</b> är det din nödbroms (stop-loss): du bör stänga med liten förlust.</li><li>Når det <b>${fmt(pl.t1)}</b> är det ditt mål: stäng och ta vinsten.</li><li>Du stänger själv med knappen <b>Stäng virtuellt</b>. Skriv gärna en rad i journalen om varför du gjorde affären.</li></ol>`, 'Okej, visa Mina affärer'), 50);
+    }, 'Starta övningsaffär');
+    return;
+  }
   modal(`Paper-affär: ${an?.name || p.asset_id}`, [
     { name: 'stake', label: 'Insats (virtuellt, SEK)', type: 'number', value: 10000, hint: 'Allt är simulerat. Modellen drar spread, slippage och courtage (antaganden, se config.json).' },
     { name: 'itype', label: 'Instrument', type: 'select', value: 'plain', options: [['plain', 'Underliggande/ETF/aktie (ingen hävstång)'], ['daily_leveraged', 'Daglig hävstångsprodukt (BULL/BEAR xN)'], ['mini', 'Mini-future (finansieringsnivå + knock-out)']] },
@@ -694,6 +786,7 @@ $('#bell').onclick = () => { S.rightTab = 'events'; renderRight(); };
 $('#assetSearch').oninput = e => { S.q = e.target.value.trim(); renderAssets(); };
 document.querySelectorAll('#viewSeg button').forEach(b => { b.classList.toggle('on', b.dataset.v === S.view); b.onclick = () => { S.view = b.dataset.v; localStorage.setItem('cc.view', S.view); document.querySelectorAll('#viewSeg button').forEach(x => x.classList.toggle('on', x === b)); renderAssets(); }; });
 $('#helpBtn').onclick = openGuide;
+$('#homeBtn').onclick = () => { showHome(true); renderHome(); };
 $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.getItem('cc.mode') || 'simple') === 'simple' ? 'adv' : 'simple'); applyMode(); renderRight(); renderDetail(); };
 
 (async function boot() {
@@ -705,6 +798,7 @@ $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.ge
     if (!hist.length) addMsg('ai', 'Hej! 👋 Jag förklarar vad du ser och vad du kan göra – på vanlig svenska. Tryck på en av frågorna här under (börja med "Förklara det jag ser"), eller skriv egen, t.ex. "ska jag köpa guld nu?". Jag köper eller säljer aldrig något åt dig.'); } catch (e) { }
   if (S.assetId) { await loadBars(); await loadAnalysis(); }
   renderRight();
+  if (isSimple()) { showHome(true); renderHome(); setInterval(() => { if (S.home) renderHome(); }, 60000); }
   pollScanner(); setInterval(pollOverview, 15000); setInterval(pollScanner, 30000);
   setInterval(() => { if (S.assetId) loadBars(false, true); }, 10000);
   setInterval(() => { if (S.assetId) loadAnalysis(); }, 60000);

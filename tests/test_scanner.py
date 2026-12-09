@@ -10,6 +10,13 @@ from test_improvements import FeedMD, _client
 from test_analyst import synth
 
 
+@pytest.fixture(autouse=True)
+def _fresh_scanner_cache():
+    scanner._CACHE.update(t=0, v=None)
+    yield
+    scanner._CACHE.update(t=0, v=None)
+
+
 def A(status="AVVAKTA", score=50.0, close=100.0, atr=2.0, uptrend=True, downtrend=False, sup=95.0, res=110.0, state="LIVE"):
     return {"ok": True, "status": status, "score": score, "close": close, "atr": atr, "uptrend": uptrend, "downtrend": downtrend,
             "supports": [[sup, 3]], "resistances": [[res, 2]], "freshness": {"state": state}}
@@ -187,3 +194,40 @@ def test_new_hot_entries_trigger_one_event_per_day_and_first_run_is_silent(tdb, 
     cur["gold"] = "rest"; monitor.check_hot(None); cur["gold"] = "hot"
     monitor.check_hot(None)
     assert db.one("SELECT severity FROM events WHERE asset_id='gold' AND kind='hot_new'")["severity"] == "high"   # MÖJLIG ENTRY => notifieras
+
+
+# ------------------------------------------------------------- "Idag" för nybörjare
+def test_today_summary_mood_headline_and_next_event(tmp_path, monkeypatch):
+    from analyst import events_cal
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        c.cookies.set("cc_token", server.token())
+        H = {"X-Requested-With": "cc"}
+        t = c.get("/api/today", headers=H).json()                                       # tom databas: ingen krasch
+        assert t["mood"]["label"] == "Okänd" and "Lugnt" in t["headline"] and t["hot"] == [] and t["next_event"] is None
+        assert [x["id"] for x in t["checklist"]] == ["ask_ai", "watch", "paper_open", "paper_closed", "journal"] and not any(x["done"] for x in t["checklist"])
+        spec = {f"u{k}": A("MÖJLIG ENTRY" if k == 0 else "BEVAKA" if k < 3 else "AVVAKTA", 70, uptrend=k < 8) for k in range(10)}
+        _seed(spec)
+        db.x("UPDATE analysis_latest SET json=json")                                   # (nöjd med seed)
+        events_cal._add(int(time.time() + 5 * 3600), "FOMC räntebesked", "FOMC", "high", "federalreserve.gov", 1)
+        events_cal._add(int(time.time() + 2 * 3600), "Lågprioriterad", "x", "low", "x", 0)
+        scanner._CACHE.update(t=0, v=None)
+        t = c.get("/api/today", headers=H).json()
+        assert t["mood"]["label"] == "Uppåt" and "8 av 10" in t["mood"]["text"]            # 8 av 10 över trend
+        assert "1 möjliga köplägen och 2 intressanta" in t["headline"] and "Inget är ett löfte" in t["headline"]
+        assert t["next_event"]["name"] == "FOMC räntebesked" and 4 < t["next_event"]["hours_to"] < 6 and t["next_event"]["verified"]
+        assert len(t["hot"]) <= 3 and all({"id", "name", "reason", "heat"} <= set(h) for h in t["hot"]) and "inte bevisade" in t["safety"]
+        assert t["counts"]["analysed"] == 10 and t["counts"]["pending"] == t["counts"]["total"] - 10 and t["counts"]["total"] >= 168    # + bolagen från config utan analys
+
+
+def test_today_checklist_follows_what_the_user_actually_did(tdb):
+    from analyst import today
+    assert not any(x["done"] for x in today.checklist())
+    db.x("INSERT INTO chat(ts,asset_id,role,content) VALUES(1,NULL,'user','hej')")
+    db.x("INSERT INTO positions(mode,asset_id,state,opened_at) VALUES('paper','gold','open',1)")
+    done = {x["id"]: x["done"] for x in today.checklist()}
+    assert done == {"ask_ai": True, "watch": False, "paper_open": True, "paper_closed": False, "journal": False}
+    db.x("UPDATE positions SET state='closed'")
+    db.x("INSERT INTO journal(ts,kind,reason) VALUES(1,'entry','test')")
+    db.x("INSERT INTO proposals(id,asset_id,created_at,user_state) VALUES('p1','gold',1,'BEVAKAS')")
+    assert all(x["done"] for x in today.checklist())

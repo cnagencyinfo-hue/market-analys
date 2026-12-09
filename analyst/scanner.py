@@ -150,6 +150,7 @@ def rank(md, force: bool = False) -> dict:
                       "change_pct": q.get("change_pct") if q else None, "currency": q.get("currency") if q else None,
                       "status": a["status"] if a and a.get("ok") else None, "score": a.get("score") if a and a.get("ok") else None,
                       "heat": h["heat"], "reasons": h["reasons"], "parts": h["parts"], "proposal": prop["user_state"] if prop else None,
+                      "uptrend": bool(a and a.get("ok") and a.get("uptrend")), "downtrend": bool(a and a.get("ok") and a.get("downtrend")),
                       "freshness": q["freshness"]["label"] if q else None})
     out = {"ts": int(time.time()), "items": tiering(items), "thresholds": {"hot": HOT_MIN, "watch": WATCH_MIN},
            "explain": "Hetast = där det händer mest och läget ser intressant ut just nu (köpläge, stor rörelse/volym, nära viktiga nivåer). "

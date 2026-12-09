@@ -132,7 +132,8 @@ def enrich(a: dict) -> dict:
     new_blocked = []
     if ev:
         when = f"om {ev['hours_to']:.0f} h" if ev["hours_to"] > 0 else f"för {-ev['hours_to']:.0f} h sedan"
-        txt = f"Stor händelse {when}: {ev['name']}{'' if ev['verified'] else ' (uppskattad tid – verifiera)'} – ingen ny entry nära stora nyheter."
+        txt = (f"Stora nyheter {when}: {ev['name']}{'' if ev['verified'] else ' (uppskattad tid – verifiera)'}. Systemet föreslår inga nya köp precis före eller efter, "
+               "eftersom priserna kan hoppa kraftigt åt båda håll.")
         a["against"] = [txt] + list(a["against"])
         new_blocked.append(txt)
         if a["status"] == "MÖJLIG ENTRY":

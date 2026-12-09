@@ -110,3 +110,28 @@ body.simple .adv{display:none!important}
 .asset.compact{padding:5px 12px}.asset.dim{opacity:.55}.asset.dim:hover{opacity:1}
 .restbox{margin:6px 0}.restbox summary{cursor:pointer;padding:8px 12px;color:var(--mut);font-size:11.5px;list-style:none;border-top:1px solid var(--bd)}.restbox summary::-webkit-details-marker{display:none}
 .heatnum{font-size:10px;color:var(--mut);margin-left:4px}.hot-badge{font-size:12px}
+
+#center.homeon>:not(#home):not(#welcome){display:none!important}
+.home{overflow:auto;padding:18px 22px;flex:1}
+.home h2{margin:0 0 4px;font-size:21px}.home .sub{color:var(--mut);margin-bottom:14px}
+.home .headline{background:linear-gradient(90deg,#132a4d,#0f1b30);border:1px solid #24406b;border-radius:12px;padding:14px 16px;font-size:16px;line-height:1.5;margin-bottom:14px}
+.home .moodline{display:flex;gap:10px;align-items:center;margin-bottom:16px;font-size:13.5px}.mood{font-size:11px;padding:2px 9px;border-radius:12px;border:1px solid var(--bd);font-weight:600}
+.mood.Uppåt{color:var(--up);border-color:#1d5a44}.mood.Svag{color:var(--dn);border-color:#6a2430}.mood.Blandad{color:var(--warn);border-color:#6a4a1d}
+.home h3{margin:18px 0 8px;font-size:12px;letter-spacing:.8px;text-transform:uppercase;color:var(--mut)}
+.hotgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.hotcard{border:1px solid var(--bd);background:var(--p2);border-radius:11px;padding:12px 13px;display:flex;flex-direction:column;gap:6px}
+.hotcard b{font-size:15px}.hotcard .why{font-size:12.5px;color:#b9c9e0;line-height:1.45;flex:1}
+.evline{border:1px solid #6a4a1d;background:#251a0a;color:#f6c177;border-radius:10px;padding:10px 13px;font-size:13px;margin-top:6px}
+.prog{height:8px;border-radius:5px;background:#16223a;overflow:hidden;margin:6px 0 10px}.prog i{display:block;height:100%;background:linear-gradient(90deg,#4f9dff,#2ecc8f)}
+.ck{display:flex;gap:9px;margin:5px 0;font-size:13.5px;align-items:flex-start}.ck .bx{width:18px;height:18px;border:2px solid var(--bd);border-radius:5px;flex:none;text-align:center;line-height:14px;font-size:13px}.ck.done .bx{background:var(--up);border-color:var(--up);color:#04130c}.ck.done span{color:var(--mut);text-decoration:line-through}
+.safety{margin-top:18px;border:1px solid var(--bd);border-radius:10px;padding:10px 13px;font-size:12.5px;color:#a9bad2;background:#0d1626}
+.riskbox{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}.rl{font-weight:700;font-size:12px;padding:3px 11px;border-radius:14px;border:1px solid}
+.rl.ok{color:var(--up);border-color:#1d5a44;background:#0c2219}.rl.mid{color:var(--warn);border-color:#6a4a1d;background:#251a0a}.rl.hi{color:var(--dn);border-color:#6a2430;background:#2a1018}
+.example{background:#0d1626;border:1px solid var(--bd);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:13.5px;line-height:1.7}
+.example .loss{color:var(--dn);font-weight:700}.example .gain{color:var(--up);font-weight:700}
+.stakebtn{background:var(--p2);border:1px solid var(--bd);color:var(--tx);border-radius:14px;padding:1px 10px;margin:0 2px;font-size:12px}.stakebtn.on{background:var(--acc);color:#04101f;border-color:var(--acc);font-weight:700}
+.actbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.actbar .btn{font-size:13px;padding:7px 13px}
+details.lesson{border:1px solid var(--bd);background:var(--p2);border-radius:9px;margin:8px 0;padding:0}details.lesson summary{cursor:pointer;padding:9px 12px;font-weight:600;font-size:13.5px}
+details.lesson .lb{padding:2px 14px 12px;font-size:13px;line-height:1.6;color:#cdd9ea}details.lesson .lb p{margin:6px 0}
+
+#center.homeon #welcome{display:none!important}

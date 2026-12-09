@@ -210,7 +210,7 @@ def gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, l
     ev = events_cal.blackout(prof, now)
     if ev:
         when = f"om {ev['hours_to']:.0f} h" if ev["hours_to"] > 0 else f"för {-ev['hours_to']:.0f} h sedan"
-        blocks.append(f"Stor händelse {when}: {ev['name']}{'' if ev['verified'] else ' (uppskattad tid)'}. Ingen ny entry nära stora nyheter.")
+        blocks.append(f"Stora nyheter {when}: {ev['name']}{'' if ev['verified'] else ' (uppskattad tid)'}. Inga nya affärer precis före eller efter – priserna kan hoppa kraftigt.")
     if st["n_open"] >= prof["max_positions"]:
         blocks.append(f"Max antal samtidiga positioner ({prof['max_positions']}) nått.")
     if lev > prof["max_leverage"]:

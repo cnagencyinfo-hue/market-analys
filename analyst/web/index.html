@@ -11,6 +11,7 @@
   <div class="brand"><span class="logo">◈</span> Command Center <span class="tag">LOCALHOST</span></div>
   <div id="ticker" class="ticker"></div>
   <div class="status">
+    <button id="homeBtn" class="pill btn-ghost" title="Tillbaka till dagens översikt">🏠 Hem</button>
     <button id="helpBtn" class="pill btn-ghost" title="Kort guide till sidan">? Börja här</button>
     <button id="modeBtn" class="pill btn-ghost" title="Växla mellan enkelt och avancerat läge">Läge: Enkelt</button>
     <span id="stor" class="pill evidbad" style="display:none"></span>
@@ -25,6 +26,7 @@
     <div class="left-foot"><button id="addAsset" class="btn-ghost small">+ Lägg till tillgång</button></div>
   </nav>
   <section id="center">
+    <div id="home" class="home" style="display:none"></div>
     <div id="welcome" class="welcome" style="display:none"></div>
     <div id="chartHead">
       <div class="ch-title"><h1 id="chName">–</h1><span id="chPrice" class="price">–</span><span id="chChg" class="chg"></span><span id="chFresh" class="fresh"></span></div>
@@ -50,7 +52,7 @@
   <aside id="right">
     <div id="rightTop">
       <div class="tabs" id="rightTabs">
-        <button data-t="props" class="on">Förslag</button><button data-t="pos">Positioner</button><button data-t="stats" class="adv">Statistik</button><button data-t="risk" class="adv">Risk</button><button data-t="research" class="adv">Bevis</button><button data-t="journal" class="adv">Journal</button><button data-t="events">Händelser</button>
+        <button data-t="props" class="on">Lägen att titta på</button><button data-t="pos">Mina affärer</button><button data-t="stats" class="adv">Statistik</button><button data-t="risk" class="adv">Risk</button><button data-t="research" class="adv">Bevis</button><button data-t="journal" class="adv">Journal</button><button data-t="events">Notiser</button><button data-t="learn">🎓 Lär dig</button>
       </div>
       <div id="rightBody"></div>
     </div>

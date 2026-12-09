@@ -17,6 +17,8 @@ Dashboarden visar detta som *EJ BEVISAD* i toppraden tills ett test klarar det f
 Nytt: hävstångsmedveten planering (flik *Hävstång*), gap/föregående dag (flik *Gap*), risk- och förlustgränser (*Risk*), händelsekalender, mobilnotiser
 (ntfy/Telegram via `.env`), handelsjournal och beredskapschecklista.
 
+**Nybörjarvy (standard, läget Enkelt):** startsida *Idag* med marknadsstämning, de hetaste, nästa stora nyhet och en kom-igång-checklista; klartextruta med risknivå och räkneexempel ("köper du för 10 000 kr kan du förlora ca X kr / vinna ca Y kr"); knappar *Bevaka*, *Öva med låtsaspengar* och *Förklara det här för mig*; enkel övningsruta utan hävstång; åtta korta lektioner under *Lär dig*; ordförklaringar vid facktermer; ett rensat diagram. *Avancerat* visar allt.
+
 **Hetlistan:** vänsterspalten sorterar ~150 storbolag (USA och Sverige) plus index och råvaror efter var det händer mest just nu och tonar ner resten. Det är en prioritering av din uppmärksamhet, inte en förutsägelse – studien i `RESEARCH.md` (151 bolag) hittade ingen egenskap som förutsäger vilka bolag som rör sig bäst.
 
 **Resultat av alla kontrollerade tester:** se `RESEARCH.md` (egna regler, 8 strategier, trendföljning över 19 marknader – ingen dokumenterad fördel).

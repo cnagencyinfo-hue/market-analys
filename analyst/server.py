@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 import threading
 
-from . import chat, config, lab, scanner, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from . import chat, config, lab, scanner, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
 from .marketdata import HEALTH, TF, MarketData
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -207,6 +207,11 @@ def overview():
 @app.get("/api/scanner")
 def get_scanner(force: bool = False):
     return scanner.rank(md, force=force)
+
+
+@app.get("/api/today")
+def get_today():
+    return today.build(md)
 
 
 @app.get("/api/assets")
