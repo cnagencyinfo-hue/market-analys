@@ -13,11 +13,11 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import db, playbook, strategies
+from . import leverlab, db, playbook, strategies
 from .config import load_config
 from .marketdata import consistent_suffix
 
-LEVS = (1, 3, 5, 10)
+LEVS = (1, 2, 3, 4, 5, 10, 15, 20)
 
 
 def window() -> dict:
@@ -59,7 +59,7 @@ def _simulate(a: dict, e: int, stop_atr: float, tgt_atr: float, hold: int, cfg: 
         px, reason = c[n - 1], "öppen"
     sl = slice(e, e + kx + 1)
     s = {k: a[k][sl] for k in ("ts", "o", "h", "l", "c", "r", "atr")}
-    cs = playbook.lev_tables({"r": s["r"]})
+    cs = {L: leverlab._cs({"r": s["r"]}, L) for L in LEVS}
     rets = {}
     for L in LEVS:
         rets[L] = float(playbook.product_returns({"c": s["c"], "ts": s["ts"]}, cs[L], L, np.array([0]), np.array([kx]), np.array([px]), cfg)[0])

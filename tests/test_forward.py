@@ -67,7 +67,7 @@ def test_report_structure_notes_and_independence_warning(tdb, monkeypatch):
     st = int(a["ts"][-1]) - 25 * 86400
     monkeypatch.setattr(forward, "window", lambda: {"start_ts": st, "start": "x", "days": 21, "end_ts": st + 21 * 86400, "day": 21, "started": True, "finished": True})
     r = forward.report()
-    assert r["trades"] and set(r["total"]) == {"1", "3", "5", "10"} and r["known_issues"] and r["vs_backtest"][0]["backtest_mean"] == 0.01
+    assert r["trades"] and set(r["total"]) == {"1", "2", "3", "4", "5", "10", "15", "20"} and r["known_issues"] and r["vs_backtest"][0]["backtest_mean"] == 0.01
     assert any("oberoende" in n for n in r["notes"]) and any("för få" in n for n in r["notes"])
     assert r["vs_backtest"][0]["enough"] is False
 

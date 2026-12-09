@@ -127,3 +127,9 @@ Bredare sökning: 22 strategier × med/utan trendfilter × stop (1/1,5/2/3 ATR) 
 - Det som håller i båda perioderna: **aktier/bb_studs med stop 3 ATR, mål 6 ATR, håll 20 d** (överskott +0,25 % tränings-, +0,30 % testdel, t≈5 på testdelen). Det ersätter (2/3/10), vars överskott på testdelen bara var +0,05 %. Observera survivorship bias i aktieuniversumet.
 - Index/bb_studs visar överskott bara på testdelen (+0,24…+0,5 %) men inte på träningsdelen – lämnas oförändrad och märks osäker. Månadsskifte (index) ligger kvar (t≈1,9 på testdelen: svag).
 - Priset: längre håll och bredare stop ⇒ fler tidsutgångar, större svängningar. x5 på aktier: snitt +4,2 %, median −1,5 %, ≥+40 % i 16 %, ≤−25 % i 24 % av affärerna. Använd lägre hävstång (x2–x3) på aktier.
+
+## 8. Lärlabb: hävstång × hålltid (2026-12-09)
+
+`analyst/leverlab.py` (statisk tabell `leverlab.json.gz`, sidan 🔬 Lärlabb): samma insats på varje affär, hävstång x1–x20 mot fasta hålltider 1–20 dagar, med och utan stop (2 ATR), per marknad/strategi samt slumpat köp som jämförelse. Mått: tillväxt (ln(1+r), golv −99 %), snitt kr, vinstandel, sprängda, sämsta 5 %.
+
+Huvudresultat (gamla data, efter kostnader): positivt *snitt* räcker inte – med upprepade lika stora insatser blir tillväxten negativ redan från ca x3–x4 på aktier och x5 på index, och kraftigt negativ från x10. Bäst tillväxt hamnar vid x1–x3 med 10–20 dagars håll (aktier/bb_studs x1 20 d: +1,16 %/affär; index/bb_studs med stop x3 20 d: +0,56 %). Slumpat köp med hävstång ≥ x2 är negativt nästan överallt (dagligt ombalanserade produkter förlorar på volatilitet). Framåttestet loggar nu x1,2,3,4,5,10,15,20 för varje signal.

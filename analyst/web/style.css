@@ -303,3 +303,5 @@ html{font-size:15px}body{line-height:1.55;letter-spacing:.005em}
 .bc-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0 16px}
 .bc-nums div{background:rgba(0,0,0,.25);border-radius:12px;padding:10px 12px}
 .bc-nums span{display:block;font-size:11px;color:#8da0c0}.bc-nums b{display:block;font-size:18px;margin-top:2px}.bc-nums em{font-style:normal;font-size:11.5px;color:#8da0c0}
+.labtbl{width:100%;border-collapse:separate;border-spacing:4px;text-align:center;font-variant-numeric:tabular-nums}
+.labtbl th{color:#8da0c0;font-weight:500;padding:6px}.labtbl td{border-radius:8px;padding:10px 6px;font-size:13px;font-weight:600}

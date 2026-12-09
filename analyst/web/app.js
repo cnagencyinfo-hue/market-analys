@@ -436,7 +436,7 @@ async function renderHistory() {
   const tab = (obj, nm) => Object.entries(obj).sort((a, b) => b[1].pnl - a[1].pnl).map(([n, v]) => `<tr><td>${esc(nm[n] || n)}</td><td class="r">${v.n}</td><td class="r">${fmt(v.wins / v.n * 100, 0)} %</td><td class="r ${v.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(v.pnl)}</b></td></tr>`).join('');
   const maxm = Math.max(1, ...r.months.map(m => Math.abs(m.pnl)));
   el.innerHTML = `<div class="hist-head"><div><h2>📊 Historik</h2><div class="sub">Vad systemets köplägen hade gett – vinster och förluster i kronor.</div></div>
-    <div class="hist-ctl"><label>Period</label>${seg('days', [90, 365, 1095], v => v === 90 ? '3 mån' : v === 365 ? '1 år' : '3 år')}<label>Hävstång</label>${seg('lev', [1, 3, 5, 10], v => 'x' + v)}<label>Insats/affär</label>${seg('stake', [1000, 5000, 10000], v => fmt(v, 0))}<label>Max samtidiga</label>${seg('max_open', [1, 3, 5, 10], v => v)}</div></div>
+    <div class="hist-ctl"><label>Period</label>${seg('days', [90, 365, 1095], v => v === 90 ? '3 mån' : v === 365 ? '1 år' : '3 år')}<label>Hävstång</label>${seg('lev', [1, 2, 3, 5, 10, 20], v => 'x' + v)}<label>Insats/affär</label>${seg('stake', [1000, 5000, 10000], v => fmt(v, 0))}<label>Max samtidiga</label>${seg('max_open', [1, 3, 5, 10], v => v)}</div></div>
     <div class="warnbox">⚠ ${esc(r.note)}</div>
     <div class="kpis">${kpi('Resultat', kr(k.pnl), k.pnl >= 0 ? 'good' : 'bad', `${k.trades} avslutade affärer${k.open ? ' · ' + k.open + ' öppen' : ''}`)}${kpi('Vinstandel', k.win_rate == null ? '–' : fmt(k.win_rate * 100, 0) + ' %', '', `${k.stops} stop · ${k.targets} mål · ${k.timeouts} tid`)}${kpi('Snitt vinst / förlust', `<span class="up">${kr(k.avg_win)}</span><br><span class="dn">${kr(k.avg_loss)}</span>`, 'two')}${kpi('Vinstfaktor', k.profit_factor == null ? '–' : fmt(k.profit_factor, 2), '', 'vinster ÷ förluster')}${kpi('Största nedgång', kr(k.max_drawdown), 'bad', `sämsta affär ${kr(k.worst)}`)}</div>
     <div class="panel"><div class="ptitle">Ackumulerat resultat</div>${equitySvg(r.curve)}</div>
@@ -741,7 +741,7 @@ async function renderForward(el) {
   const notes = r.notes.map(n => `<div class="warnbox">${esc(n)}</div>`).join('');
   const t = r.total, lv = L => t[L];
   const sum = r.trades.length ? `<div class="card"><h3>Totalt</h3><table><tr><th></th><th class="r">Signaler</th><th class="r">Dagar</th><th class="r">Avslutade</th><th class="r">Vinst</th><th class="r">Snitt</th><th class="r">Mittersta</th><th class="r">Sämsta</th></tr>
-    ${['1', '3', '5', '10'].map(L => `<tr><td>x${L}</td><td class="r">${lv(L).signals}</td><td class="r">${lv(L).days}</td><td class="r">${lv(L).closed}</td><td class="r">${lv(L).win == null ? '–' : fmt(lv(L).win * 100, 0) + ' %'}</td><td class="r ${lv(L).mean >= 0 ? 'up' : 'dn'}">${pc(lv(L).mean)}</td><td class="r">${pc(lv(L).median)}</td><td class="r dn">${pc(lv(L).worst)}</td></tr>`).join('')}</table></div>` : '';
+    ${['1', '2', '3', '4', '5', '10', '15', '20'].map(L => `<tr><td>x${L}</td><td class="r">${lv(L).signals}</td><td class="r">${lv(L).days}</td><td class="r">${lv(L).closed}</td><td class="r">${lv(L).win == null ? '–' : fmt(lv(L).win * 100, 0) + ' %'}</td><td class="r ${lv(L).mean >= 0 ? 'up' : 'dn'}">${pc(lv(L).mean)}</td><td class="r">${pc(lv(L).median)}</td><td class="r dn">${pc(lv(L).worst)}</td></tr>`).join('')}</table></div>` : '';
   const cls = Object.entries(r.by_class).map(([c, v]) => `<tr><td><b>${esc(clsN[c] || c)}</b></td><td class="r">${v['5'].signals}</td><td class="r">${v['5'].closed}</td><td class="r">${v['5'].win == null ? '–' : fmt(v['5'].win * 100, 0) + ' %'}</td><td class="r ${v['5'].mean >= 0 ? 'up' : 'dn'}">${pc(v['5'].mean)}</td><td class="r">${v['5'].stops}/${v['5'].targets}/${v['5'].timeouts}</td></tr>`).join('');
   const byc = cls ? `<div class="card"><h3>Inriktning (x5)</h3><table><tr><th>Klass</th><th class="r">Signaler</th><th class="r">Klara</th><th class="r">Vinst</th><th class="r">Snitt</th><th class="r" title="stop / mål / tid">S/M/T</th></tr>${cls}</table></div>` : '';
   const vs = r.vs_backtest.length ? `<div class="card"><h3>Live mot backtest (x5)</h3><table><tr><th>Strategi</th><th class="r">Live</th><th class="r">Backtest</th></tr>${r.vs_backtest.map(x => `<tr><td>${esc(clsN[x.cls] || x.cls)} · ${esc(x.name)}${x.enough ? '' : ' <span class="mut small">(för få)</span>'}</td><td class="r">${pc(x.live_mean)} <span class="mut small">n=${x.live_n}, ${x.signal_days} dagar</span></td><td class="r">${pc(x.backtest_mean)}</td></tr>`).join('')}</table></div>` : '';
@@ -791,7 +791,7 @@ async function renderRisk(el) {
   $('#ntTest').onclick = async () => { try { await api('/api/notify/test', { method: 'POST' }); alert('Skickad'); } catch (e) { alert(e.message); } };
 }
 async function renderResearch(el) {
-  const [r, lb] = await Promise.all([api('/api/research'), api('/api/lab')]);
+  const [r, lb] = await Promise.all([api('/api/research'), api('/api/leverlab')]);
   const LB = lb.latest;
   const labHtml = `<div class="row"><button class="btn sec small" id="labRun" ${lb.state.running ? 'disabled' : ''}>${lb.state.running ? 'Kör…' : 'Kör strategilabb'}</button><button class="btn sec small" id="labDeep" ${lb.state.running ? 'disabled' : ''} title="Guld, silver, Nasdaq 100, S&P 500 med all tillgänglig dagshistorik (Yahoo)">Kör djup historik (index/råvaror)</button></div>${lb.state.error ? `<div class="errbox">${esc(lb.state.error)}</div>` : ''}` + (LB ? `<div class="mut small">${esc(LB.rules)} (${LB.assets.length} tillgångar${LB.deep ? ', djup historik' : ''}, ${dt(LB.ts)})</div>
     <table><tr><th>Strategi</th><th class="r">n</th><th class="r">R (OOS)</th><th class="r">Slump</th><th class="r">p (korr.)</th><th>Utlåtande</th></tr>${LB.strategies.map(x => x.avg_R_oos == null ? `<tr><td>${esc(x.name)}</td><td colspan="5">otillräckligt</td></tr>` : `<tr title="${esc(x.desc)}"><td>${esc(x.name)}</td><td class="r">${x.n_oos}</td><td class="r ${x.avg_R_oos >= 0 ? 'up' : 'dn'}">${fmt(x.avg_R_oos)}</td><td class="r">${fmt(x.baseline_R)}</td><td class="r">${fmt(x.p_bonf)}</td><td class="small ${x.verdict.startsWith('FÖRDEL') ? 'ok' : 'no'}">${esc(x.verdict)}</td></tr>`).join('')}</table>
@@ -974,6 +974,33 @@ $('#chatBig').onclick = () => { localStorage.setItem('cc.chatwide', localStorage
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#chatPanel').classList.contains('open') && document.activeElement === $('#chatInput')) $('#chatMin').onclick(); });
 applyChat();
 $('#helpBtn').onclick = openGuide;
+
+/* ------------------------------------------------------------ Lärlabb: alla hävstångsnivåer × alla hålltider */
+S.lab = { combo: localStorage.getItem('cc.lab.combo') || 'aktier|bb_studs', stop: localStorage.getItem('cc.lab.stop') ?? '', metric: localStorage.getItem('cc.lab.metric') || 'growth' };
+const LABN = { 'aktier|bb_studs': 'Aktier – Bollinger-studs', 'index|bb_studs': 'Index – Bollinger-studs', 'index|manadsskifte': 'Index – månadsskifte', 'råvaror|slump': 'Råvaror – slumpat köp', 'aktier|slump': 'Aktier – slumpat köp (jämförelse)', 'index|slump': 'Index – slumpat köp (jämförelse)' };
+const LABM = { growth: 'Tillväxt', kr_mean: 'Snitt kr', win: 'Vinstandel', wiped: 'Sprängda', p5: 'Sämsta 5 %' };
+async function renderLab() {
+  const el = $('#home'), Z = S.lab; let t;
+  try { t = await api('/api/leverlab'); } catch (e) { el.innerHTML = `<div class="pagewrap"><h2>🔬 Lärlabb</h2><div class="errbox">${esc(e.message)}</div></div>`; return; }
+  if (S.page !== 'lab') return;
+  const C = t.cells, combos = Object.keys(LABN).filter(k => Object.keys(C).some(c => c.startsWith(k + '|')));
+  if (!combos.includes(Z.combo)) Z.combo = combos[0];
+  const cell = (L, H) => C[`${Z.combo}|${L}|${H}|${Z.stop}`];
+  const val = c => c ? ({ growth: c.growth * 100, kr_mean: c.kr_mean, win: c.win * 100, wiped: c.wiped * 100, p5: c.p5 * 100 })[Z.metric] : null;
+  const fm = v => v == null ? '–' : Z.metric === 'kr_mean' ? (v >= 0 ? '+' : '−') + fmt(Math.abs(v), 0) : Z.metric === 'win' || Z.metric === 'wiped' ? fmt(v, 1) + ' %' : (v >= 0 ? '+' : '') + fmt(v, 2) + ' %';
+  const colr = v => { if (v == null) return ''; if (Z.metric === 'wiped') return `background:rgba(255,92,108,${Math.min(.75, v / 12)})`;
+    const ref = Z.metric === 'win' ? v - 50 : v, sc = Z.metric === 'kr_mean' ? 400 : Z.metric === 'p5' ? 40 : Z.metric === 'win' ? 10 : 1.2, a = Math.min(.7, Math.abs(ref) / sc * .7);
+    return Z.metric === 'p5' ? `background:rgba(255,92,108,${Math.min(.7, Math.abs(v) / 100)})` : ref >= 0 ? `background:rgba(46,204,143,${a})` : `background:rgba(255,92,108,${a})`; };
+  let best = null; for (const L of t.levs) for (const H of t.holds) { const c = cell(L, H); if (c && (!best || c.growth > best.c.growth)) best = { L, H, c }; }
+  const row = L => `<tr><th>x${L}</th>${t.holds.map(H => { const v = val(cell(L, H)); return `<td style="${colr(v)}" title="${esc((cell(L, H) ? cell(L, H).n + ' affärer · snitt ' + pct(cell(L, H).mean * 100) + ' · median ' + pct(cell(L, H).median * 100) : ''))}">${fm(v)}</td>`; }).join('')}</tr>`;
+  const sel = (key, opts, f) => `<div class="seg small">${opts.map(([v, l]) => `<button data-lk="${key}" data-v="${esc(v)}" class="${String(Z[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  el.innerHTML = `<div class="pagewrap"><h2>🔬 Lärlabb</h2><div class="sub">Samma insats på varje köptillfälle. Alla hävstångsnivåer mot alla hålltider – för att se vad som faktiskt är lönsamt och vad som sprängs.</div>
+    <div class="hist-ctl" style="margin:12px 0"><label>Marknad</label>${sel('combo', combos.map(k => [k, LABN[k]]))}<label>Mått</label>${sel('metric', Object.entries(LABM))}<label>Stop</label>${sel('stop', [['', 'Ingen (bara tid)'], ['2', 'Stop 2 ATR']])}</div>
+    <div class="panel"><table class="labtbl"><tr><th>Hävstång \ Håll</th>${t.holds.map(H => `<th>${H} d</th>`).join('')}</tr>${t.levs.map(row).join('')}</table></div>
+    ${best ? `<div class="idea"><div><span>Bäst tillväxt här</span>x${best.L} med ${best.H} dagars håll: ${pct(best.c.growth * 100)} per affär · snitt ${best.c.kr_mean >= 0 ? '+' : '−'}${fmt(Math.abs(best.c.kr_mean), 0)} kr på 5 000 kr · vinstandel ${fmt(best.c.win * 100, 0)} %</div><div><span>Så läser du det</span><b>Tillväxt</b> är det som händer med ditt kapital när du upprepar samma insats: en enda förlust på −100 % väger tungt. Positivt snitt i kronor men negativ tillväxt = du går back i längden.</div></div>` : ''}
+    <div class="warnbox">⚠ ${esc(t.note)}</div></div>`;
+  el.querySelectorAll('[data-lk]').forEach(b => b.onclick = () => { Z[b.dataset.lk] = b.dataset.v; localStorage.setItem('cc.lab.' + b.dataset.lk, Z[b.dataset.lk]); renderLab(); });
+}
 const CLASSP = ['råvaror', 'index', 'aktier'];
 function gotoPage(p) {
   if (p === 'chart') { showHome(false); return; }
@@ -985,6 +1012,7 @@ function renderPage() {
   const wrap = t => { el.innerHTML = `<div class="pagewrap"><h2>${t}</h2><div id="pgBody"></div></div>`; return $('#pgBody'); };
   if (p === 'home') return renderHome();
   if (p === 'hist') return renderHistory();
+  if (p === 'lab') return renderLab();
   if (CLASSP.includes(p)) return renderClassPage(p);
   const m = { fwd: ['🧪 Framåttest', renderForward], events: ['🔔 Notiser', renderEvents], research: ['🔬 Bevis', renderResearch], learn: ['🎓 Lär dig', renderLearn] }[p];
   if (!m) return renderHome();
@@ -1017,7 +1045,7 @@ $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.ge
     if (!hist.length) addMsg('ai', 'Hej! 👋 Fråga mig vad som helst om det du ser. Tryck på en fråga nedan eller skriv egen.'); } catch (e) { }
   if (S.assetId) { await loadBars(); await loadAnalysis(); }
   renderRight();
-  if (isSimple()) { const sp = localStorage.getItem('cc.page'); S.page = ['home', 'hist', ...CLASSP].includes(sp) ? sp : 'home'; showHome(true); renderPage(); }
+  if (isSimple()) { const sp = localStorage.getItem('cc.page'); S.page = ['home', 'hist', 'lab', ...CLASSP].includes(sp) ? sp : 'home'; showHome(true); renderPage(); }
   else showHome(false);
   setInterval(() => { if (S.home && S.page === 'home') renderHome(); }, 60000);
   pollScanner(); setInterval(pollOverview, 15000); setInterval(pollScanner, 30000);
