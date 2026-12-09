@@ -265,3 +265,31 @@ code{background:#0a1220;padding:1px 6px;border-radius:5px;font-size:11.5px}
 #detail .tabs{gap:2px;padding:4px 8px}
 body{--acc:#6d8cff}
 .pill.btn-ghost{background:transparent}
+
+/* ---- Luft: mindre ihopklämt, lugnare ---- */
+html{font-size:15px}body{line-height:1.55;letter-spacing:.005em}
+#main{grid-template-columns:330px minmax(0,1fr) 380px}
+#left,#right{padding:0}
+.left-top{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.asset,.asset.heat,.asset.compact{padding:15px 20px;border-radius:0;border-left-width:3px;border-bottom:1px solid rgba(255,255,255,.04)}
+.asset .nm{font-size:15px;font-weight:600;margin-bottom:4px}
+.asset .sub{font-size:12px;gap:8px}
+.asset .pr .small{font-size:15px;font-weight:700}
+.asset .spark{margin-bottom:4px}
+.sec-t{margin:22px 0 8px}
+.card{padding:16px 18px;margin-bottom:14px;border-radius:14px}
+.kv{gap:12px 14px;margin:12px 0}
+#detailBody,#rightBody{padding:18px 22px}
+#home{padding:30px 40px}
+.pagewrap{max-width:1040px}
+.clsgrid{gap:16px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.clsgrid .asset{padding:20px 22px;border-radius:16px}
+.hotgrid{gap:18px}
+.kpis{gap:16px}.panel{padding:20px 22px;margin:16px 0}
+.idea{gap:16px;margin:16px 0}
+.dsec{margin:14px 0}
+.tabs button{padding:11px 16px}
+#chartHead{padding:14px 22px}
+.chat-fab{bottom:28px;right:28px}
+@media(max-width:1250px){#main{grid-template-columns:290px minmax(0,1fr) 340px}}
+.clsgrid .asset.dim{opacity:.8}

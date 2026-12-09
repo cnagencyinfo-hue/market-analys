@@ -384,7 +384,7 @@ async function renderHome() {
     <div class="headline">${esc(t.headline)}</div>
     <div class="moodline"><span class="mood ${esc(t.mood.label)}">Marknaden: ${esc(t.mood.label)}</span><span>${esc(t.mood.text)}</span></div>
     <h3>🔥 Mest intressant just nu</h3>
-    ${t.hot.length ? `<div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { icon: '', head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.icon)} ${esc(g.head)}</span> <span class="mut small">${fmt(h.price)} ${pct(h.change_pct)}</span></div><div class="why">${esc(h.reason)}</div><button class="btn small" data-open="${esc(h.id)}">Titta på den →</button></div>`; }).join('')}</div>` : '<div class="mut">Inget sticker ut just nu. Det är också en information – att vänta är ett bra beslut.</div>'}
+    ${t.hot.length ? `<div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { icon: '', head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.icon)} ${esc(g.head)}</span> <span class="small ${(h.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(h.change_pct)}</span></div><div class="why">${esc(h.reason)}</div><button class="btn small" data-open="${esc(h.id)}">Titta på den →</button></div>`; }).join('')}</div>` : '<div class="mut">Inget sticker ut just nu. Det är också en information – att vänta är ett bra beslut.</div>'}
     ${ev}
     <h3>✅ Kom igång – ${done} av ${cl.length} klara</h3><div class="prog"><i style="width:${Math.round(done / cl.length * 100)}%"></i></div>
     ${cl.map(x => `<div class="ck ${x.done ? 'done' : ''}"><div class="bx">${x.done ? '✓' : ''}</div><span>${esc(x.label)}</span></div>`).join('')}
@@ -490,7 +490,7 @@ function renderAssets() {
 function bindAssetClicks() { $('#assetList').querySelectorAll('.asset').forEach(e => e.onclick = () => selectAsset(e.dataset.id)); }
 
 function partsTitle(i) { const p = i.parts || {}; return `Så räknas hettan (0–100): läge ${fmt(p['läge'], 0)} + styrka ${fmt(p['styrka'], 0)} + aktivitet ${fmt(p['aktivitet'], 0)} + nivåer ${fmt(p['nivåer'], 0)} + trend ${fmt(p['trend'], 0)}${p['avdrag'] ? ' − avdrag ' + fmt(-p['avdrag'], 0) : ''}`; }
-function priceCols(a) { return `<div class="pr"><div>${fmt(a.price)}</div><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div>`; }
+function priceCols(a) { return `<div class="pr"><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div>`; }
 function renderSearch() {
   const q = S.q.toLowerCase(), o = S.overview;
   const hits = o.assets.filter(a => a.name.toLowerCase().includes(q) || a.id.includes(q));
@@ -511,9 +511,9 @@ function assetRow(i, big) {
   const up = (i.spark && i.spark.length > 1) ? i.spark[i.spark.length - 1] >= i.spark[0] : (i.change_pct ?? 0) >= 0;
   return `<div class="asset heat ${big ? '' : 'compact'} ${isActive(i) ? '' : 'dim'} ${i.signal && i.signal.kind === 'buy' ? 'buyrow' : ''} ${i.id === S.assetId ? 'sel' : ''}" data-id="${i.id}">
     <div><div class="nm">${esc(i.name)}${i.proposal ? ' <span class="badge">förslag</span>' : ''}</div>
-    <div class="sub">${sigBadge(i)}${mkt(i)}${isActive(i) ? `<span class="heatnum" title="${esc(partsTitle(i))}">hetta ${fmt(i.heat, 0)}</span>` : ''}</div></div>
-    <div class="pr">${spark(i.spark, up)}<div>${fmt(i.price)}</div><div class="${(i.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(i.change_pct)}</div></div>
-    ${big && i.reasons && i.reasons[0] ? `<div class="rs">${esc(i.reasons[0])}</div>` : ''}</div>`;
+    <div class="sub">${sigBadge(i)}${mkt(i)}</div></div>
+    <div class="pr">${spark(i.spark, up)}<div class="${(i.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(i.change_pct)}</div></div>
+    </div>`;
 }
 function renderHeat() {
   const live = Object.fromEntries((S.overview?.assets || []).map(a => [a.id, a]));
@@ -542,7 +542,7 @@ function renderGroups() {
   $('#assetList').innerHTML = Object.entries(groups).map(([g, as]) => `<div class="grp">${esc(g)}</div>` + as.map(a =>
     `<div class="asset ${a.id === S.assetId ? 'sel' : ''}" data-id="${a.id}"><div><div class="nm"><span class="dot ${a.freshness.state}" title="${esc(a.freshness.label)}"></span> ${esc(a.name)}</div>
      <div class="sub">${a.status ? `<span class="chip ${CLS(a.status)}" title="${esc(plainStatus(a.status))}">${esc(a.status)}</span>` : '<span class="chip">ingen analys</span>'}${a.proposal ? '<span class="badge">förslag</span>' : ''}</div></div>
-     <div class="pr"><div>${fmt(a.price)}</div><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div></div>`).join('')).join('');
+     <div class="pr"><div class="${(a.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(a.change_pct)}</div></div></div>`).join('')).join('');
   bindAssetClicks();
 }
 async function pollScanner() {
