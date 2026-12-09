@@ -12,7 +12,7 @@ const CLS = s => s === 'MÖJLIG ENTRY' ? 'ENTRY' : s === 'BEVAKA' ? 'WATCH' : s 
 
 const S = {
   assetId: localStorage.getItem('cc.asset') || null, tf: localStorage.getItem('cc.tf') || '1d',
-  overview: null, analysis: null, bars: null, layers: { levels: true, plan: true, trend: true, scen: true },
+  overview: null, analysis: null, bars: null, layers: { levels: false, plan: true, trend: false, scen: false },
   rightTab: 'props', detailTab: 'analysis', reqSeq: 0, sel: null,
 };
 S.view = localStorage.getItem('cc.view') || 'heat'; S.q = ''; S.scan = null;
@@ -373,6 +373,20 @@ function showWelcome() {
 S.page = 'home';
 function showHome(on) { document.querySelectorAll('#pages button').forEach(b => b.classList.toggle('on', on ? b.dataset.p === S.page : b.dataset.p === 'chart'));
   S.home = on; $('#center').classList.toggle('homeon', on); $('#home').style.display = on ? '' : 'none'; if (!on) window.dispatchEvent(new Event('resize')); }
+
+async function renderBuyBlock() {
+  const box = document.getElementById('buyBlock'); if (!box) return;
+  const buys = (S.scan?.items || []).filter(i => i.signal && i.signal.kind === 'buy').slice(0, 4);
+  if (!buys.length) { box.innerHTML = ''; return; }
+  const stake = Number(localStorage.getItem('cc.stake2') || 5000);
+  const cards = await Promise.all(buys.map(async i => { try { const L = S.lev[i.id] || 5, p = await api(`/api/asset/${i.id}/playbook?lev=${L}&stake=${stake}`);
+    return `<div class="buycard"><div class="bc-top"><span class="bc-tag">KÖP NU</span><b>${esc(i.name)}</b><span class="mut small">${esc(p.strategy)}</span></div>
+      <div class="bc-prod">Köp <b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b> för ${fmt(stake, 0)} kr</div>
+      <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(p.gain_kr, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(p.loss_kr, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div></div>
+      <button class="btn small" data-open="${esc(i.id)}">Visa hela planen →</button></div>`; } catch (e) { return ''; } }));
+  box.innerHTML = `<div class="buyblock">${cards.join('')}</div>`;
+  box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+}
 async function renderHome() {
   const el = $('#home');
   let t; try { t = await api('/api/today'); } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
@@ -381,6 +395,7 @@ async function renderHome() {
   const done = cl.filter(x => x.done).length;
   const ev = t.next_event ? `<div class="evline">⚠ <b>Nästa stora händelse:</b> ${esc(t.next_event.name)}${t.next_event.verified ? '' : ' (uppskattad tid)'} ${t.next_event.hours_to < 48 ? 'om ca ' + Math.round(t.next_event.hours_to) + ' timmar' : 'om ca ' + Math.round(t.next_event.hours_to / 24) + ' dagar'}. Undvik att köpa strax innan.</div>` : '';
   el.innerHTML = `<h2>👋 Idag</h2>
+    <div id="buyBlock"></div>
     <div class="headline">${esc(t.headline)}</div>
     <div class="moodline"><span class="mood ${esc(t.mood.label)}">Marknaden: ${esc(t.mood.label)}</span><span>${esc(t.mood.text)}</span></div>
     <h3>🔥 Mest intressant just nu</h3>
@@ -390,7 +405,7 @@ async function renderHome() {
     ${cl.map(x => `<div class="ck ${x.done ? 'done' : ''}"><div class="bx">${x.done ? '✓' : ''}</div><span>${esc(x.label)}</span></div>`).join('')}
     <div class="row" style="margin-top:12px"><button class="btn" id="hGuide">📖 Öppna guiden</button><button class="btn sec" id="hLearn">🎓 Lär dig grunderna</button><button class="btn sec" id="hAsk">🤖 Fråga AI-analytikern</button></div>
     <div class="safety">🛡 ${esc(t.safety)} Det här är inte finansiell rådgivning. ${t.counts.pending ? `<br><span class="mut">${t.counts.pending} av ${t.counts.total} tillgångar analyseras fortfarande i bakgrunden.</span>` : ''}</div>`;
-  el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  renderBuyBlock(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   $('#hGuide').onclick = openGuide;
   $('#hLearn').onclick = () => { $('#modalRoot').innerHTML = ''; gotoPage('learn'); };
   $('#hAsk').onclick = () => { localStorage.setItem('cc.chatopen', '1'); applyChat(); };
@@ -428,7 +443,7 @@ async function renderHistory() {
     <div class="panel"><div class="ptitle">Per månad</div><div class="months">${r.months.map(m => `<div class="mcol" title="${esc(m.month)}: ${kr(m.pnl)} (${m.n} affärer)"><div class="mbar ${m.pnl >= 0 ? 'up' : 'dn'}" style="height:${Math.max(3, Math.abs(m.pnl) / maxm * 70)}px"></div><div class="ml">${esc(m.month.slice(2))}</div></div>`).join('') || '<div class="mut small">–</div>'}</div></div>
     <div class="two-col"><div class="panel"><div class="ptitle">Inriktning</div><table><tr><th></th><th class="r">Affärer</th><th class="r">Vinst</th><th class="r">Resultat</th></tr>${tab(r.by_class, clsN)}</table></div>
     <div class="panel"><div class="ptitle">Strategi</div><table><tr><th></th><th class="r">Affärer</th><th class="r">Vinst</th><th class="r">Resultat</th></tr>${tab(r.by_strategy, {})}</table></div></div>
-    <div class="panel"><div class="ptitle">Senaste affärer</div><table><tr><th>Datum</th><th>Marknad</th><th>Utfall</th><th class="r">Resultat</th></tr>${r.trades.slice(0, 40).map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">${esc(x.strategy_name)}</div></td><td>${esc(x.reason)}${x.bars ? ' · ' + x.bars + ' d' : ''}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b><div class="mut small">${pct(x.ret * 100)}</div></td></tr>`).join('')}</table></div>
+    <div class="panel"><div class="ptitle">Affärer – in och ut</div><table><tr><th>Marknad</th><th>In</th><th>Ut</th><th>Hur</th><th class="r">Resultat</th></tr>${r.trades.slice(0, 40).map(x => { const d = t => new Date(t * 1000).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }); return `<tr><td>${esc(x.name)}<div class="mut small">${esc(x.strategy_name)}</div></td><td>${d(x.signal_ts)}<div class="mut small">${fmt(x.entry)}</div></td><td>${x.exit_ts ? d(x.exit_ts) : 'pågår'}<div class="mut small">${fmt(x.exit_px)}</div></td><td>${esc(x.reason)}${x.bars ? '<div class="mut small">' + x.bars + ' dagar</div>' : ''}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b><div class="mut small">${pct(x.ret * 100)}</div></td></tr>`; }).join('')}</table></div>
     <div class="safety">Förra utfallet är ingen prognos. Strategierna är valda på denna historik och har ingen bevisad fördel mot slump totalt sett. Följ utvecklingen i fliken Framåttest.</div>`;
   el.querySelectorAll('[data-hk]').forEach(b => b.onclick = () => { const key = b.dataset.hk; H[key] = Number(b.dataset.v); localStorage.setItem('cc.h.' + (key === 'max_open' ? 'mo' : key), H[key]); renderHistory(); });
 }
@@ -962,7 +977,8 @@ $('#helpBtn').onclick = openGuide;
 const CLASSP = ['råvaror', 'index', 'aktier'];
 function gotoPage(p) {
   if (p === 'chart') { showHome(false); return; }
-  S.page = p; localStorage.setItem('cc.page', p); showHome(true); renderPage();
+  S.page = p; localStorage.setItem('cc.page', p); showHome(true);
+  $('#home').innerHTML = '<div class="pagewrap"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>'; $('#home').scrollTop = 0; renderPage();
 }
 function renderPage() {
   const el = $('#home'), p = S.page;

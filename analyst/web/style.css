@@ -293,3 +293,13 @@ html{font-size:15px}body{line-height:1.55;letter-spacing:.005em}
 .chat-fab{bottom:28px;right:28px}
 @media(max-width:1250px){#main{grid-template-columns:290px minmax(0,1fr) 340px}}
 .clsgrid .asset.dim{opacity:.8}
+
+/* ---- KÖP NU-kort ---- */
+.buyblock{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:0 0 24px}
+.buycard{background:linear-gradient(160deg,rgba(46,204,143,.16),rgba(46,204,143,.03));border:1px solid rgba(46,204,143,.45);border-radius:18px;padding:20px 22px}
+.bc-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:17px}
+.bc-tag{background:#2ecc8f;color:#06231a;font-weight:800;font-size:11px;letter-spacing:.08em;padding:4px 9px;border-radius:8px}
+.bc-prod{margin:12px 0;font-size:15px}
+.bc-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0 16px}
+.bc-nums div{background:rgba(0,0,0,.25);border-radius:12px;padding:10px 12px}
+.bc-nums span{display:block;font-size:11px;color:#8da0c0}.bc-nums b{display:block;font-size:18px;margin-top:2px}.bc-nums em{font-style:normal;font-size:11.5px;color:#8da0c0}
