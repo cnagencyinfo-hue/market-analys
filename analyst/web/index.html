@@ -24,7 +24,7 @@
 <main id="main">
   <nav id="left"><div class="left-top"><input id="assetSearch" placeholder="🔎 Sök bolag eller tillgång…" autocomplete="off"><div class="seg small" id="viewSeg"><button data-v="heat" class="on" title="Hetaste överst, ointressanta nedtonade">🔥 Hetast</button><button data-v="groups" title="Alla, indelade i grupper">Alla</button></div>
     <div class="seg small" id="clsSeg"><button data-c="all" class="on">Alla</button><button data-c="råvaror">Råvaror</button><button data-c="index">Index</button><button data-c="aktier">Aktier</button></div>
-    <label class="inact"><input type="checkbox" id="showInactive"> Visa inaktiva</label></div><div id="assetList"></div>
+    <div class="inactrow"><label class="inact"><input type="checkbox" id="showInactive"> inaktiva</label><label class="inact"><input type="checkbox" id="showClosed"> stängda</label></div></div><div id="assetList"></div>
     <div class="left-foot"><button id="addAsset" class="btn-ghost small">+ Lägg till tillgång</button></div>
   </nav>
   <section id="center">
@@ -68,6 +68,7 @@
   </aside>
 </main>
 <footer id="foot">Ej finansiell rådgivning · Inga automatiska order · Scenarier är sannolikhetsmodeller, inte säkra prognoser · Diagram: <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></footer>
+<button id="chatFab" class="chat-fab" title="Fråga AI-analytikern">🤖<span>AI</span></button>
 <div id="modalRoot"></div>
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 <script src="/static/app.js"></script>

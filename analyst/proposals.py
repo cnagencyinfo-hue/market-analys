@@ -85,6 +85,12 @@ def buy_message(asset_id: str, a: dict) -> str:
     return base
 
 
+def _legacy_buy() -> bool:
+    """Köpnotis från motorns egen status endast om strategitabellen saknas – annars är tillgångens strategi enda källan till KÖPLÄGE."""
+    from . import strategies
+    return strategies.table() is None
+
+
 def sync(asset_id: str, a: dict) -> dict | None:
     """Anropas efter varje ny analys. Returnerar förslaget om något hände."""
     if not a.get("ok"):
@@ -106,7 +112,7 @@ def sync(asset_id: str, a: dict) -> dict | None:
              (pid, asset_id, db.now(), a.get("strategy"), a["status"], a["score"]))
         _add_version(pid, snap, "Första analys")
         db.event("proposal_new", f"Nytt förslag {a['status']} ({a['score']:.0f}/100)", "info", asset_id, pid, dedupe=f"new:{pid}")
-        if a["status"] == "MÖJLIG ENTRY":
+        if a["status"] == "MÖJLIG ENTRY" and _legacy_buy():
             db.event("buy_signal", buy_message(asset_id, a), "high", asset_id, pid, dedupe=f"buy:{pid}:1")
         return db.one("SELECT * FROM proposals WHERE id=?", (pid,))
     pid = cur["id"]
@@ -132,7 +138,7 @@ def sync(asset_id: str, a: dict) -> dict | None:
             db.event("plan_suggestion", f"AI föreslår ändrad plan för position #{p['id']}: {'; '.join(ch)}. Ingenting ändrat förrän du godkänner.",
                      "high", asset_id, pid, p["id"], dedupe=f"sug:{pid}:{p['id']}:{v}")
         db.event("plan_changed", f"Plan uppdaterad v{v}: {'; '.join(ch)}", "info", asset_id, pid, dedupe=f"chg:{pid}:{v}")
-        if old["status"] != "MÖJLIG ENTRY" and snap["status"] == "MÖJLIG ENTRY":
+        if old["status"] != "MÖJLIG ENTRY" and snap["status"] == "MÖJLIG ENTRY" and _legacy_buy():
             db.event("buy_signal", buy_message(asset_id, a), "high", asset_id, pid, dedupe=f"buy:{pid}:{v}")
     else:
         db.x("UPDATE proposals SET score=?, status=? WHERE id=?", (a["score"], a["status"], pid))

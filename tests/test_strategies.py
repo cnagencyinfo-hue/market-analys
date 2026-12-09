@@ -1,0 +1,115 @@
+"""Tester: strategibiblioteket (inga framåtblickar, rätt signal), urval mot slumpkontroll, live-signal, notis."""
+import numpy as np
+import pytest
+
+from analyst import config, db, monitor, playbook, strategies
+from test_command_center import tdb  # noqa: F401
+
+
+def series(n=500, seed=1, jump=False):
+    rng = np.random.default_rng(seed)
+    r = rng.normal(0.0003, 0.01, n)
+    c = 100 * np.cumprod(1 + r)
+    if jump:
+        c[-1] = c[-25:-1].max() * 1.03                       # stänger klart över 20-dagarshögsta
+    o = np.r_[c[0], c[:-1]]
+    h, l = np.maximum(o, c) * 1.003, np.minimum(o, c) * 0.997
+    ts = 1_500_000_000 + np.arange(n) * 86400
+    prev = np.r_[c[0], c[:-1]]
+    tr = np.maximum.reduce([h - l, abs(h - prev), abs(l - prev)])
+    import pandas as pd
+    return {"o": o, "h": h, "l": l, "c": c, "ts": ts.astype(np.int64), "atr": pd.Series(tr).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean().values,
+            "sma200": pd.Series(c).rolling(200).mean().values, "r": np.r_[0.0, c[1:] / c[:-1] - 1]}
+
+
+def test_no_strategy_looks_into_the_future():
+    a = series(600, 3)
+    full = {k: np.asarray(s["fn"](a, strategies._prep(dict(a))), bool) for k, s in strategies.STRATS.items()}
+    cut = 450
+    b = {k: (v[:cut] if hasattr(v, "__len__") and k in ("o", "h", "l", "c", "ts", "atr", "sma200") else v) for k, v in a.items()}
+    for k, s in strategies.STRATS.items():
+        part = np.asarray(s["fn"](b, strategies._prep(dict(b))), bool)
+        assert (part == full[k][:cut]).all(), f"{k} ändrar gårdagens signal när framtiden läggs till"
+
+
+def test_breakout_fires_only_on_a_real_new_high_and_not_when_falling():
+    a = series(500, 2, jump=True)
+    sig = strategies.STRATS["brytning20"]["fn"](a, strategies._prep(a))
+    assert sig[-1]
+    p = strategies._prep(a)
+    assert a["c"][-1] > p["hh20"][-1]
+    d = series(500, 2)
+    d["c"][-1] = d["c"][-25:-1].min() * 0.95                  # faller under allt => aldrig köp
+    d = {**d}
+    d.pop("_p", None)
+    assert not strategies.STRATS["brytning20"]["fn"](d, strategies._prep(d))[-1]
+
+
+def test_selection_compares_to_random_entries_and_reports_oos(tdb):
+    cfg = config.load_config()["paper"]
+    a = series(2500, 5)
+    ev = strategies.evaluate_asset(a, cfg)
+    assert ("_kontroll", 0) in ev["stats"] and any(k != "_kontroll" for k, _ in ev["stats"])
+    pk = strategies.pick_asset(ev)
+    assert pk["strategy"] in strategies.STRATS and pk["is"]["n"] >= strategies.MIN_IS_N and "excess" in pk["oos"]
+    # validerad kräver plus i BÅDE urval och test
+    if pk["validated"]:
+        assert pk["is"]["t"] >= strategies.IS_T_MIN and pk["oos"]["mean"] > 0 and pk["oos"]["excess"] > 0
+
+
+def test_random_walk_selection_has_no_real_edge():
+    """Ren slump: 'bästa strategin' ska i snitt inte slå kontrollen i testet (annars läcker framtid eller urvalet är fel)."""
+    cfg = config.load_config()["paper"]
+    ex = []
+    for seed in range(8):
+        pk = strategies.pick_asset(strategies.evaluate_asset(series(3000, 100 + seed), cfg))
+        if pk.get("oos", {}).get("excess") is not None:
+            ex.append(pk["oos"]["excess"])
+    assert len(ex) >= 6 and abs(np.mean(ex)) < 0.01             # < 1 % per affär i snitt; ingen systematisk fördel
+
+
+def _seed(aid, a):
+    db.x("INSERT INTO assets(id,name,grp,sort) VALUES(?,?,?,1)", (aid, "Testguld", "Råvaror"))
+    for i in range(len(a["c"])):
+        db.x("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v) VALUES(?,'1d',?,?,?,?,?,1000)", (aid, int(a["ts"][i]), a["o"][i], a["h"][i], a["l"][i], a["c"][i]))
+
+
+PK = {"validated": True, "strategy": "brytning20", "stop_atr": 1.5, "target_atr": 2.0, "hold": 10, "name": "Testguld", "cls": "råvaror",
+      "is": {"n": 50, "mean": 0.01, "win": 0.5, "t": 2.5}, "oos": {"n": 20, "mean": 0.004, "win": 0.5, "excess": 0.002}}
+
+
+def test_live_signal_plan_and_push_with_product_name(tdb):
+    _seed("gx", series(500, 2, jump=True))
+    strategies._CACHE["v"] = {"per_asset": {"gx": PK}, "selection_test": {"n": 217, "picked_oos_excess_mean": 0.0001}}
+    sf = strategies.signal_for("gx")
+    assert sf["fires"] and sf["stop"] < sf["entry"] < sf["target"] and sf["hold"] == 10
+    assert sf["stop"] == pytest.approx(sf["entry"] - 1.5 * sf["atr"]) and sf["target"] == pytest.approx(sf["entry"] + 2.0 * sf["atr"])
+    n = monitor.check_strategy_signals(None)
+    ev = db.one("SELECT * FROM events WHERE kind='buy_signal'")
+    assert n == 1 and ev["severity"] == "high" and "KÖP NU" in ev["message"] and "BULL TESTGULD X" in ev["message"] and "Brytning över 20-dagarshögsta" in ev["message"]
+    assert "stop" in ev["message"] and "mål" in ev["message"] and " kr" not in ev["message"]          # instruktion men inga belopp
+    assert monitor.check_strategy_signals(None) == 0                                                     # ingen dubblett för samma stapel
+    plan = strategies.plan_of(sf)
+    assert plan["entries"][0]["price"] == sf["entry"] and plan["horizon_bars"] == 10
+
+
+def test_no_signal_for_unvalidated_or_when_not_firing(tdb):
+    _seed("gy", series(500, 2))                                   # ingen brytning sista dagen
+    strategies._CACHE["v"] = {"per_asset": {"gy": PK, "gz": {**PK, "validated": False}}, "selection_test": {}}
+    assert not strategies.signal_for("gy")["fires"] and strategies.signal_for("gz") is None
+    assert monitor.check_strategy_signals(None) == 0
+
+
+def test_evidence_text_is_honest():
+    strategies._CACHE["v"] = {"selection_test": {"n": 217, "picked_oos_excess_mean": 0.00007}}
+    t = strategies.evidence_text(PK)
+    assert "ingen bevisad fördel" in t and "+0,40" not in t and "20 affärer" in t
+
+
+def test_shipped_table_has_all_strategies_and_honest_selection_test(monkeypatch):
+    monkeypatch.undo()
+    strategies._CACHE["v"] = None
+    t = strategies.table()
+    assert t and t["assets"] >= 150 and set(t["strategies"]) == set(strategies.STRATS) and t["selection_test"]["n"] >= 150
+    assert all(("validated" in v) for v in t["per_asset"].values())
+    strategies._CACHE["v"] = None

@@ -118,15 +118,20 @@ def asset_class(grp: str) -> str:
     return "råvaror" if grp == "Råvaror" else "index" if grp == "Index" else "aktier"
 
 
-def _signal(a: dict | None, blackout) -> dict:
-    """Tydlig åtgärd i en mening: buy (köpläge nu), watch (bevaka), blocked (nyhet), none."""
+def _signal(a: dict | None, blackout, aid: str | None = None) -> dict:
+    """Tydlig åtgärd i en mening: buy (köpläge nu), watch (bevaka), blocked (nyhet), none.
+    Köpläge kräver att tillgångens egen strategi (bäst på historiken) ger köpsignal. Utan sådan strategi blir det högst BEVAKA."""
+    from . import strategies
     if not a or not a.get("ok"):
         return {"kind": "none", "text": "Analyseras…"}
+    sf = strategies.signal_for(aid) if aid else None
+    if sf and sf.get("fires"):
+        if blackout:
+            return {"kind": "blocked", "text": "VÄNTA – stor nyhet nära", "strategy": sf["name"]}
+        return {"kind": "buy", "text": "KÖPLÄGE NU", "strategy": sf["name"]}
     if a["status"] in ("MÖJLIG ENTRY", "BEVAKA") and blackout:
         return {"kind": "blocked", "text": "VÄNTA – stor nyhet nära"}
-    if a["status"] == "MÖJLIG ENTRY":
-        return {"kind": "buy", "text": "KÖPLÄGE NU"}
-    if a["status"] == "BEVAKA":
+    if a["status"] in ("MÖJLIG ENTRY", "BEVAKA"):
         return {"kind": "watch", "text": "BEVAKA – inte köp än"}
     return {"kind": "none", "text": "Inget att göra"}
 
@@ -175,7 +180,7 @@ def rank(md, force: bool = False) -> dict:
                       "uptrend": bool(a and a.get("ok") and a.get("uptrend")), "downtrend": bool(a and a.get("ok") and a.get("downtrend")),
                       "cls": asset_class(asset["grp"]), "spark": [round(b["c"], 4) for b in bars[-40:]],
                       "market_open": None if not q else (q["freshness"]["state"] not in ("STÄNGD", "NO_DATA")),
-                      "signal": _signal(a, blackout),
+                      "signal": _signal(a, blackout, asset["id"]),
                       "freshness": q["freshness"]["label"] if q else None})
     out = {"ts": int(time.time()), "items": tiering(items), "thresholds": {"hot": HOT_MIN, "watch": WATCH_MIN},
            "explain": "Hetast = där det händer mest och läget ser intressant ut just nu (köpläge, stor rörelse/volym, nära viktiga nivåer). "

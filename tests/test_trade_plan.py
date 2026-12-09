@@ -5,17 +5,21 @@ import time
 
 import pytest
 
-from analyst import config, db, engine, events_cal, notify, playbook, proposals, scanner
+from analyst import config, db, engine, events_cal, notify, playbook, proposals, scanner, strategies
 from test_command_center import fake_analysis, tdb  # noqa: F401
 from test_improvements import _client
 from test_scanner import A, _seed
 
 
 @pytest.fixture(autouse=True)
-def _reset():
+def _reset(monkeypatch):
     scanner._CACHE.update(t=0, v=None)
+    monkeypatch.setattr(strategies, "STATIC", config.ROOT / "finns-inte.gz")      # utan strategitabell gäller motorns egen status
+    strategies._CACHE["v"] = None
+    strategies._SIG_CACHE.clear()
     yield
     scanner._CACHE.update(t=0, v=None)
+    strategies._CACHE["v"] = None
 
 
 # ------------------------------------------------------------- hetlista: klass, spark, signal
@@ -28,11 +32,12 @@ def test_scanner_items_have_class_sparkline_market_state_and_clear_signal(tmp_pa
             db.x("INSERT INTO analysis_latest(asset_id,bar_ts,computed_at,json) VALUES(?,?,?,?)", (aid, 1, 1, json.dumps(A(st, 70))))
             for j in range(60):
                 db.x("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v) VALUES(?,'1d',?,100,101,99,?,1000)", (aid, 1_700_000_000 + j * 86400, 100 + j * 0.1))
+        monkeypatch.setattr(strategies, "signal_for", lambda aid: {"fires": True, "name": "Brytning över 20-dagarshögsta"} if aid == "g1" else None)
         r = c.get("/api/scanner?force=true", headers={"X-Requested-With": "cc"}).json()
         it = {i["id"]: i for i in r["items"]}
         assert (it["g1"]["cls"], it["i1"]["cls"], it["s1"]["cls"]) == ("råvaror", "index", "aktier")
         assert len(it["g1"]["spark"]) == 40 and it["g1"]["spark"][-1] > it["g1"]["spark"][0]
-        assert it["g1"]["signal"] == {"kind": "buy", "text": "KÖPLÄGE NU"} and it["i1"]["signal"]["kind"] == "watch" and it["s1"]["signal"]["kind"] == "none"
+        assert it["g1"]["signal"] == {"kind": "buy", "text": "KÖPLÄGE NU", "strategy": "Brytning över 20-dagarshögsta"} and it["i1"]["signal"]["kind"] == "watch" and it["s1"]["signal"]["kind"] == "none"
         # stor nyhet nära => köpsignal blir "vänta"
         events_cal._add(int(time.time() + 3600), "FOMC", "FOMC", "high", "federalreserve.gov", 1)
         scanner._CACHE.update(t=0, v=None)

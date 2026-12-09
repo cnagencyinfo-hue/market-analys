@@ -117,5 +117,33 @@ def check_hot(md) -> int:
     return n
 
 
+def check_strategy_signals(md) -> int:
+    """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, stop och mål (dedupe per stapel). Inga belopp."""
+    from . import db, events_cal, risk, strategies
+    n = 0
+    t = strategies.table()
+    if not t:
+        return 0
+    prof = risk.profile()
+    if events_cal.blackout(prof):
+        return 0
+    sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")
+    for aid, pk in t["per_asset"].items():
+        if not pk.get("validated"):
+            continue
+        sf = strategies.signal_for(aid)
+        if not (sf and sf.get("fires")):
+            continue
+        lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
+        L = lp["recommended"] if lp["recommended"] > 1 else 1
+        row = next(r for r in lp["rows"] if r["lev"] == L)
+        prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (ingen hävstång)"
+        msg = (f"🟢 KÖP NU: {pk['name']} – strategi: {sf['name']}. Produkt: {prod}. Köp runt {sv(sf['entry'])}, stop {sv(sf['stop'])} (−{row['loss_at_stop_pct']:.0f} % i produkten), "
+               f"mål {sv(sf['target'])} (+{row['gain_t1_pct']:.0f} %), håll max {sf['hold']} dagar. Ej bevisad fördel – risk inte mer än du har råd att förlora.")
+        if db.event("buy_signal", msg, "high", asset_id=aid, dedupe=f"strat:{aid}:{sf['bar_ts']}"):
+            n += 1
+    return n
+
+
 def run_all(md) -> dict:
-    return {"filled": check_pending(md), "position_events": check_positions(md), "watch_events": check_watched(md), "fast": check_fast_moves(md), "hot": check_hot(md)}
+    return {"filled": check_pending(md), "position_events": check_positions(md), "watch_events": check_watched(md), "fast": check_fast_moves(md), "hot": check_hot(md), "strategy": check_strategy_signals(md)}

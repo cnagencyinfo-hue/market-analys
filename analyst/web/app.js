@@ -16,7 +16,7 @@ const S = {
   rightTab: 'props', detailTab: 'analysis', reqSeq: 0, sel: null,
 };
 S.view = localStorage.getItem('cc.view') || 'heat'; S.q = ''; S.scan = null;
-S.cls = localStorage.getItem('cc.cls') || 'all'; S.inactive = localStorage.getItem('cc.inactive') === '1'; S.goal = Number(localStorage.getItem('cc.goal')) || 0; S.lev = {};
+S.cls = localStorage.getItem('cc.cls') || 'all'; S.inactive = localStorage.getItem('cc.inactive') === '1'; S.closed = localStorage.getItem('cc.closed') === '1'; S.goal = Number(localStorage.getItem('cc.goal')) || 0; S.lev = {};
 const CACHE = {};   // senaste analys + staplar per tillgång: byte mellan tillgångar visas direkt, uppdateras i bakgrunden
 const G = { chart: null, candle: null, vol: null, lines: new Map(), series: [], zones: [], lastBarTime: null, futureTimes: [], cone: null, hi: null };
 
@@ -260,7 +260,7 @@ function bindSummary(a) {
   const act = n => document.querySelector(`.actbar [data-act=${n}]`);
   if (act('watch')) act('watch').onclick = async () => { try { await api(`/api/proposals/${a.proposal.id}/action`, { method: 'POST', body: { action: 'watch' } }); toast('Bevakning på – systemet varnar när något händer.'); loadAnalysis(true); renderRight(); } catch (e) { alert(e.message); } };
   if (act('paper')) act('paper').onclick = () => paperModal(a.proposal);
-  if (act('ask')) act('ask').onclick = () => { $('#chatInput').value = 'Förklara det jag ser'; $('#chatForm').requestSubmit(); };
+  if (act('ask')) act('ask').onclick = () => { localStorage.setItem('cc.chatopen', '1'); applyChat(); $('#chatInput').value = 'Förklara det jag ser'; $('#chatForm').requestSubmit(); };
   if (act('next')) act('next').onclick = () => { const t = (S.scan?.items || []).find(i => i.tier === 'hot' && i.id !== S.assetId); if (t) selectAsset(t.id); else toast('Inget annat sticker ut just nu.'); };
 }
 S.stake = Number(localStorage.getItem('cc.stake')) || 10000;
@@ -292,7 +292,7 @@ async function loadTradeCard(a) {
       <li><b>Stop-loss:</b> sälj om ${esc(nm)} faller till <b class="dn">${fmt(p.stop)}</b> (produkten ≈ <span class="dn">−${fmt(p.stop_product_pct, 0)} %</span> = <b class="dn">−${fmt(p.loss_kr, 0)} kr</b>). Lägg stop direkt, flytta aldrig nedåt.</li>
       <li><b>Mål:</b> ta hem vinst vid <b class="up">${fmt(p.t1)}</b> (produkten ≈ <span class="up">+${fmt(p.t1_product_pct, 0)} %</span> = <b class="up">+${fmt(p.gain_kr, 0)} kr</b>).</li>
       <li><b>Håll max</b> ${hz} handelsdagar – händer inget, sälj ändå (hävstångsprodukter tappar värde över tid).</li>
-      <li><b>Strategi:</b> ${esc(p.strategy)} – ${esc(p.strategy_text)}</li>
+      <li><b>Strategi:</b> ${p.strategy_fires ? '🟢 ' : ''}<b>${esc(p.strategy)}</b> – ${esc(p.strategy_text)}${p.strategy_evidence ? `<div class="small mut" style="margin-top:3px">${esc(p.strategy_evidence)}</div>` : ''}</li>
     </ol>
     ${!p.ok_rules ? `<div class="warnbox">x${p.lev} bryter mot dina egna risk­regler: ${esc((p.reasons || []).join('; '))}</div>` : ''}
     <div class="tc-row goalrow"><span class="lbl">Jag vill tjäna</span>${[1000, 2000, 3000].map(v => `<button class="levbtn gl ${v === goal ? 'on' : ''}" data-g="${v}">${fmt(v, 0)} kr</button>`).join('')}<input id="goalIn" type="number" placeholder="annat belopp" value="${goal && ![1000, 2000, 3000].includes(goal) ? goal : ''}"><button class="levbtn gl ${!goal ? 'on' : ''}" data-g="0">av</button></div>
@@ -390,7 +390,7 @@ async function renderHome() {
   el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   $('#hGuide').onclick = openGuide;
   $('#hLearn').onclick = () => { S.rightTab = 'learn'; renderRight(); toast('Lektionerna finns i högerspalten'); };
-  $('#hAsk').onclick = () => { $('#chatInput').focus(); };
+  $('#hAsk').onclick = () => { localStorage.setItem('cc.chatopen', '1'); applyChat(); };
 }
 const LESSONS = [
   ['📈 Så läser du ett diagram', `<p>Varje <b>stapel</b> är en dag. Grön = priset steg, röd = priset föll. Streckerna upp och ner visar dagens högsta och lägsta pris.</p><p><b>Stöd</b> är en nivå där priset ofta vänt uppåt förut (ett golv). <b>Motstånd</b> är där det ofta vänt nedåt (ett tak). Ju fler gånger en nivå hållit, desto starkare.</p><p>Staplarna längst ned är <b>volym</b> – hur mycket som handlades. Hög volym vid en stor rörelse betyder att många brydde sig.</p>`, 'Förklara det jag ser'],
@@ -478,19 +478,22 @@ function assetRow(i, big) {
 function renderHeat() {
   const live = Object.fromEntries((S.overview?.assets || []).map(a => [a.id, a]));
   const all = S.scan.items.map(i => ({ ...i, ...(live[i.id] ? { price: live[i.id].price, change_pct: live[i.id].change_pct } : {}) }));
-  const items = all.filter(i => S.cls === 'all' || i.cls === S.cls);
+  const online = i => i.market_open === true;
+  const items = all.filter(i => (S.cls === 'all' || i.cls === S.cls) && (S.closed || online(i)));
   const buy = items.filter(i => i.signal && i.signal.kind === 'buy'), watch = items.filter(i => i.signal && ['watch', 'blocked'].includes(i.signal.kind));
   const used = new Set([...buy, ...watch].map(i => i.id));
   const hot = items.filter(i => i.tier === 'hot' && !used.has(i.id)); hot.forEach(i => used.add(i.id));
   const rest = items.filter(i => !used.has(i.id)), pend = items.filter(i => i.tier === 'pending').length;
-  const cnt = c => all.filter(i => (c === 'all' || i.cls === c) && isActive(i)).length;
+  const nClosed = all.filter(i => (S.cls === 'all' || i.cls === S.cls) && !online(i)).length;
+  const cnt = c => all.filter(i => (c === 'all' || i.cls === c) && online(i) && isActive(i)).length;
   document.querySelectorAll('#clsSeg button').forEach(b => { b.classList.toggle('on', b.dataset.c === S.cls); const c = b.dataset.c, base = c === 'all' ? 'Alla' : c[0].toUpperCase() + c.slice(1); b.textContent = `${base} ${cnt(c)}`; });
-  const empty = '<div class="mut small" style="padding:6px 12px 10px">Inget just nu – att vänta är också ett beslut.</div>';
+  const empty = '<div class="mut small" style="padding:6px 12px 10px">Inget köpläge just nu – att vänta är också ett beslut.</div>';
   $('#assetList').innerHTML =
     `<div class="hsec buyh"><span>🟢 Köpläge nu (${buy.length})</span><span class="why term" data-tip="${esc(S.scan.explain)}">ⓘ</span></div>` + (buy.map(i => assetRow(i, true)).join('') || empty) +
     (watch.length ? `<div class="hsec"><span>👀 Bevaka (${watch.length})</span></div>` + watch.map(i => assetRow(i, true)).join('') : '') +
     (hot.length ? `<div class="hsec"><span>🔥 Rör sig (${hot.length})</span></div>` + hot.map(i => assetRow(i, true)).join('') : '') +
-    (S.inactive ? `<div class="hsec"><span>Inaktiva (${rest.length})${pend ? ` · ${pend} analyseras…` : ''}</span></div>` + rest.map(i => assetRow(i, false)).join('') : `<div class="inact-note">${rest.length} inaktiva tillgångar dolda${pend ? ` · ${pend} analyseras…` : ''}</div>`);
+    (S.inactive ? `<div class="hsec"><span>Inaktiva (${rest.length})${pend ? ` · ${pend} analyseras…` : ''}</span></div>` + rest.map(i => assetRow(i, false)).join('') : `<div class="inact-note">${rest.length} inaktiva dolda${pend ? ` · ${pend} analyseras…` : ''}</div>`) +
+    (!S.closed && nClosed ? `<div class="inact-note">${nClosed} stängda marknader dolda – de dyker upp igen när de öppnar.</div>` : '');
   bindAssetClicks();
 }
 function renderGroups() {
@@ -678,7 +681,8 @@ async function renderEvents(el) {
       <ol class="steps"><li>Installera appen <b>ntfy</b> (gratis, iPhone/Android).</li><li>Tryck <b>Skapa min kanal</b> nedan.</li><li>I ntfy: tryck + och skriv in kanalnamnet som visas.</li></ol>
       <div class="row"><button class="btn" id="ntGen">Skapa min kanal</button></div></div>`;
   const sub = nt.topic ? `<div class="small" style="margin-top:6px">I ntfy-appen: prenumerera på <code>${esc(nt.topic)}</code> (server ${esc(nt.server.replace('https://', ''))}). Håll namnet hemligt – den som känner till det kan läsa dina notiser.</div>` : '';
-  el.innerHTML = setup + sub + `<div class="row" style="margin:10px 0 8px"><button class="btn sec small" id="ack">Markera som lästa</button></div>` + (ev.length ? ev.map(e => `<div class="hint ${e.severity}"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}</span><br>${esc(e.message)}</div>`).join('') : '<div class="mut">Inga händelser ännu.</div>');
+  const host = nt.public ? `<div class="warnbox">⚠ <b>Så här får du notiser på riktigt (Render):</b><br>1) Gratis Render sover efter 15 min utan besök – då skickas inga notiser. Lägg en gratis pingtjänst (t.ex. UptimeRobot) som öppnar <code>${esc(location.origin)}/healthz</code> var 5:e minut.<br>2) Appen glömmer inställningar vid ny version. ${nt.env_topic ? 'Kanalnamnet ligger redan som NTFY_TOPIC i Render ✓' : (nt.topic ? `Lägg kanalnamnet <code>${esc(nt.topic)}</code> i Render → Environment som <b>NTFY_TOPIC</b>.` : 'Skapa kanalen och lägg den sedan i Render → Environment som <b>NTFY_TOPIC</b>.')}</div>` : '';
+  el.innerHTML = setup + sub + host + `<div class="row" style="margin:10px 0 8px"><button class="btn sec small" id="ack">Markera som lästa</button></div>` + (ev.length ? ev.map(e => `<div class="hint ${e.severity}"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}</span><br>${esc(e.message)}</div>`).join('') : '<div class="mut">Inga händelser ännu.</div>');
   $('#ack').onclick = async () => { await api('/api/events/ack', { method: 'POST' }); pollOverview(); renderRight(); };
   const g = $('#ntGen'); if (g) g.onclick = async () => { if (on && !confirm('Byta kanalnamn? Du måste prenumerera på det nya i ntfy-appen.')) return; await api('/api/notify/generate', { method: 'POST' }); renderRight(); };
   const t = $('#ntTest'); if (t) t.onclick = async () => { try { await api('/api/notify/test', { method: 'POST' }); toast('Testnotis skickad – kolla mobilen.'); } catch (e) { toast(e.message); } };
@@ -860,7 +864,7 @@ function addMsg(role, text, meta, refs) {
   if (refs && refs.length) highlight(refs);
 }
 $('#chatForm').onsubmit = async e => {
-  e.preventDefault(); const q = $('#chatInput').value.trim(); if (!q) return; $('#chatInput').value = '';
+  e.preventDefault(); const q = $('#chatInput').value.trim(); if (!q) return; $('#chatInput').value = ''; if (!$('#chatPanel').classList.contains('open')) { localStorage.setItem('cc.chatopen', '1'); applyChat(); }
   addMsg('user', q);
   try { const r = await api('/api/chat', { method: 'POST', body: { question: q, asset_id: S.assetId } }); addMsg('ai', r.text, r.note, r.refs); }
   catch (er) { addMsg('ai', 'Fel: ' + er.message); }
@@ -877,17 +881,20 @@ $('#assetSearch').oninput = e => { S.q = e.target.value.trim(); renderAssets(); 
 document.querySelectorAll('#viewSeg button').forEach(b => { b.classList.toggle('on', b.dataset.v === S.view); b.onclick = () => { S.view = b.dataset.v; localStorage.setItem('cc.view', S.view); document.querySelectorAll('#viewSeg button').forEach(x => x.classList.toggle('on', x === b)); renderAssets(); }; });
 
 document.querySelectorAll('#clsSeg button').forEach(b => b.onclick = () => { S.cls = b.dataset.c; localStorage.setItem('cc.cls', S.cls); renderAssets(); });
+$('#showClosed').checked = S.closed; $('#showClosed').onchange = e => { S.closed = e.target.checked; localStorage.setItem('cc.closed', S.closed ? '1' : '0'); renderAssets(); };
 $('#showInactive').checked = S.inactive; $('#showInactive').onchange = e => { S.inactive = e.target.checked; localStorage.setItem('cc.inactive', S.inactive ? '1' : '0'); renderAssets(); };
-/* AI-chatten: normal / stor / hopfälld – kom ihåg valet */
+/* AI-chatten: flytande knapp till höger – öppnas/stängs som en panel */
 function applyChat() {
-  const m = localStorage.getItem('cc.chat') || 'big', R = $('#right');
-  R.classList.toggle('chat-big', m === 'big'); R.classList.toggle('chat-wide', m === 'wide'); R.classList.toggle('chat-min', m === 'min');
-  $('#chatMin').textContent = m === 'min' ? '▴' : '▾'; $('#chatBig').textContent = m === 'wide' ? '⤡' : '⤢';
-  document.documentElement.style.setProperty('--right-w', m === 'wide' ? '620px' : '420px');
+  const open = localStorage.getItem('cc.chatopen') === '1', wide = localStorage.getItem('cc.chatwide') === '1';
+  $('#chatPanel').classList.toggle('open', open); $('#chatPanel').classList.toggle('wide', wide); $('#chatFab').classList.toggle('hide', open);
+  $('#chatBig').textContent = wide ? '⤡' : '⤢';
+  if (open) setTimeout(() => { $('#chatLog').scrollTop = 1e9; $('#chatInput').focus(); }, 50);
 }
-$('#chatMin').onclick = () => { localStorage.setItem('cc.chat', (localStorage.getItem('cc.chat') || 'big') === 'min' ? 'big' : 'min'); applyChat(); };
-$('#chatBig').onclick = () => { localStorage.setItem('cc.chat', (localStorage.getItem('cc.chat') || 'big') === 'wide' ? 'big' : 'wide'); applyChat(); window.dispatchEvent(new Event('resize')); };
-$('.chat-head').ondblclick = $('#chatMin').onclick; applyChat();
+$('#chatFab').onclick = () => { localStorage.setItem('cc.chatopen', '1'); applyChat(); };
+$('#chatMin').onclick = () => { localStorage.setItem('cc.chatopen', '0'); applyChat(); };
+$('#chatBig').onclick = () => { localStorage.setItem('cc.chatwide', localStorage.getItem('cc.chatwide') === '1' ? '0' : '1'); applyChat(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#chatPanel').classList.contains('open') && document.activeElement === $('#chatInput')) $('#chatMin').onclick(); });
+applyChat();
 $('#helpBtn').onclick = openGuide;
 $('#homeBtn').onclick = () => { showHome(true); renderHome(); };
 $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.getItem('cc.mode') || 'simple') === 'simple' ? 'adv' : 'simple'); applyMode(); renderRight(); renderDetail(); };

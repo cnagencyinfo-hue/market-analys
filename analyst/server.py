@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 import threading
 
-from . import chat, config, history, lab, playbook, scanner, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from . import chat, config, history, lab, playbook, scanner, strategies, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
 from .marketdata import HEALTH, TF, MarketData
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -528,29 +528,43 @@ STRATEGY_TEXT = {"Utbrott": "Köp när priset stänger över motståndet. Stop s
 
 @app.get("/api/asset/{aid}/playbook")
 def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: float | None = None):
-    """Konkret plan i produktens termer + vad liknande affärer historiskt gett (spelboken)."""
+    """Konkret plan i produktens termer + vad liknande affärer historiskt gett (spelboken). Tillgångens egen strategi går före motorns plan."""
     a = md and engine.stored(md, aid)
     if not a or not a.get("ok"):
         raise HTTPException(400, "ingen analys än")
     a = engine.enrich(a)
-    lp = a.get("leverage_plan")
-    if not lp or a.get("new_blocked"):
+    sf = strategies.signal_for(aid)
+    sfire = bool(sf and sf.get("fires"))
+    prof = risk.profile()
+    if sfire:
+        pl = strategies.plan_of(sf)
+        lp = risk.product_table(aid, pl, sf["atr"], sf["hold"], prof)
+        atr, hold, e = sf["atr"], sf["hold"], sf["entry"]
+        blocked = bool(a.get("new_blocked"))
+    else:
+        lp = a.get("leverage_plan")
+        blocked = bool(a.get("new_blocked"))
+        if not lp:
+            raise HTTPException(400, "ingen aktiv plan just nu")
+        pl, atr = a["plan"], a["atr"]
+        hold, e = pl.get("horizon_bars", 10), pl["entries"][0]["price"]
+    if blocked:
         raise HTTPException(400, "ingen aktiv plan just nu")
     L = lev or (lp["recommended"] if lp["recommended"] > 1 else 1)
     row = next((r for r in lp["rows"] if r["lev"] == L), None)
     if not row:
         raise HTTPException(400, "okänd hävstång")
-    pl, atr = a["plan"], a["atr"]
-    e = pl["entries"][0]["price"]
     grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
     cls, regime = playbook.asset_class(grp), ("upptrend" if a.get("uptrend") else "alla")
     pbk = playbook.latest()
-    hold = pl.get("horizon_bars", 10)
     plan_stat = playbook.lookup(pbk, cls, regime, L, (e - pl["stop"]) / atr, (pl["t1"] - e) / atr, hold)
+    pk = strategies.for_asset(aid)
+    strat_name = sf["name"] if sf else (a.get("strategy") or "Övrigt")
+    strat_text = (sf["rule"] if sf else STRATEGY_TEXT.get(a.get("strategy") or "Övrigt", STRATEGY_TEXT["Övrigt"]))
     out = {"asset_id": aid, "lev": L, "recommended": lp["recommended"], "stake": stake, "entry": e, "stop": pl["stop"], "t1": pl["t1"], "t2": pl["t2"], "hold_days": hold,
-           "stop_product_pct": row["loss_at_stop_pct"], "t1_product_pct": row["gain_t1_pct"], "ok_rules": row["ok"], "reasons": row["reasons"],
+           "stop_product_pct": row["loss_at_stop_pct"], "t1_product_pct": row["gain_t1_pct"], "ok_rules": row["ok"], "reasons": row["reasons"], "levs": lp["rows"],
            "loss_kr": stake * row["loss_at_stop_pct"] / 100, "gain_kr": stake * row["gain_t1_pct"] / 100,
-           "strategy": a.get("strategy") or "Övrigt", "strategy_text": STRATEGY_TEXT.get(a.get("strategy") or "Övrigt", STRATEGY_TEXT["Övrigt"]),
+           "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "strategy_evidence": strategies.evidence_text(pk) if (pk and sfire) else None,
            "history": plan_stat, "cls": cls, "regime": regime, "playbook_available": bool(pbk)}
     if goal and goal > 0:
         need_prod = goal / stake * 100                              # % som krävs i produkten
@@ -559,6 +573,14 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
                        "vs_plan_t1": need_und / max(1e-9, abs(pl["t1"] / e - 1) * 100),
                        "history": playbook.lookup(pbk, cls, regime, L, (e - pl["stop"]) / atr, (e * need_und / 100) / atr, hold)}
     return out
+
+
+@app.get("/api/strategies")
+def get_strategies():
+    t = strategies.table()
+    if not t:
+        return {"ok": False}
+    return {"ok": True, **{k: t[k] for k in ("ts", "assets", "validated", "trades", "strategies", "selection_test", "by_strategy", "note")}}
 
 
 @app.get("/api/playbook")
@@ -633,7 +655,7 @@ def add_journal(body: dict):
 # ------------------------------------------------------------------- notiser
 @app.get("/api/notify")
 def notify_status():
-    return {"channels": notify.channels(), "topic": notify.ntfy_topic(), "server": config.env("NTFY_SERVER", "https://ntfy.sh"), "recent": db.q("SELECT * FROM notify_log ORDER BY id DESC LIMIT 10"),
+    return {"channels": notify.channels(), "public": config.is_public(), "env_topic": bool(os.environ.get("NTFY_TOPIC")), "topic": notify.ntfy_topic(), "server": config.env("NTFY_SERVER", "https://ntfy.sh"), "recent": db.q("SELECT * FROM notify_log ORDER BY id DESC LIMIT 10"),
             "help": "Sätt NTFY_TOPIC (slumpad, hemlig) och/eller TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID i .env och starta om."}
 
 
