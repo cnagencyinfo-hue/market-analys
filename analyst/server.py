@@ -584,6 +584,12 @@ def get_forward():
     return r
 
 
+@app.get("/api/history")
+def get_history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 5):
+    """Historik: uppspelade köplägen med vinster/förluster i kronor (in-sample, se note)."""
+    return forward.history(days, lev, max(100.0, stake), max(1, min(int(max_open), 50)))
+
+
 @app.get("/api/strategies")
 def get_strategies():
     t = strategies.table()

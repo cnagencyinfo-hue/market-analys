@@ -64,7 +64,7 @@ def _simulate(a: dict, e: int, stop_atr: float, tgt_atr: float, hold: int, cfg: 
     for L in LEVS:
         rets[L] = float(playbook.product_returns({"c": s["c"], "ts": s["ts"]}, cs[L], L, np.array([0]), np.array([kx]), np.array([px]), cfg)[0])
     nxt = float(o[e + 1]) if e + 1 < n else None
-    return {"state": state, "reason": reason, "bars": kx, "exit_px": float(px), "ret": rets, "stop": float(stop), "target": float(tgt),
+    return {"state": state, "reason": reason, "bars": kx, "exit_ts": int(a["ts"][e + kx]), "exit_px": float(px), "ret": rets, "stop": float(stop), "target": float(tgt),
             "next_open_slip": (float(nxt / c[e] - 1) if nxt else None)}
 
 
@@ -165,3 +165,64 @@ def report() -> dict:
         notes.append(f"Bara {tot['5']['closed']} avslutade affärer – för få för slutsatser (minst ca 30 behövs, och helst fler veckor).")
     return {"window": w, "trades": ts, "total": tot, "by_class": by_cls, "by_strategy": by_strat, "vs_backtest": vs, "notes": notes, "known_issues": KNOWN_ISSUES,
             "by_weekday": {str(d): sum(1 for x in ts if x["weekday"] == d) for d in range(5)}}
+
+
+_HCACHE: dict = {}
+
+
+def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 5) -> dict:
+    """Uppspelad historik: alla köplägen de senaste `days` dagarna med vinster/förluster i kronor.
+    Du kan inte ta 47 affärer samtidigt – därför tas högst `max_open` öppna åt gången (först till kvarn). OBS: strategierna valdes på den här datan
+    (in-sample) – detta visar hur systemet beter sig, inte vad som kommer hända."""
+    lev = min(LEVS, key=lambda x: abs(x - lev))
+    days = int(max(7, min(days, 3650)))
+    key = (days, int(time.time() // 600))
+    if key not in _HCACHE:
+        _HCACHE.clear()
+        now = int(time.time())
+        _HCACHE[key] = trades(now - days * 86400)
+    allt = [x for x in _HCACHE[key] if x["state"] in ("stängd", "öppen")]
+    taken, skipped, openx = [], 0, []
+    for x in allt:                                                       # kapitalbegränsning: högst max_open samtidiga
+        openx = [e for e in openx if e > x["signal_ts"]]
+        if len(openx) >= max_open:
+            skipped += 1
+            continue
+        openx.append(x.get("exit_ts") or (x["signal_ts"] + 10 * 86400))
+        taken.append(x)
+    closed = [x for x in taken if x["state"] == "stängd"]
+    pnl = lambda x: stake * x["ret"][lev]
+    curve, cum, peak, mdd = [], 0.0, 0.0, 0.0
+    for x in sorted(closed, key=lambda x: x["exit_ts"]):
+        cum += pnl(x)
+        peak = max(peak, cum)
+        mdd = min(mdd, cum - peak)
+        curve.append({"ts": x["exit_ts"], "cum": cum})
+    wins, losses = [pnl(x) for x in closed if pnl(x) > 0], [pnl(x) for x in closed if pnl(x) <= 0]
+    months: dict = {}
+    for x in closed:
+        m = datetime.fromtimestamp(x["exit_ts"], timezone.utc).strftime("%Y-%m")
+        d = months.setdefault(m, {"month": m, "n": 0, "wins": 0, "pnl": 0.0})
+        d["n"] += 1
+        d["wins"] += pnl(x) > 0
+        d["pnl"] += pnl(x)
+    def grp(keyf):
+        out = {}
+        for x in closed:
+            d = out.setdefault(keyf(x), {"n": 0, "wins": 0, "pnl": 0.0})
+            d["n"] += 1
+            d["wins"] += pnl(x) > 0
+            d["pnl"] += pnl(x)
+        return out
+    return {"days": days, "lev": lev, "stake": stake, "max_open": max_open, "in_sample": True,
+            "note": "Uppspelning av vad systemets signaler hade gett – strategierna valdes på just den här historiken, så det är en bild av beteendet, inte ett löfte. "
+                    f"Högst {max_open} affärer öppna samtidigt; {skipped} signaler hoppades över.",
+            "kpi": {"trades": len(closed), "open": sum(1 for x in taken if x["state"] == "öppen"), "skipped": skipped, "pnl": float(sum(wins) + sum(losses)),
+                    "win_rate": float(len(wins) / len(closed)) if closed else None, "avg_win": float(np.mean(wins)) if wins else None, "avg_loss": float(np.mean(losses)) if losses else None,
+                    "profit_factor": float(sum(wins) / -sum(losses)) if losses and sum(losses) < 0 else None, "max_drawdown": float(mdd),
+                    "best": float(max(wins)) if wins else None, "worst": float(min(losses)) if losses else None,
+                    "stops": sum(1 for x in closed if x["reason"].startswith("stop")), "targets": sum(1 for x in closed if x["reason"].startswith("mål")), "timeouts": sum(1 for x in closed if x["reason"] == "tid")},
+            "curve": curve, "months": [months[m] for m in sorted(months)],
+            "by_class": grp(lambda x: x["cls"]), "by_strategy": grp(lambda x: x["strategy_name"]),
+            "trades": [{"name": x["name"], "cls": x["cls"], "strategy_name": x["strategy_name"], "signal_ts": x["signal_ts"], "exit_ts": x.get("exit_ts"), "state": x["state"], "reason": x["reason"],
+                        "bars": x["bars"], "entry": x["entry"], "exit_px": x.get("exit_px"), "pnl": pnl(x), "ret": x["ret"][lev]} for x in taken[::-1][:300]]}

@@ -89,3 +89,7 @@ Stop = under närmaste stöd (1–3 ATR), mål = motståndsnivå eller ATR-baser
 ## Begränsningar
 Dagsdata; ingen intradag. Backtesten är liten och in-sample – den visar inte framtida avkastning.
 Ingen hänsyn till gap över stop, skatt, valuta eller korrelation mellan förslag. Ej finansiell rådgivning.
+
+## 📊 Historik
+
+Knappen **📊 Historik** i huvudmenyn spelar upp systemets köplägen bakåt (3 mån / 1 år / 3 år) och visar vinster och förluster i kronor: resultat, vinstandel, vinstfaktor, största nedgång, ackumulerad kurva, per månad, per inriktning/strategi och senaste affärer. Du väljer hävstång, insats per affär och max samtidiga affärer. Endpoint: `/api/history`. **Observera:** strategierna är valda på samma historik (in-sample) – siffrorna visar hur systemet beter sig, inte vad du kan förvänta dig framåt. Det ärliga facit är fliken Framåttest.

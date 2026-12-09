@@ -370,7 +370,8 @@ function showWelcome() {
 
 
 /* ------------------------------------------------------ Hem (Idag) & Lär dig */
-function showHome(on) { S.home = on; $('#center').classList.toggle('homeon', on); $('#home').style.display = on ? '' : 'none'; $('#homeBtn').classList.toggle('ok', on); if (!on) window.dispatchEvent(new Event('resize')); }
+S.page = 'home';
+function showHome(on) { S.home = on; $('#center').classList.toggle('homeon', on); $('#home').style.display = on ? '' : 'none'; $('#homeBtn').classList.toggle('ok', on && S.page==='home'); $('#histBtn').classList.toggle('ok', on && S.page==='hist'); if (!on) window.dispatchEvent(new Event('resize')); }
 async function renderHome() {
   const el = $('#home');
   let t; try { t = await api('/api/today'); } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
@@ -392,6 +393,43 @@ async function renderHome() {
   $('#hGuide').onclick = openGuide;
   $('#hLearn').onclick = () => { S.rightTab = 'learn'; renderRight(); toast('Lektionerna finns i högerspalten'); };
   $('#hAsk').onclick = () => { localStorage.setItem('cc.chatopen', '1'); applyChat(); };
+}
+
+/* ------------------------------------------------------------ Historik: vinster/förluster i kronor */
+S.h = { days: Number(localStorage.getItem('cc.h.days')) || 365, lev: Number(localStorage.getItem('cc.h.lev')) || 5, stake: Number(localStorage.getItem('cc.h.stake')) || 5000, max_open: Number(localStorage.getItem('cc.h.mo')) || 5 };
+const kr = x => x == null ? '–' : (x >= 0 ? '+' : '−') + fmt(Math.abs(x), 0) + ' kr';
+function equitySvg(curve) {
+  if (!curve.length) return '<div class="mut small" style="padding:20px">Inga avslutade affärer i perioden.</div>';
+  const W = 760, H = 190, P = 8, xs = curve.map(c => c.ts), ys = [0, ...curve.map(c => c.cum)], x0 = xs[0], x1 = xs[xs.length - 1] || x0 + 1;
+  const lo = Math.min(...ys), hi = Math.max(...ys), rg = (hi - lo) || 1, X = t => P + (t - x0) / ((x1 - x0) || 1) * (W - 2 * P), Y = v => H - P - (v - lo) / rg * (H - 2 * P);
+  const pts = curve.map(c => `${X(c.ts).toFixed(1)},${Y(c.cum).toFixed(1)}`), last = curve[curve.length - 1].cum, up = last >= 0, col = up ? '#2ecc8f' : '#ff5c6c';
+  return `<svg class="eq" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="eqg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    <line x1="0" x2="${W}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="#2b3b5a" stroke-dasharray="4 4"/>
+    <polygon points="${X(x0).toFixed(1)},${Y(0).toFixed(1)} ${pts.join(' ')} ${X(x1).toFixed(1)},${Y(0).toFixed(1)}" fill="url(#eqg)"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"/></svg>
+    <div class="eqlab"><span>${new Date(x0 * 1000).toLocaleDateString('sv-SE')}</span><span class="${up ? 'up' : 'dn'}"><b>${kr(last)}</b></span><span>${new Date(x1 * 1000).toLocaleDateString('sv-SE')}</span></div>`;
+}
+async function renderHistory() {
+  const el = $('#home'), H = S.h;
+  el.innerHTML = '<h2>📊 Historik</h2><div class="skel"></div><div class="skel"></div>';
+  let r; try { r = await api(`/api/history?days=${H.days}&lev=${H.lev}&stake=${H.stake}&max_open=${H.max_open}`); } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  if (S.page !== 'hist') return;
+  const k = r.kpi, seg = (key, opts, fmtf) => `<div class="seg small">${opts.map(o => `<button data-hk="${key}" data-v="${o}" class="${H[key] === o ? 'on' : ''}">${fmtf(o)}</button>`).join('')}</div>`;
+  const clsN = { index: 'Index', aktier: 'Aktier', 'råvaror': 'Råvaror' };
+  const kpi = (lab, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="kl">${lab}</div><div class="kv2">${val}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
+  const tab = (obj, nm) => Object.entries(obj).sort((a, b) => b[1].pnl - a[1].pnl).map(([n, v]) => `<tr><td>${esc(nm[n] || n)}</td><td class="r">${v.n}</td><td class="r">${fmt(v.wins / v.n * 100, 0)} %</td><td class="r ${v.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(v.pnl)}</b></td></tr>`).join('');
+  const maxm = Math.max(1, ...r.months.map(m => Math.abs(m.pnl)));
+  el.innerHTML = `<div class="hist-head"><div><h2>📊 Historik</h2><div class="sub">Vad systemets köplägen hade gett – vinster och förluster i kronor.</div></div>
+    <div class="hist-ctl"><label>Period</label>${seg('days', [90, 365, 1095], v => v === 90 ? '3 mån' : v === 365 ? '1 år' : '3 år')}<label>Hävstång</label>${seg('lev', [1, 3, 5, 10], v => 'x' + v)}<label>Insats/affär</label>${seg('stake', [1000, 5000, 10000], v => fmt(v, 0))}<label>Max samtidiga</label>${seg('max_open', [1, 3, 5, 10], v => v)}</div></div>
+    <div class="warnbox">⚠ ${esc(r.note)}</div>
+    <div class="kpis">${kpi('Resultat', kr(k.pnl), k.pnl >= 0 ? 'good' : 'bad', `${k.trades} avslutade affärer${k.open ? ' · ' + k.open + ' öppen' : ''}`)}${kpi('Vinstandel', k.win_rate == null ? '–' : fmt(k.win_rate * 100, 0) + ' %', '', `${k.stops} stop · ${k.targets} mål · ${k.timeouts} tid`)}${kpi('Snitt vinst / förlust', `<span class="up">${kr(k.avg_win)}</span><br><span class="dn">${kr(k.avg_loss)}</span>`, 'two')}${kpi('Vinstfaktor', k.profit_factor == null ? '–' : fmt(k.profit_factor, 2), '', 'vinster ÷ förluster')}${kpi('Största nedgång', kr(k.max_drawdown), 'bad', `sämsta affär ${kr(k.worst)}`)}</div>
+    <div class="panel"><div class="ptitle">Ackumulerat resultat</div>${equitySvg(r.curve)}</div>
+    <div class="panel"><div class="ptitle">Per månad</div><div class="months">${r.months.map(m => `<div class="mcol" title="${esc(m.month)}: ${kr(m.pnl)} (${m.n} affärer)"><div class="mbar ${m.pnl >= 0 ? 'up' : 'dn'}" style="height:${Math.max(3, Math.abs(m.pnl) / maxm * 70)}px"></div><div class="ml">${esc(m.month.slice(2))}</div></div>`).join('') || '<div class="mut small">–</div>'}</div></div>
+    <div class="two-col"><div class="panel"><div class="ptitle">Inriktning</div><table><tr><th></th><th class="r">Affärer</th><th class="r">Vinst</th><th class="r">Resultat</th></tr>${tab(r.by_class, clsN)}</table></div>
+    <div class="panel"><div class="ptitle">Strategi</div><table><tr><th></th><th class="r">Affärer</th><th class="r">Vinst</th><th class="r">Resultat</th></tr>${tab(r.by_strategy, {})}</table></div></div>
+    <div class="panel"><div class="ptitle">Senaste affärer</div><table><tr><th>Datum</th><th>Marknad</th><th>Utfall</th><th class="r">Resultat</th></tr>${r.trades.slice(0, 40).map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">${esc(x.strategy_name)}</div></td><td>${esc(x.reason)}${x.bars ? ' · ' + x.bars + ' d' : ''}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b><div class="mut small">${pct(x.ret * 100)}</div></td></tr>`).join('')}</table></div>
+    <div class="safety">Förra utfallet är ingen prognos. Strategierna är valda på denna historik och har ingen bevisad fördel mot slump totalt sett. Följ utvecklingen i fliken Framåttest.</div>`;
+  el.querySelectorAll('[data-hk]').forEach(b => b.onclick = () => { const key = b.dataset.hk; H[key] = Number(b.dataset.v); localStorage.setItem('cc.h.' + (key === 'max_open' ? 'mo' : key), H[key]); renderHistory(); });
 }
 const LESSONS = [
   ['📈 Så läser du ett diagram', `<p>Varje <b>stapel</b> är en dag. Grön = priset steg, röd = priset föll. Streckerna upp och ner visar dagens högsta och lägsta pris.</p><p><b>Stöd</b> är en nivå där priset ofta vänt uppåt förut (ett golv). <b>Motstånd</b> är där det ofta vänt nedåt (ett tak). Ju fler gånger en nivå hållit, desto starkare.</p><p>Staplarna längst ned är <b>volym</b> – hur mycket som handlades. Hög volym vid en stor rörelse betyder att många brydde sig.</p>`, 'Förklara det jag ser'],
@@ -914,7 +952,8 @@ $('#chatBig').onclick = () => { localStorage.setItem('cc.chatwide', localStorage
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#chatPanel').classList.contains('open') && document.activeElement === $('#chatInput')) $('#chatMin').onclick(); });
 applyChat();
 $('#helpBtn').onclick = openGuide;
-$('#homeBtn').onclick = () => { showHome(true); renderHome(); };
+$('#homeBtn').onclick = () => { S.page = 'home'; showHome(true); renderHome(); };
+$('#histBtn').onclick = () => { S.page = 'hist'; showHome(true); renderHistory(); };
 $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.getItem('cc.mode') || 'simple') === 'simple' ? 'adv' : 'simple'); applyMode(); renderRight(); renderDetail(); };
 
 (async function boot() {
@@ -926,7 +965,7 @@ $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.ge
     if (!hist.length) addMsg('ai', 'Hej! 👋 Fråga mig vad som helst om det du ser. Tryck på en fråga nedan eller skriv egen.'); } catch (e) { }
   if (S.assetId) { await loadBars(); await loadAnalysis(); }
   renderRight();
-  if (isSimple()) { showHome(true); renderHome(); setInterval(() => { if (S.home) renderHome(); }, 60000); }
+  if (isSimple()) { showHome(true); renderHome(); setInterval(() => { if (S.home && S.page === 'home') renderHome(); }, 60000); }
   pollScanner(); setInterval(pollOverview, 15000); setInterval(pollScanner, 30000);
   setInterval(() => { if (S.assetId) loadBars(false, true); }, 10000);
   setInterval(() => { if (S.assetId) loadAnalysis(); }, 60000);

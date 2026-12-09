@@ -90,3 +90,31 @@ def test_forward_endpoint(tmp_path, monkeypatch):
         c.cookies.set("cc_token", server.token())
         r = c.get("/api/forward", headers={"X-Requested-With": "cc"}).json()
         assert r["window"]["days"] == 21 and "known_issues" in r and "total" in r and isinstance(r["trades"], list)
+
+
+def _fake_trades(monkeypatch, items):
+    monkeypatch.setattr(forward, "trades", lambda since: items)
+    forward._HCACHE.clear()
+
+
+def _t(sig, ex, ret, state="stängd", reason="tid", cls="index"):
+    return {"name": "X", "cls": cls, "strategy_name": "s", "signal_ts": sig, "exit_ts": ex, "state": state,
+            "reason": reason, "bars": 3, "entry": 100, "exit_px": 100, "ret": {1: ret, 3: ret, 5: ret, 10: ret}}
+
+
+def test_history_pnl_cap_and_drawdown(monkeypatch):
+    import time
+    now = int(time.time()); d = 86400
+    items = [_t(now - 30 * d, now - 25 * d, 0.05), _t(now - 20 * d, now - 15 * d, -0.10),
+             _t(now - 19 * d, now - 10 * d, 0.02),   # överlappar föregående med max_open=1 -> hoppas över
+             _t(now - 9 * d, now - 5 * d, 0.01)]
+    _fake_trades(monkeypatch, items)
+    h = forward.history(365, 5, 1000, 1)
+    k = h["kpi"]
+    assert k["trades"] == 3 and k["skipped"] == 1
+    assert k["pnl"] == pytest.approx(1000 * (0.05 - 0.10 + 0.01))
+    assert k["max_drawdown"] <= -99 and h["in_sample"] is True
+    assert abs(h["curve"][-1]["cum"] - k["pnl"]) < 1e-6
+    assert sum(m["n"] for m in h["months"]) == 3
+    forward._HCACHE.clear()
+    assert forward.history(365, 5, 1000, 5)["kpi"]["trades"] == 4
