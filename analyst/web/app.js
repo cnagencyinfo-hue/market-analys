@@ -241,6 +241,14 @@ S.gl = null;
 async function loadGlossary() { try { S.gl = await api('/api/glossary'); } catch (e) { S.gl = { terms: {}, status: {} }; } }
 function term(label, key) { const t = S.gl && S.gl.terms && S.gl.terms[key]; return t ? `<span class="term" data-tip="${esc(t.text)}">${label}</span>` : label; }
 function plainStatus(s) { const x = S.gl && S.gl.status && S.gl.status[s]; return x ? `${x.head}. ${x.text}` : s; }
+const HIST = {};
+async function fillHistory(id) {
+  if (!$('#histCard')) return;
+  if (!HIST[id]) { try { HIST[id] = await api(`/api/asset/${id}/history`); } catch (e) { HIST[id] = { ok: false, error: e.message }; } }
+  const box = $('#histCard'); if (!box || id !== S.assetId) return;
+  const h = HIST[id];
+  box.innerHTML = h.ok ? `<details open><summary>📚 Vad historien visar <span class="mut small">(${h.years} år, ${h.from.slice(0, 4)}–${h.to.slice(0, 4)})</span></summary><ul class="hl">${h.facts.map(f => `<li><span>${f.icon}</span><span>${esc(f.text)}</span></li>`).join('')}</ul><div class="mut small">Historik är ingen garanti för framtiden.</div></details>` : `<div class="mut small">📚 Historik: ${esc(h.error || 'saknas')}</div>`;
+}
 function riskLevel(a) {
   const p = a.plan, e = p.entries[0].price, stop = Math.abs((p.stop / e - 1) * 100), atr = a.atr / a.close * 100;
   const lvl = stop <= 2.5 && atr <= 1.8 ? 'Låg' : stop <= 5 && atr <= 3.5 ? 'Medel' : 'Hög';
@@ -255,38 +263,41 @@ function bindSummary(a) {
   if (act('next')) act('next').onclick = () => { const t = (S.scan?.items || []).find(i => i.tier === 'hot' && i.id !== S.assetId); if (t) selectAsset(t.id); else toast('Inget annat sticker ut just nu.'); };
 }
 S.stake = Number(localStorage.getItem('cc.stake')) || 10000;
+function levTable(a) {
+  const L = a.leverage_plan; if (!L) return '';
+  const rows = L.rows.filter(r => [2, 3, 5, 10, 15].includes(r.lev));
+  return `<table class="levmini"><tr><th>${term('Hävstång', 'hävstång')}</th><th class="r">Förlust vid stop</th><th class="r">Vinst vid mål</th><th class="r">Dagssvängning</th><th>Dina regler</th></tr>${rows.map(r => `<tr class="${r.lev === L.recommended ? 'rec' : ''} ${r.ok ? '' : 'bad'}"><td><b>x${r.lev}</b>${r.lev === L.recommended ? ' ⭐' : ''}</td><td class="r dn">−${fmt(r.loss_at_stop_pct, 0)} %</td><td class="r up">+${fmt(r.gain_t1_pct, 0)} %</td><td class="r">±${fmt(r.daily_swing_pct, 0)} %</td><td>${r.ok ? '✓' : '✗ <span class="mut small">' + esc((r.reasons[0] || '').slice(0, 46)) + '</span>'}</td></tr>`).join('')}</table>
+    <div class="small mut">${L.recommended > 1 ? `⭐ x${L.recommended} är högsta nivån som passar dina regler.` : 'Ingen hävstång passar dina regler för den här planen – välj x1 (ingen hävstång) eller vänta.'} Historiskt har medianaffären med hävstång gått back – börja lågt.</div>`;
+}
 function plainSummary(a) {
   const st = (S.gl && S.gl.status && S.gl.status[a.status]) || { icon: '', head: a.status, text: '' };
   const nm = (S.overview && S.overview.assets.find(x => x.id === a.asset_id) || {}).name || '';
-  const P = [`<p><b>${st.icon} ${esc(nm)}: ${esc(st.head)}.</b> ${esc(st.text)}</p>`];
-  P.push(`<p>${a.uptrend ? 'Långsiktigt pekar priset <b>uppåt</b> (över sitt 200-dagarssnitt).' : a.downtrend ? 'Långsiktigt pekar priset <b>nedåt</b> – att köpa mot trenden är svårare.' : 'Trenden är <b>blandad</b>, ingen tydlig riktning.'} ` +
-    (a.rsi > 70 ? `Priset har stigit mycket på kort tid (${term('RSI', 'rsi')} ${fmt(a.rsi, 0)}) och kan vara dyrt.` : a.rsi < 35 ? `Priset har fallit mycket på kort tid (${term('RSI', 'rsi')} ${fmt(a.rsi, 0)}) – kan vara billigt, men kan också falla vidare.` : '') + '</p>');
-  const active = ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status);
-  if (active) {
-    const p = a.plan, e = p.entries[0].price, risk = Math.abs((p.stop / e - 1) * 100), gain = Math.abs((p.t1 / e - 1) * 100);
-    P.push(`<p><b>Planen i klartext:</b> köp runt <b>${fmt(e)}</b> (${term('entry', 'entry')}). Går priset ner till <b>${fmt(p.stop)}</b> säljer du direkt (${term('stop-loss', 'stop')}) – då förlorar du ca ${fmt(risk, 1)} %. Går det upp till <b>${fmt(p.t1)}</b> säljer du (hela eller en del) med ca ${fmt(gain, 1)} % vinst (${term('mål', 'mal')}). Du riskerar alltså ${fmt(risk, 1)} % för att kunna vinna ${fmt(gain, 1)} % <span class="mut">(utan ${term('hävstång', 'hävstång')})</span>.</p>`);
+  const active = ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status), blocked = (a.new_blocked || []).length > 0;
+  const rk = active ? riskLevel(a) : null, p = a.plan, e = active ? p.entries[0].price : 0;
+  const risk = active ? Math.abs((p.stop / e - 1) * 100) : 0, gain = active ? Math.abs((p.t1 / e - 1) * 100) : 0, stake = Number(S.stake || 10000);
+  const C = [`<div class="sline"><b>${st.icon} ${esc(nm)}</b> <span class="verdict">${esc(st.head)}</span></div>`];
+  const chips = [a.uptrend ? '📈 Trend upp' : a.downtrend ? '📉 Trend ned' : '↔ Trend blandad'];
+  if (a.rsi > 70) chips.push('🔥 Stigit mycket'); else if (a.rsi < 35) chips.push('🧊 Fallit mycket');
+  if (rk && !blocked) chips.push(`<span class="rl ${rk.cls}">Risknivå: ${rk.lvl}</span>`);
+  C.push(`<div class="chips2">${chips.map(c => c.startsWith('<') ? c : `<span class="chip2">${c}</span>`).join('')}</div>`);
+  if (blocked) C.push(`<div class="blk">⛔ <b>Inga nya förslag just nu.</b> ${esc(String(a.new_blocked[0]).split('. ')[0])}.</div>`);
+  else if (active) {
+    C.push(`<div class="planline">${term('Köp', 'entry')} runt <b>${fmt(e)}</b> · ${term('Stop', 'stop')} <b>${fmt(p.stop)}</b> <span class="dn">(−${fmt(risk, 1)} %)</span> · ${term('Mål', 'mal')} <b>${fmt(p.t1)}</b> <span class="up">(+${fmt(gain, 1)} %)</span></div>
+      <div class="example">Köper du för ${[1000, 5000, 10000, 25000].map(v => `<button class="stakebtn ${v === stake ? 'on' : ''}" data-s="${v}">${fmt(v, 0)}</button>`).join('')} kr (utan hävstång): förlust vid stop ca <span class="loss">${fmt(stake * risk / 100, 0)} kr</span> · vinst vid mål ca <span class="gain">${fmt(stake * gain / 100, 0)} kr</span></div>`);
+    C.push(levTable(a));
   }
-  if (a.ctx && a.ctx.next_is_weekend) P.push(`<p>⚠ Nästa handelsdag kommer efter en helg: ett ${term('stop', 'stop')} fungerar inte när marknaden är stängd, så priset kan öppna på en helt annan nivå (${term('gap', 'gap')}).</p>`);
+  const hasProp = active && !blocked && a.proposal && a.proposal.snap;
+  C.push(`<div class="actbar">${hasProp ? '<button class="btn" data-act="watch">👀 Bevaka</button><button class="btn sec" data-act="paper">🧪 Öva med hävstång</button>' : '<button class="btn sec" data-act="next">🔥 Visa nästa hetaste</button>'}<button class="btn sec" data-act="ask">🤖 Förklara</button></div>`);
+  // allt det långa göms bakom "Förklara mer"
+  const M = [`<p>${esc(st.text)}</p>`];
+  M.push(`<p>${a.uptrend ? 'Långsiktigt pekar priset <b>uppåt</b> (över sitt 200-dagarssnitt).' : a.downtrend ? 'Långsiktigt pekar priset <b>nedåt</b> – att köpa mot trenden är svårare.' : 'Trenden är <b>blandad</b>.'} ${a.rsi > 70 ? `Priset har stigit mycket på kort tid (${term('RSI', 'rsi')} ${fmt(a.rsi, 0)}) och kan vara dyrt.` : a.rsi < 35 ? `Priset har fallit mycket (${term('RSI', 'rsi')} ${fmt(a.rsi, 0)}) – kan vara billigt, men kan falla vidare.` : ''}</p>`);
+  if (active && !blocked) M.push(`<p><b>Planen i klartext:</b> köp runt ${fmt(e)}. Går priset ner till ${fmt(p.stop)} säljer du direkt – då förlorar du ca ${fmt(risk, 1)} %. Går det upp till ${fmt(p.t1)} säljer du (hela eller en del) med ca ${fmt(gain, 1)} % vinst. ${esc(rk.why)} Låg risk betyder inte ofarligt.</p>`);
+  if (a.ctx && a.ctx.next_is_weekend) M.push(`<p>⚠ Nästa handelsdag kommer efter en helg: ett ${term('stop', 'stop')} fungerar inte när marknaden är stängd – priset kan öppna på en helt annan nivå (${term('gap', 'gap')}).</p>`);
   const ev = S.overview && S.overview.evidence;
-  if (!ev || ev.verdict !== 'PRELIMINÄRT_OK') P.push(`<p>ℹ Systemets regler är <b>ännu inte bevisade</b> att slå slumpen. Öva först med ${term('paper trading', 'paper')} (låtsashandel) och riskera aldrig mer än du har råd att förlora.</p>`);
-  if (active && !(a.new_blocked || []).length) {
-    const rk = riskLevel(a), p2 = a.plan, e2 = p2.entries[0].price, gainP = Math.abs((p2.t1 / e2 - 1) * 100), stake = Number(S.stake || 10000);
-    P.push(`<div class="riskbox"><span class="rl ${rk.cls}">Risknivå: ${rk.lvl}</span><span class="small mut">${esc(rk.why)} Låg risk betyder inte ofarligt – du kan alltid förlora.</span></div>
-      <div class="example"><b>Räkneexempel</b> – om du köper för ${[1000, 5000, 10000, 25000].map(v => `<button class="stakebtn ${v === stake ? 'on' : ''}" data-s="${v}">${fmt(v, 0)}</button>`).join('')} kr:<br>
-      • Går det <b>mot</b> dig och stop-loss utlöses förlorar du ca <span class="loss">${fmt(stake * rk.stop / 100, 0)} kr</span>.<br>
-      • Når priset <b>målet</b> vinner du ca <span class="gain">${fmt(stake * gainP / 100, 0)} kr</span>.<br>
-      <span class="small mut">Före avgifter, utan hävstång. Det är en plan – inte en garanti.</span></div>`);
-  }
-  const blocked = (a.new_blocked || []).length > 0;
-  if (blocked) P.splice(1, 0, `<p class="blk" style="background:#2a1018;border:1px solid #6a2430;border-radius:8px;padding:8px 11px">⛔ <b>Inga nya förslag just nu.</b> ${esc(a.new_blocked[0])}</p>`);
-  const next = blocked ? 'Vänta tills nyheten är över (några timmar) och kom tillbaka. Under tiden kan du läsa en lektion under <b>🎓 Lär dig</b> eller titta på en annan tillgång.' : a.status === 'MÖJLIG ENTRY' ? 'Titta på planen nedan. Vill du öva: klicka <b>Paper-affär</b> på förslaget i högerspalten.' :
-    a.status === 'BEVAKA' ? 'Klicka <b>Bevaka</b> på förslaget i högerspalten – då varnar systemet när något händer. Köp inte ännu.' :
-    'Inget att göra just nu. Kolla en annan tillgång i listan till vänster, eller kom tillbaka senare.';
-  P.push(`<div class="next"><b>👉 Nästa steg:</b> ${next}</div>`);
-  const hasProp = active && a.proposal && a.proposal.snap;
-  P.push(`<div class="actbar">${hasProp ? '<button class="btn" data-act="watch">👀 Bevaka det här</button><button class="btn sec" data-act="paper">🧪 Öva med låtsaspengar</button>' : '<button class="btn sec" data-act="next">🔥 Visa nästa hetaste</button>'}<button class="btn sec" data-act="ask">🤖 Förklara det här för mig</button></div>`);
+  if (!ev || ev.verdict !== 'PRELIMINÄRT_OK') M.push(`<p>ℹ Systemets regler är <b>ännu inte bevisade</b> att slå slumpen. Öva först med ${term('paper trading', 'paper')} och riskera aldrig mer än du har råd att förlora.</p>`);
+  C.push(`<details class="more"><summary>Förklara mer</summary>${M.join('')}</details>`);
   const cls = { 'MÖJLIG ENTRY': 'ENTRY', 'BEVAKA': 'WATCH', 'KÖP INTE': 'NOBUY' }[a.status] || 'WAIT';
-  return `<div class="summary s-${cls}">${P.join('')}</div>`;
+  return `<div class="summary s-${cls}">${C.join('')}</div>`;
 }
 function openGuide() {
   const root = $('#modalRoot');
@@ -330,8 +341,8 @@ async function renderHome() {
   const gl = (S.gl && S.gl.status) || {};
   const cl = [{ label: 'Läs guiden (knappen ? Börja här)', done: !!localStorage.getItem('cc.welcomed') }, { label: 'Titta på en tillgång i listan till vänster', done: !!localStorage.getItem('cc.viewed') }, ...t.checklist];
   const done = cl.filter(x => x.done).length;
-  const ev = t.next_event ? `<div class="evline">⚠ <b>Nästa stora händelse:</b> ${esc(t.next_event.name)}${t.next_event.verified ? '' : ' (uppskattad tid)'} ${t.next_event.hours_to < 48 ? 'om ca ' + Math.round(t.next_event.hours_to) + ' timmar' : 'om ca ' + Math.round(t.next_event.hours_to / 24) + ' dagar'}. Stora nyheter kan flytta priserna snabbt – undvik att köpa strax innan.</div>` : '';
-  el.innerHTML = `<h2>👋 Så här ser det ut idag</h2><div class="sub">Din startsida. Allt här är förklarat på vanlig svenska.</div>
+  const ev = t.next_event ? `<div class="evline">⚠ <b>Nästa stora händelse:</b> ${esc(t.next_event.name)}${t.next_event.verified ? '' : ' (uppskattad tid)'} ${t.next_event.hours_to < 48 ? 'om ca ' + Math.round(t.next_event.hours_to) + ' timmar' : 'om ca ' + Math.round(t.next_event.hours_to / 24) + ' dagar'}. Undvik att köpa strax innan.</div>` : '';
+  el.innerHTML = `<h2>👋 Idag</h2>
     <div class="headline">${esc(t.headline)}</div>
     <div class="moodline"><span class="mood ${esc(t.mood.label)}">Marknaden: ${esc(t.mood.label)}</span><span>${esc(t.mood.text)}</span></div>
     <h3>🔥 Mest intressant just nu</h3>
@@ -418,7 +429,7 @@ function renderHeat() {
   const selInRest = rest.some(i => i.id === S.assetId);
   const row = (i, cls) => `<div class="asset heat ${cls} ${i.id === S.assetId ? 'sel' : ''}" data-id="${i.id}"><div><div class="nm"><span class="hot-badge">🔥</span> ${esc(i.name)}${i.proposal ? ' <span class="badge">förslag</span>' : ''}</div>
       <div class="sub">${i.status ? `<span class="chip ${CLS(i.status)}" title="${esc(plainStatus(i.status))}">${esc(i.status)}</span>` : ''}<span class="heatnum" title="${esc(partsTitle(i))}">hetta ${fmt(i.heat, 0)}</span></div></div>${priceCols(i)}
-      <div class="hbar"><i style="width:${Math.min(100, i.heat)}%"></i></div><div class="rs">${i.reasons.slice(0, 2).map(esc).join(' · ')}</div></div>`;
+      <div class="hbar"><i style="width:${Math.min(100, i.heat)}%"></i></div><div class="rs">${i.reasons.slice(0, 1).map(esc).join(' · ')}</div></div>`;
   const small = (i, cls) => `<div class="asset compact ${cls} ${i.id === S.assetId ? 'sel' : ''}" data-id="${i.id}"><div><div class="nm">${esc(i.name)}</div><div class="sub">${i.status ? `<span class="chip ${CLS(i.status)}">${esc(i.status)}</span>` : ''}<span class="heatnum" title="${esc(partsTitle(i))}">hetta ${fmt(i.heat, 0)}</span></div></div>${priceCols(i)}</div>`;
   $('#assetList').innerHTML =
     `<div class="hsec"><span>🔥 Hetast just nu (${hot.length})</span><span class="why term" data-tip="${esc(S.scan.explain)}">ⓘ vad är det?</span></div>` +
@@ -450,7 +461,8 @@ function renderDetail() {
   const T = S.detailTab;
   if (T === 'analysis') {
     const p = a.plan, active = ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status);
-    el.innerHTML = plainSummary(a) + (a.new_blocked || []).map(t => `<div class="errbox">⛔ ${esc(t)}</div>`).join('') + (a.status_note ? `<div class="warnbox">${esc(a.status_note)}</div>` : '') + `<div class="cols"><div>
+    const SIMPLE = isSimple();
+    el.innerHTML = plainSummary(a) + '<div id="histCard" class="histcard"><div class="mut small">📚 Hämtar historik…</div></div>' + (SIMPLE ? '' : (a.new_blocked || []).map(t => `<div class="errbox">⛔ ${esc(t)}</div>`).join('') + (a.status_note ? `<div class="warnbox">${esc(a.status_note)}</div>` : '')) + (SIMPLE ? '<details class="moreall"><summary>📋 Visa all analys</summary>' : '') + `<div class="cols"><div>
       <div class="row"><span class="chip ${CLS(a.status)}">${esc(a.status)}</span><span class="mut">Styrka ${fmt(a.score, 0)}/100 (heuristik) · RSI ${fmt(a.rsi, 0)} · ATR ${fmt(a.atr)} · ${a.uptrend ? 'upptrend' : a.downtrend ? 'nedtrend' : 'blandad trend'}</span></div>
       <div class="mut small" style="margin-top:4px">${esc(a.analysis_basis)} · beräknad ${dt(a.computed_at)}</div>
       <div class="sec-t">Varför</div><ul class="ul">${a.reasons.map(r => `<li><b>${esc(r[0])}</b>: ${esc(r[2])}</li>`).join('') || '<li class="mut">Inga starka skäl</li>'}</ul>
@@ -458,7 +470,7 @@ function renderDetail() {
       <div>${active ? `<div class="sec-t">Handelsplan (underliggande)</div><div class="kv"><div class="e">${term('Entry','entry')}<b>${p.entries.map(e => fmt(e.price)).join(' / ')}</b></div><div class="s">${term('Stop','stop')}<b>${fmt(p.stop)}</b></div><div class="t">${term('Mål 1','mal')}<b>${fmt(p.t1)}</b></div><div class="t">${term('Mål 2','mal')}<b>${fmt(p.t2)}</b></div></div>
       <div class="mut small">${term('Risk/reward','rr')} ${fmt(p.rr1, 1)} brutto · ${fmt(p.rr_net, 1)} netto efter ${p.cost_pct}% kostnad · horisont: ${esc(p.horizon)} · mål 1 från ${esc(p.t1_src)}</div>` : `<div class="warnbox">Ingen aktiv handelsplan – ${esc(a.status)}.</div>`}
       <div class="sec-t">Nivåer</div><table>${a.drawings.filter(d => d.type === 'hline' && ['support', 'resistance'].includes(d.kind)).map(d => `<tr><td><span class="ref" data-ref="${d.id}">${esc(d.label)}</span></td><td class="r">${fmt(d.price)}</td></tr>`).join('')}</table>
-      <div class="sec-t">Historisk träffbild (samma regler, in-sample)</div>${a.backtest.n ? `<div>n=${a.backtest.n}${a.backtest.n < 20 ? ' <span class="badge chg">för få för slutsatser</span>' : ''} · mål 1 ${fmt(a.backtest.hit_t1 * 100, 0)}% · stop ${fmt(a.backtest.stopped * 100, 0)}% · snitt ${fmt(a.backtest.avg_R)}R</div>` : '<div class="mut">Inga tidigare signaler.</div>'}</div></div>`;
+      <div class="sec-t">Historisk träffbild (samma regler, in-sample)</div>${a.backtest.n ? `<div>n=${a.backtest.n}${a.backtest.n < 20 ? ' <span class="badge chg">för få för slutsatser</span>' : ''} · mål 1 ${fmt(a.backtest.hit_t1 * 100, 0)}% · stop ${fmt(a.backtest.stopped * 100, 0)}% · snitt ${fmt(a.backtest.avg_R)}R</div>` : '<div class="mut">Inga tidigare signaler.</div>'}</div></div>` + (SIMPLE ? '</details>' : '');
   } else if (T === 'gap') {
     const c = a.ctx;
     if (!c) { el.innerHTML = '<div class="mut">Ingen gap-data i denna analys (uppdatera analysen).</div>'; return; }
@@ -506,7 +518,7 @@ function renderDetail() {
       ${p.snap ? `<div class="small">Plan: entry ${fmt(p.snap.plan.entries[0].price)} · stop ${fmt(p.snap.plan.stop)} · mål ${fmt(p.snap.plan.t1)}/${fmt(p.snap.plan.t2)}</div>` : ''}</div>`).join('') : '<div class="mut">Ingen historik för denna tillgång ännu.</div>';
   }
   el.querySelectorAll('.ref').forEach(r => r.onclick = () => highlight([r.dataset.ref]));
-  bindSummary(a);
+  bindSummary(a); fillHistory(a.asset_id);
 }
 
 /* right column */
@@ -684,12 +696,17 @@ function paperModal(p) {
   const pl = p.snap.plan, an = (S.overview?.assets || []).find(a => a.id === p.asset_id);
   if (isSimple()) {
     const name = an?.name || p.asset_id, e = pl.entries[0].price;
-    modal(`🧪 Öva: ${name}`, [{ name: 'stake', label: 'Hur mycket låtsaspengar vill du satsa?', type: 'select', value: String(S.stake || 10000), options: [1000, 5000, 10000, 25000].map(v => [String(v), fmt(v, 0) + ' kr (låtsas)']),
-      hint: 'Inga riktiga pengar. Systemet räknar med avgifter och små prisavvikelser så det blir realistiskt. Hävstång finns i Avancerat läge.' }], async v => {
-      await api('/api/paper/positions', { method: 'POST', body: { asset_id: p.asset_id, stake: num(v.stake), proposal_id: p.id, instrument: null, order_type: 'limit', limit_price: e } });
-      S.stake = num(v.stake); localStorage.setItem('cc.stake', S.stake); S.rightTab = 'pos'; renderRight(); loadAnalysis(true);
-      setTimeout(() => infoModal('✅ Din övningsaffär är skapad', `<p>Det här är <b>låtsas</b> – inga riktiga pengar. Så här fortsätter det:</p><ol><li>Systemet köper åt dig i övningen när priset når <b>${fmt(e)}</b> (eller direkt om det redan är där).</li><li>Du ser vinst eller förlust under fliken <b>Mina affärer</b>.</li><li>Går priset ner till <b>${fmt(pl.stop)}</b> är det din nödbroms (stop-loss): du bör stänga med liten förlust.</li><li>Når det <b>${fmt(pl.t1)}</b> är det ditt mål: stäng och ta vinsten.</li><li>Du stänger själv med knappen <b>Stäng virtuellt</b>. Skriv gärna en rad i journalen om varför du gjorde affären.</li></ol>`, 'Okej, visa Mina affärer'), 50);
-    }, 'Starta övningsaffär');
+    const lp = S.analysis && S.analysis.asset_id === p.asset_id ? S.analysis.leverage_plan : null;
+    const levOpts = [['1', 'Ingen hävstång (x1)'], ...(lp ? lp.rows.filter(r => [2, 3, 5, 7, 10, 15].includes(r.lev)).map(r => [String(r.lev), `x${r.lev}${r.lev === lp.recommended ? ' ⭐ rekommenderad' : ''}${r.ok ? '' : ' ⚠ över dina regler'}`]) : [])];
+    modal(`🧪 Öva: ${name}`, [
+      { name: 'stake', label: 'Hur mycket låtsaspengar?', type: 'select', value: String(S.stake || 10000), options: [1000, 5000, 10000, 25000].map(v => [String(v), fmt(v, 0) + ' kr (låtsas)']) },
+      { name: 'lev', label: 'Hävstång', type: 'select', value: String(lp && lp.recommended > 1 ? lp.recommended : 1), options: levOpts, hint: 'Hävstång förstorar både vinst och förlust. Din gräns (ändras i Avancerat → Risk) stoppar för hög nivå.' }],
+      async v => {
+        const lev = Number(v.lev), inst = lev > 1 ? { type: 'daily_leveraged', leverage: lev, direction: 1, name: `BULL ${name} x${lev}` } : null;
+        await api('/api/paper/positions', { method: 'POST', body: { asset_id: p.asset_id, stake: num(v.stake), proposal_id: p.id, instrument: inst, order_type: 'limit', limit_price: e } });
+        S.stake = num(v.stake); localStorage.setItem('cc.stake', S.stake); S.rightTab = 'pos'; renderRight(); loadAnalysis(true);
+        setTimeout(() => infoModal('✅ Övningsaffär skapad', `<p>Låtsas – inga riktiga pengar.</p><ol><li>Köps i övningen när priset når <b>${fmt(e)}</b>.</li><li>Följ den under <b>Mina affärer</b>.</li><li>Stop <b>${fmt(pl.stop)}</b> = nödbroms. Mål <b>${fmt(pl.t1)}</b> = ta vinst.</li><li>Stäng själv med <b>Stäng virtuellt</b>.</li>${lev > 1 ? `<li>⚠ Med x${lev} blir 1 % i priset ca ${lev} % för dig – åt båda håll.</li>` : ''}</ol>`, 'Okej'), 50);
+      }, 'Starta övningsaffär');
     return;
   }
   modal(`Paper-affär: ${an?.name || p.asset_id}`, [
@@ -795,7 +812,7 @@ $('#modeBtn').onclick = () => { localStorage.setItem('cc.mode', (localStorage.ge
   if (!S.overview?.assets.find(a => a.id === S.assetId)) S.assetId = S.overview?.assets[0]?.id;
   renderAssets(); renderChatChips();
   try { const hist = await api('/api/chat/history'); hist.forEach(m => addMsg(m.role === 'user' ? 'user' : 'ai', m.content, m.role === 'user' ? '' : (m.mode || '')));
-    if (!hist.length) addMsg('ai', 'Hej! 👋 Jag förklarar vad du ser och vad du kan göra – på vanlig svenska. Tryck på en av frågorna här under (börja med "Förklara det jag ser"), eller skriv egen, t.ex. "ska jag köpa guld nu?". Jag köper eller säljer aldrig något åt dig.'); } catch (e) { }
+    if (!hist.length) addMsg('ai', 'Hej! 👋 Fråga mig vad som helst om det du ser. Tryck på en fråga nedan eller skriv egen.'); } catch (e) { }
   if (S.assetId) { await loadBars(); await loadAnalysis(); }
   renderRight();
   if (isSimple()) { showHome(true); renderHome(); setInterval(() => { if (S.home) renderHome(); }, 60000); }

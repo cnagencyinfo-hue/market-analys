@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 import threading
 
-from . import chat, config, lab, scanner, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from . import chat, config, history, lab, scanner, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
 from .marketdata import HEALTH, TF, MarketData
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -509,6 +509,13 @@ def set_risk(body: dict):
 @app.get("/api/risk/gate")
 def risk_gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, loss_pct: float | None = None):
     return risk.gate(mode, asset_id, stake, lev, loss_pct)
+
+
+@app.get("/api/asset/{aid}/history")
+def asset_history(aid: str):
+    if not md.asset(aid):
+        raise HTTPException(404, "okänd tillgång")
+    return history.build(aid)
 
 
 @app.get("/api/asset/{aid}/leverage")

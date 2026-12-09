@@ -135,3 +135,15 @@ details.lesson{border:1px solid var(--bd);background:var(--p2);border-radius:9px
 details.lesson .lb{padding:2px 14px 12px;font-size:13px;line-height:1.6;color:#cdd9ea}details.lesson .lb p{margin:6px 0}
 
 #center.homeon #welcome{display:none!important}
+
+.sline{font-size:17px;margin-bottom:6px}.verdict{font-size:13px;font-weight:600;color:#cfe1ff;margin-left:6px}
+.chips2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}.chip2{font-size:12px;padding:2px 9px;border-radius:12px;background:#13203a;border:1px solid var(--bd);color:#cfe1ff}
+.planline{font-size:14.5px;margin:6px 0;padding:8px 11px;background:#0d1626;border:1px solid var(--bd);border-radius:9px}.blk{background:#2a1018;border:1px solid #6a2430;border-radius:8px;padding:8px 11px;margin:6px 0}
+.summary .example{font-size:13px;line-height:1.5;padding:7px 11px}.summary .actbar{margin-top:8px}
+table.levmini{width:100%;margin:8px 0 4px;font-size:12.5px}table.levmini th{font-size:10.5px}
+details.more{margin-top:8px}details.more summary,details.moreall summary,.histcard summary{cursor:pointer;color:var(--acc);font-size:12.5px;padding:3px 0}details.more p{font-size:13px;margin:6px 0;color:#cdd9ea}
+details.moreall{margin-top:10px;border-top:1px dashed var(--bd);padding-top:6px}
+.histcard{margin:10px 0;border:1px solid var(--bd);background:#0d1626;border-radius:10px;padding:8px 12px}.histcard summary{font-weight:600;color:var(--tx);font-size:13px}
+ul.hl{list-style:none;margin:6px 0 4px;padding:0}ul.hl li{display:flex;gap:8px;font-size:13px;line-height:1.45;margin:4px 0}ul.hl li>span:first-child{flex:none;width:20px}
+
+body.simple #chartWrap{flex:1 1 40%;min-height:220px}body.simple #detail{flex:1 1 56%}

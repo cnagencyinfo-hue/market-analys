@@ -19,6 +19,8 @@ Nytt: hävstångsmedveten planering (flik *Hävstång*), gap/föregående dag (f
 
 **Nybörjarvy (standard, läget Enkelt):** startsida *Idag* med marknadsstämning, de hetaste, nästa stora nyhet och en kom-igång-checklista; klartextruta med risknivå och räkneexempel ("köper du för 10 000 kr kan du förlora ca X kr / vinna ca Y kr"); knappar *Bevaka*, *Öva med låtsaspengar* och *Förklara det här för mig*; enkel övningsruta utan hävstång; åtta korta lektioner under *Lär dig*; ordförklaringar vid facktermer; ett rensat diagram. *Avancerat* visar allt.
 
+**Kompakt analys med hävstång i fokus:** analysrutan är en rad om läget, en rad om planen, ett räkneexempel och en hävstångstabell (x2–x15, markerar högsta nivå som passar dina regler); allt längre ligger bakom *Förklara mer*. Kortet *Vad historien visar* (`/api/asset/{id}/history`) räknar från lagrade dagsdata: avkastning 1/3/5/10 år, största fall och återhämtningstid, trend, säsongsmönster (märkta svaga när de kan vara slump) och hur daglig hävstång hade gått.
+
 **Hetlistan:** vänsterspalten sorterar ~150 storbolag (USA och Sverige) plus index och råvaror efter var det händer mest just nu och tonar ner resten. Det är en prioritering av din uppmärksamhet, inte en förutsägelse – studien i `RESEARCH.md` (151 bolag) hittade ingen egenskap som förutsäger vilka bolag som rör sig bäst.
 
 **Resultat av alla kontrollerade tester:** se `RESEARCH.md` (egna regler, 8 strategier, trendföljning över 19 marknader – ingen dokumenterad fördel).
