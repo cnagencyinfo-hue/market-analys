@@ -564,7 +564,8 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
     out = {"asset_id": aid, "lev": L, "recommended": lp["recommended"], "stake": stake, "entry": e, "stop": pl["stop"], "t1": pl["t1"], "t2": pl["t2"], "hold_days": hold,
            "stop_product_pct": row["loss_at_stop_pct"], "t1_product_pct": row["gain_t1_pct"], "ok_rules": row["ok"], "reasons": row["reasons"], "levs": lp["rows"],
            "loss_kr": stake * row["loss_at_stop_pct"] / 100, "gain_kr": stake * row["gain_t1_pct"] / 100,
-           "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "strategy_evidence": strategies.evidence_text(pk) if (pk and sfire) else None,
+           "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "strategy_evidence": strategies.evidence_text(pk, sf["strategy"]) if (pk and sfire) else None,
+           "expectation": strategies.expectation(cls, sf["strategy"], L) if sfire else None,
            "history": plan_stat, "cls": cls, "regime": regime, "playbook_available": bool(pbk)}
     if goal and goal > 0:
         need_prod = goal / stake * 100                              # % som krävs i produkten

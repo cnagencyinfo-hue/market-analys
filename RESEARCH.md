@@ -54,34 +54,65 @@ Hävstångsresultaten är i huvudsak drift × hävstång minus kostnad. Aktier h
 och i upptrendsregimen försvinner det mesta av överskottet (index x10 +0,60 %). Färre än hälften av affärerna vinner – "små frekventa vinster" uppnås inte; snittet bärs av ett fåtal stora.
 Dashboarden visar därför närmaste historiska inställning vid varje plan, med den här varningen.
 
-## 6. Strategibibliotek – 15 strategier mot slumpkontroll (`analyst/strategies.py`)
-15 långa strategier (brytning över 20/55-dagars- och swinghögsta, högre botten, dipp i uppåttrend, RSI2, Bollinger-studs, volatilitetskläm, 52-veckorshögsta, MA-kors, inside-dag, EMA-studs, falsk nedbrytning, gap-ner) × 27 utgångar (stop 1/1,5/2 ATR, mål 1/2/3 ATR, tid 5/10/20 dagar) på 217 marknader med all historik, ca 29 miljoner affärsutfall.
-**Kontroll:** samma utgång men slumpmässiga ingångar (var 5:e dag). Urval på första 60 % av varje tillgångs historia (överskottets t-värde), test på sista 40 %.
+## 6. Strategibibliotek – 22 strategier mot slumpkontroll (`analyst/strategies.py`)
+22 långa strategier (brytningar, högre botten, dippar, RSI2, Bollinger-studs, IBS, kapitulation, volatilitetskläm, kalender- och säsongseffekter m.fl.) × 45 utgångar (stop 1/1,5/2 ATR, mål 1/2/3 ATR, tid 1/3/5/10/20 dagar) på 217 marknader med all historik (ca 86 miljoner affärsutfall).
+**Kontroll:** samma utgång med slumpmässiga ingångar (var 5:e dag). En strategi måste slå kontrollen – annars är det bara marknadens uppgång.
 
-Genomsnittligt överskott mot slumpkontrollen i testet, per strategi (över alla marknader):
+**Steg 1 – överskott mot slump i testet (sista 40 % av varje tillgångs historik), snitt över alla marknader:**
 
 | Strategi | Överskott | Positiv på | t |
 |---|---|---|---|
-| Studs från nedre bandet | +0.040 % | 55 % | 1.0 |
-| Gap-ner i uppåttrend | +0.015 % | 47 % | 0.4 |
-| Översåld studs (RSI2) | -0.021 % | 47 % | -0.9 |
-| Dipp i uppåttrend | -0.023 % | 47 % | -0.9 |
-| Kurs över 50-dagarssnittet | -0.053 % | 43 % | -1.5 |
-| Brytning över senaste svänghögsta | -0.072 % | 39 % | -3.0 |
-| Falsk nedbrytning (stop-hunt) | -0.098 % | 43 % | -2.7 |
-| Studs på 20-dagars-EMA | -0.115 % | 29 % | -3.8 |
-| Utbrott efter tyst period | -0.116 % | 40 % | -3.1 |
-| Brytning över 20-dagarshögsta | -0.118 % | 33 % | -6.4 |
-| Inside-dag-utbrott | -0.143 % | 32 % | -5.1 |
-| Brytning i uppåttrend | -0.162 % | 29 % | -8.0 |
-| Högre botten + brytning | -0.164 % | 22 % | -7.3 |
-| Brytning över 55-dagarshögsta | -0.197 % | 28 % | -7.7 |
-| Nytt 52-veckorshögsta | -0.213 % | 25 % | -6.0 |
+| Månadsskifte | +0.091 % | 72 % | +6.3 |
+| Vinterhalvåret (nov–apr) | +0.032 % | 64 % | +3.0 |
+| Djup dipp på fem dagar | +0.101 % | 54 % | +1.8 |
+| Studs från nedre bandet | +0.040 % | 57 % | +1.2 |
+| Kapitulation (stor panikdag) | +0.030 % | 52 % | +0.8 |
+| Gap-ner i uppåttrend | +0.008 % | 46 % | +0.2 |
+| Dipp i uppåttrend | -0.005 % | 52 % | -0.2 |
+| Översåld studs (RSI2) | -0.007 % | 48 % | -0.4 |
+| Stängde nära dagens lägsta (IBS) | -0.010 % | 47 % | -0.7 |
+| Kurs över 50-dagarssnittet | -0.039 % | 46 % | -1.5 |
+| Utbrott efter tyst period | -0.074 % | 39 % | -2.3 |
+| Brytning över senaste svänghögsta | -0.053 % | 43 % | -2.7 |
+| Falsk nedbrytning (stop-hunt) | -0.080 % | 46 % | -2.8 |
+| Efter nedåtmåndag | -0.054 % | 36 % | -3.1 |
+| Studs på 20-dagars-EMA | -0.096 % | 28 % | -4.2 |
+| Inside-dag-utbrott | -0.112 % | 33 % | -4.6 |
+| Nytt 52-veckorshögsta | -0.160 % | 25 % | -5.3 |
+| Brytning över 20-dagarshögsta | -0.089 % | 32 % | -5.8 |
+| Fredagsköp | -0.039 % | 33 % | -6.3 |
+| Högre botten + brytning | -0.120 % | 23 % | -6.6 |
+| Brytning över 55-dagarshögsta | -0.144 % | 30 % | -6.7 |
+| Brytning i uppåttrend | -0.120 % | 30 % | -7.0 |
 
-**Urvalstestet:** den valda "bästa strategin" per marknad gav +0.007 % mer än slumpkontrollen i testet (obalanserat urval: -0.095 %). Alltså ≈ 0: att välja bäst på historiken skapar ingen mätbar fördel.
-**Brytningsstrategier (köp över högsta nivån) var sämre än slumpmässiga köp** (t ≈ −6 till −8 över 217 marknader). Ingen strategi bevisas bättre än slump.
-75 av 217 marknader får en "validerad" strategi (plus i både urval och test) – det är i nivå med vad slump ger vid urval ur 378 alternativ, så märkningen betyder "strukturerat underlag", inte bevisad fördel.
-Dashboarden ger KÖPLÄGE NU bara när marknadens egen strategi ger signal, och visar alltid detta resultat vid planen.
+Brytningar (köp över högsta nivån) var **sämre** än slumpmässiga köp. Att välja "bästa strategin" per tillgång gav +0,05 % mer än slump i testet (≈ 0) – per-tillgångs-urval är brus och används inte för signaler.
+
+**Steg 2 – klassnivå, månadsvis tidsserie** (medelvärde över tillgångar per månad, så att samma kalenderdag på alla marknader inte räknas som många oberoende observationer), och stabilitet i historikens första/andra halva:
+
+| Klass | Strategi | Överskott/affär | t | 1:a / 2:a halvan | Period |
+|---|---|---|---|---|---|
+| aktier | Studs från nedre bandet | +0,62 % | 5.8 | +0,40 % / +0,84 % | 1971–2026 |
+| index | Studs från nedre bandet | +0,45 % | 4.8 | +0,44 % / +0,47 % | 1971–2026 |
+| index | Månadsskifte | +0,20 % | 3.8 | +0,16 % / +0,24 % | 1971–2026 |
+
+Råvaror: ingen strategi med evidens (månadsskifte var negativt) – inga strategisignaler där.
+**Förbehåll:** de två strategierna valdes efter att resultatet setts bland 22 (datasnokning); Bonferroni-gränsen är t ≈ 3,4. Bollinger-studs på index klarar den i båda halvorna, månadsskifte är gränsfall. Aktier har överlevnadsbias (dagens storbolag). Behandla det som en indikation som ska bekräftas framåt med övningsaffärer.
+
+**Realistisk förväntan** (senaste 60 % av historiken, efter kostnader; stop 2 ATR, mål 3 ATR):
+
+| Klass/strategi/hävstång | Affärer | Snitt | Median | Vinst | ≥ +40 % | ≤ −25 % |
+|---|---|---|---|---|---|---|
+| aktier Studs från nedre bandet x1 | 8211 | +0,47 % | +0,27 % | 52 % | 0.0 % | 0.0 % |
+| aktier Studs från nedre bandet x5 | 8211 | +1,87 % | -1,09 % | 49 % | 6.8 % | 10.8 % |
+| aktier Studs från nedre bandet x10 | 8211 | +3,79 % | -6,26 % | 45 % | 23.6 % | 36.4 % |
+| index Studs från nedre bandet x1 | 2707 | +0,31 % | +0,24 % | 52 % | 0.0 % | 0.0 % |
+| index Studs från nedre bandet x5 | 2707 | +1,24 % | -0,16 % | 50 % | 1.3 % | 2.1 % |
+| index Studs från nedre bandet x10 | 2707 | +2,67 % | -2,44 % | 48 % | 12.9 % | 21.4 % |
+| index Månadsskifte x1 | 10541 | +0,21 % | +0,27 % | 56 % | 0.0 % | 0.0 % |
+| index Månadsskifte x5 | 10541 | +1,02 % | +1,10 % | 55 % | 0.6 % | 1.3 % |
+| index Månadsskifte x10 | 10541 | +2,39 % | +2,06 % | 55 % | 5.1 % | 9.9 % |
+
+Strategin ger få affärer (index ca 3 per marknad och år för Bollinger-studs). Små positiva snitt med hävstång, men medianen är ofta ≈ 0 eller negativ och +40 % i en affär är sällsynt: "5 000 kr → +2 000–3 000 kr" är ett undantag, inte en regel.
 
 ## Slutsats
 Inget av det som testats ger en dokumenterad fördel över slump/kontroll efter kostnader. Det som finns är marknadsexponering (beta),

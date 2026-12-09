@@ -155,3 +155,30 @@ def test_static_playbook_loads_once_and_never_overrides_own_run(tdb, tmp_path, m
     monkeypatch.setattr(playbook, "STATIC", tmp_path / "finns-inte.gz")
     db.x("DELETE FROM research_runs")
     assert playbook.load_static() is False                                                   # ingen fil => inget händer
+
+
+def test_plan_endpoint_uses_the_assets_strategy_when_it_fires(tmp_path, monkeypatch):
+    import numpy as np
+    from test_strategies import series
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        c.cookies.set("cc_token", server.token())
+        H = {"X-Requested-With": "cc"}
+        a = series(500, 2, jump=True)
+        db.x("INSERT INTO assets(id,name,grp,sort) VALUES('ix1','Testindex','Index',1)")
+        for i in range(len(a["c"])):
+            db.x("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v) VALUES('ix1','1d',?,?,?,?,?,1000)", (int(a["ts"][i]), a["o"][i], a["h"][i], a["l"][i], a["c"][i]))
+        an = {**fake_analysis(status="AVVAKTA"), "asset_id": "ix1", "v": engine.SCHEMA_V, "computed_at": 1, "uptrend": True, "downtrend": False, "drawings": [],
+              "forecast": {"available": False}, "rsi": 50, "sma50": 99, "sma200": 90, "strategy": "Utbrott"}
+        db.x("INSERT INTO analysis_latest(asset_id,bar_ts,computed_at,json) VALUES('ix1',1,1,?)", (json.dumps(an),))
+        pk = {"validated": True, "strategy": "brytning20", "stop_atr": 1.5, "target_atr": 2.0, "hold": 10, "name": "Testindex", "cls": "index", "oos": {"n": 30, "mean": 0.01, "win": 0.5}}
+        strategies._CACHE["v"] = {"per_asset": {"ix1": pk}, "selection_test": {},
+                                  "class_evidence": {"index": {"brytning20": {"excess": 0.004, "t": 4.0, "first_half": 0.003, "second_half": 0.005, "from": 1971, "to": 2026}}},
+                                  "economics": {"index|brytning20|5": {"n": 500, "mean": 0.012, "median": -0.001, "win": 0.5, "p10": -0.16, "big_win": 0.013, "big_loss": 0.02}}}
+        r = c.get("/api/asset/ix1/playbook?lev=5&stake=5000", headers=H)
+        assert r.status_code == 200, r.text
+        r = r.json()
+        sf = strategies.signal_for("ix1")
+        assert r["strategy_fires"] and r["strategy"] == "Brytning över 20-dagarshögsta" and r["entry"] == pytest.approx(sf["entry"]) and r["stop"] == pytest.approx(sf["stop"])
+        assert r["hold_days"] == 10 and r["lev"] == 5 and r["stop_product_pct"] > 0 and "t = 4.0" in r["strategy_evidence"]
+        assert r["expectation"]["lev"] == 5 and r["expectation"]["big_win"] == 0.013 and any(x["lev"] == 3 for x in r["levs"])

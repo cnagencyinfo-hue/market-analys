@@ -24,9 +24,9 @@ def series(n=500, seed=1, jump=False):
 
 def test_no_strategy_looks_into_the_future():
     a = series(600, 3)
-    full = {k: np.asarray(s["fn"](a, strategies._prep(dict(a))), bool) for k, s in strategies.STRATS.items()}
+    full = {k: np.asarray(s["fn"](dict(a), strategies._prep(dict(a))), bool) for k, s in strategies.STRATS.items()}
     cut = 450
-    b = {k: (v[:cut] if hasattr(v, "__len__") and k in ("o", "h", "l", "c", "ts", "atr", "sma200") else v) for k, v in a.items()}
+    b = {k: v[:cut] for k, v in a.items() if k in ("o", "h", "l", "c", "ts", "atr", "sma200")}
     for k, s in strategies.STRATS.items():
         part = np.asarray(s["fn"](b, strategies._prep(dict(b))), bool)
         assert (part == full[k][:cut]).all(), f"{k} ändrar gårdagens signal när framtiden läggs till"
@@ -100,10 +100,17 @@ def test_no_signal_for_unvalidated_or_when_not_firing(tdb):
     assert monitor.check_strategy_signals(None) == 0
 
 
-def test_evidence_text_is_honest():
-    strategies._CACHE["v"] = {"selection_test": {"n": 217, "picked_oos_excess_mean": 0.00007}}
-    t = strategies.evidence_text(PK)
-    assert "ingen bevisad fördel" in t and "+0,40" not in t and "20 affärer" in t
+def test_evidence_text_is_honest_and_uses_class_level_numbers():
+    strategies._CACHE["v"] = {"class_evidence": {"råvaror": {"brytning20": {"excess": 0.0045, "t": 4.8, "first_half": 0.004, "second_half": 0.005, "from": 1971, "to": 2026}}}}
+    t = strategies.evidence_text({**PK, "oos": {"n": 20, "mean": 0.004, "win": 0.5}})
+    assert "20 affärer" in t and "t = 4.8" in t and "+0,45" in t and "inte bevis" in t and "1971–2026" in t
+    assert "överlevnadsbias" in strategies.evidence_text({**PK, "cls": "aktier"})
+
+
+def test_expectation_lookup_nearest_leverage():
+    strategies._CACHE["v"] = {"economics": {"index|bb_studs|5": {"n": 100, "mean": 0.012, "median": -0.001, "win": 0.5, "p10": -0.16, "big_win": 0.013, "big_loss": 0.02}}}
+    e = strategies.expectation("index", "bb_studs", 6)
+    assert e["lev"] == 5 and e["big_win"] == 0.013 and strategies.expectation("index", "bb_studs", 1) is None
 
 
 def test_shipped_table_has_all_strategies_and_honest_selection_test(monkeypatch):
@@ -112,4 +119,7 @@ def test_shipped_table_has_all_strategies_and_honest_selection_test(monkeypatch)
     t = strategies.table()
     assert t and t["assets"] >= 150 and set(t["strategies"]) == set(strategies.STRATS) and t["selection_test"]["n"] >= 150
     assert all(("validated" in v) for v in t["per_asset"].values())
+    # bara klassens strategi styr signaler; råvaror saknar bevisad strategi => aldrig köpsignal från strategier
+    assert not any(v["validated"] for v in t["per_asset"].values() if v["cls"] == "råvaror")
+    assert t["class_evidence"]["index"]["bb_studs"]["t"] > 3 and t["economics"]["index|bb_studs|5"]["n"] > 1000
     strategies._CACHE["v"] = None

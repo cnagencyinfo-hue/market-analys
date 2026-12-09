@@ -21,11 +21,18 @@ from . import playbook
 
 STOPS = (1.0, 1.5, 2.0)
 TARGETS = (1.0, 2.0, 3.0)
-HOLDS = (5, 10, 20)
+HOLDS = (1, 3, 5, 10, 20)
 COMBOS = [(s, t, h) for s in STOPS for t in TARGETS for h in HOLDS]
 GAP = 5                       # minst 5 dagar mellan två affärer i samma strategi
 MIN_IS_N, MIN_OOS_N = 20, 8
 IS_T_MIN = 2.0
+# Strategier som har haft mätbart överskott mot slumpkontroll på KLASSNIVÅ (månadsvis tidsserie-test, stabilt i båda halvorna av historiken).
+# Valda efter att ha sett resultatet bland 22 strategier => indikation, inte bevis (kontrolleras framåt med live-/övningsresultat).
+CLASS_STRATS = {
+    "index": [("bb_studs", 2.0, 3.0, 10), ("manadsskifte", 2.0, 3.0, 3)],
+    "aktier": [("bb_studs", 2.0, 3.0, 10)],
+    "råvaror": [],
+}
 STATIC = Path(__file__).resolve().parent / "static_data" / "strategies.json.gz"
 
 
@@ -226,6 +233,60 @@ def s_gap(a, p):
     return _and(lt(o, pc * (1 - 0.01)), gt(c, o), gt(c, p["sma200"]))
 
 
+# ------------------------------------------------------------------ fler idéer: stängningsläge, kapitulation, kalender, säsong
+def _ibs(a):
+    rng = a["h"] - a["l"]
+    with np.errstate(all="ignore"):
+        return np.where(rng > 0, (a["c"] - a["l"]) / rng, 0.5)
+
+
+@strat("ibs", "Stängde nära dagens lägsta (IBS)", "I uppåttrend stängde priset i nedre femtedelen av dagens spann – brukar studsa nästa dag (väl känt på index).")
+def s_ibs(a, p):
+    return _and(_ibs(a) < 0.2, gt(a["c"], p["sma200"]))
+
+
+@strat("kapitulation", "Kapitulation (stor panikdag)", "Dagens spann är över 1,8 × normalt och priset stänger nära botten i uppåttrend – panik som ofta vänder.")
+def s_cap(a, p):
+    rng = a["h"] - a["l"]
+    return _and(gt(rng, 1.8 * np.r_[np.nan, a["atr"][:-1]]), _ibs(a) < 0.25, gt(a["c"], p["sma200"]))
+
+
+@strat("djup_dipp", "Djup dipp på fem dagar", "Priset har fallit mer än 3 × normal dagsrörelse på fem dagar i uppåttrend – överdrivet nedåt.")
+def s_deep(a, p):
+    c5 = np.r_[np.full(5, np.nan), a["c"][:-5]]
+    return _and(lt(a["c"], c5 - 3 * a["atr"]), gt(a["c"], p["sma200"]))
+
+
+def _cal(a):
+    if "_cal" not in a:
+        d = pd.to_datetime(a["ts"], unit="s")
+        nxt = d + pd.offsets.BDay(1)
+        a["_cal"] = {"dom": np.asarray(d.day), "wd": np.asarray(d.weekday), "month": np.asarray(d.month), "tom": np.asarray(nxt.month != d.month)}
+    return a["_cal"]
+
+
+@strat("manadsskifte", "Månadsskifte", "Köp sista handelsdagen i månaden – nya pengar kommer in kring månadsskiftet (kalendereffekt).")
+def s_tom(a, p):
+    return _cal(a)["tom"].copy()
+
+
+@strat("fredag", "Fredagsköp", "Köp på fredagens stängning – helgen har historiskt varit snällare än den är otäck (kalendereffekt).")
+def s_fri(a, p):
+    return _cal(a)["wd"] == 4
+
+
+@strat("saeson_nov_apr", "Vinterhalvåret (nov–apr)", "Bara under november–april – 'sälj i maj och gå bort' (säsongseffekt).")
+def s_season(a, p):
+    m = _cal(a)["month"]
+    return (m >= 11) | (m <= 4)
+
+
+@strat("tisdag_efter_ner", "Efter nedåtmåndag", "Måndagen stängde ner i uppåttrend – tisdagen brukar studsa (kalendereffekt).")
+def s_tue(a, p):
+    c = a["c"]
+    return _and(_cal(a)["wd"] == 0, lt(c, np.r_[np.nan, c[:-1]]), gt(c, p["sma200"]))
+
+
 # ------------------------------------------------------------------ backtest
 def _entries(sig: np.ndarray, n: int, atr: np.ndarray) -> np.ndarray:
     ok = sig.copy()
@@ -309,6 +370,83 @@ def pick_asset(ev: dict) -> dict:
             "ranking": [{"strategy": c[1], "stop_atr": COMBOS[c[2]][0], "target_atr": COMBOS[c[2]][1], "hold": COMBOS[c[2]][2], "is_t": float(c[0]), "oos_mean": c[4].get("mean"), "oos_n": c[4]["n"]} for c in cand[:5]]}
 
 
+def _own(a: dict, cfg: dict, key: str, stop: float, tgt: float, hold: int) -> dict:
+    n = len(a["c"])
+    with np.errstate(all="ignore"):
+        sig = np.asarray(STRATS[key]["fn"](a, _prep(a)), bool)
+    E = _entries(sig, n, a["atr"])
+    if len(E) < 5:
+        return {"n": len(E), "mean": None, "win": None}
+    kx, px = playbook.exits(a, E, stop, tgt, hold)
+    ret = playbook.product_returns(a, playbook.lev_tables(a)[1], 1, E, kx, px, cfg)
+    return {"n": int(len(E)), "mean": float(ret.mean()), "win": float((ret > 0).mean())}
+
+
+def class_evidence(rows: list[dict], cfg: dict) -> dict:
+    """Månadsvis tidsserie-test per klass: strategins snittavkastning minus slumpkontrollens, medelvärde över tillgångar per månad
+    (så att marknadsövergripande månader inte räknas som många oberoende observationer)."""
+    out, bucket = {}, {}
+    for r in rows:
+        a = playbook.load_asset(r["id"])
+        cls = playbook.asset_class(r["grp"])
+        if a is None or not CLASS_STRATS.get(cls):
+            continue
+        n = len(a["c"])
+        cs1 = playbook.lev_tables(a)[1]
+        ctrl = np.zeros(n, bool)
+        ctrl[::GAP] = True
+        for key, stop, tgt, hold in CLASS_STRATS[cls]:
+            with np.errstate(all="ignore"):
+                sig = np.asarray(STRATS[key]["fn"](a, _prep(a)), bool)
+            for lab, sg in (("s", sig), ("c", ctrl)):
+                E = _entries(sg, n, a["atr"])
+                if len(E) < 10:
+                    continue
+                kx, px = playbook.exits(a, E, stop, tgt, hold)
+                ret = playbook.product_returns(a, cs1, 1, E, kx, px, cfg)
+                bucket.setdefault((cls, key, lab), []).append(pd.DataFrame({"m": playbook.month_index(a["ts"][E]), "r": ret}))
+    for (cls, key, lab), v in list(bucket.items()):
+        if lab != "s" or (cls, key, "c") not in bucket:
+            continue
+        s_ = pd.concat(v).groupby("m")["r"].mean()
+        c_ = pd.concat(bucket[(cls, key, "c")]).groupby("m")["r"].mean()
+        d = (s_ - c_.reindex(s_.index)).dropna()
+        h = len(d) // 2
+        tt = lambda x: float(x.mean() / (x.std(ddof=1) / np.sqrt(len(x)))) if len(x) > 3 and x.std() > 0 else None
+        out.setdefault(cls, {})[key] = {"months": int(len(d)), "excess": float(d.mean()), "t": tt(d), "first_half": float(d.iloc[:h].mean()), "t1": tt(d.iloc[:h]),
+                                        "second_half": float(d.iloc[h:].mean()), "t2": tt(d.iloc[h:]), "avg_trade": float(pd.concat(v)["r"].mean()),
+                                        "from": int(1960 + d.index.min() // 12), "to": int(1960 + d.index.max() // 12)}
+    return out
+
+
+def economics(rows: list[dict], cfg: dict) -> dict:
+    """Realistisk förväntan per klass/strategi/hävstång (senaste 60 % av historiken): snitt, median, vinstandel, p10, chans till stor vinst/förlust."""
+    acc: dict = {}
+    for r in rows:
+        a = playbook.load_asset(r["id"])
+        cls = playbook.asset_class(r["grp"])
+        if a is None or not CLASS_STRATS.get(cls):
+            continue
+        n = len(a["c"])
+        cs = playbook.lev_tables(a)
+        for key, stop, tgt, hold in CLASS_STRATS[cls]:
+            with np.errstate(all="ignore"):
+                sig = np.asarray(STRATS[key]["fn"](a, _prep(a)), bool)
+            E = _entries(sig, n, a["atr"])
+            E = E[E >= int(n * 0.4)]
+            if len(E) < 3:
+                continue
+            kx, px = playbook.exits(a, E, stop, tgt, hold)
+            for L in (1, 3, 5, 10):
+                acc.setdefault(f"{cls}|{key}|{L}", []).append(playbook.product_returns(a, cs[L], L, E, kx, px, cfg))
+    out = {}
+    for k, v in acc.items():
+        x = np.concatenate(v)
+        out[k] = {"n": int(len(x)), "mean": float(x.mean()), "median": float(np.median(x)), "win": float((x > 0).mean()), "p10": float(np.quantile(x, 0.1)),
+                  "big_win": float((x >= 0.4).mean()), "big_loss": float((x <= -0.25).mean())}
+    return out
+
+
 def run(asset_ids: list[str] | None = None, progress=None) -> dict:
     from . import db
     from .config import load_config
@@ -319,6 +457,7 @@ def run(asset_ids: list[str] | None = None, progress=None) -> dict:
     t0 = time.time()
     per, rand_oos, picks_oos, scen = {}, [], [], 0
     by_s: dict[str, list] = {}
+    by_cs: dict[str, dict[str, list]] = {}
     for k, r in enumerate(rows):
         if progress:
             progress(f"{r['id']} ({k + 1}/{len(rows)})")
@@ -332,6 +471,19 @@ def run(asset_ids: list[str] | None = None, progress=None) -> dict:
         pk["bars"] = ev["n"]
         pk["from"] = pd.Timestamp(a["ts"][0], unit="s").strftime("%Y-%m")
         pk["split"] = pd.Timestamp(ev["cut_ts"], unit="s").strftime("%Y-%m")
+        alts = []
+        for key, stop, tgt, hold in CLASS_STRATS.get(pk["cls"], []):
+            o = _own(a, cfg, key, stop, tgt, hold)
+            if o["n"] >= 15 and o["mean"] is not None and o["mean"] > 0:
+                alts.append({"strategy": key, "stop_atr": stop, "target_atr": tgt, "hold": hold, **o})
+        pk["alts"] = alts
+        pk["picked_noise"] = {k: pk[k] for k in ("strategy", "stop_atr", "target_atr", "hold", "is", "oos", "ranking") if k in pk}    # forskning: bästa-per-tillgång (≈ slump)
+        if alts:                                                          # det som styr signalerna: klassens bevisade strategi, om tillgången själv inte går emot
+            f = alts[0]
+            pk.update({"validated": True, "strategy": f["strategy"], "stop_atr": f["stop_atr"], "target_atr": f["target_atr"], "hold": f["hold"],
+                       "oos": {"n": f["n"], "mean": f["mean"], "win": f["win"], "excess": None}, "scope": "hela historiken"})
+        else:
+            pk["validated"] = False
         per[r["id"]] = pk
         scen += sum((s[0]["n"] + s[1]["n"]) for s in ev["stats"].values())
         # slumpvalsreferens: genomsnittligt testresultat över ALLA kandidater (utan urval)
@@ -340,18 +492,24 @@ def run(asset_ids: list[str] | None = None, progress=None) -> dict:
             xs = [o["mean"] - ev["stats"][("_kontroll", ci)][1]["mean"] for (k2, ci), (i, o) in ev["stats"].items() if k2 == kk and o["n"] >= MIN_OOS_N and ("_kontroll", ci) in ev["stats"] and ev["stats"][("_kontroll", ci)][1]["n"]]
             if xs:
                 by_s.setdefault(kk, []).append(float(np.mean(xs)))
-        if oo and pk.get("oos") and pk["oos"].get("excess") is not None:
+                by_cs.setdefault(pk["cls"], {}).setdefault(kk, []).append(float(np.mean(xs)))
+        pn_ex = (pk.get("picked_noise", {}).get("oos") or {}).get("excess")
+        if oo and pn_ex is not None:
             rand_oos.append(float(np.mean(oo)))
-            picks_oos.append(pk["oos"]["excess"])
+            picks_oos.append(pn_ex)
     nval = sum(1 for v in per.values() if v["validated"])
+    cev = class_evidence(rows, cfg)
+    eco = economics(rows, cfg)
     out = {"ok": True, "ts": int(time.time()), "seconds": round(time.time() - t0), "assets": len(per), "validated": nval, "trades": int(scen),
            "strategies": {k: {"name": v["name"], "rule": v["rule"]} for k, v in STRATS.items()}, "combos": [list(c) for c in COMBOS],
            "selection_test": {"n": len(picks_oos), "picked_oos_excess_mean": float(np.mean(picks_oos)) if picks_oos else None,
                               "unselected_oos_excess_mean": float(np.mean(rand_oos)) if rand_oos else None,
                               "picked_better_than_unselected": float(np.mean(np.array(picks_oos) > np.array(rand_oos))) if picks_oos else None},
            "by_strategy": {k: {"assets": len(v), "oos_excess_mean": float(np.mean(v)), "share_positive": float(np.mean(np.array(v) > 0)), "t": float(np.mean(v) / (np.std(v, ddof=1) / np.sqrt(len(v)))) if len(v) > 2 else None} for k, v in by_s.items()},
+           "by_class_strategy": {c: {k: {"assets": len(v), "oos_excess_mean": float(np.mean(v)), "t": float(np.mean(v) / (np.std(v, ddof=1) / np.sqrt(len(v)))) if len(v) > 2 and np.std(v) > 0 else None} for k, v in d.items()} for c, d in by_cs.items()},
+           "class_evidence": cev, "economics": eco, "class_strats": {c: [list(x) for x in v] for c, v in CLASS_STRATS.items()},
            "per_asset": per,
-           "note": "Varje tillgång: många strategier mot slumpkontroll. Urval på första 60 % av historiken, test på sista 40 %. 'Validerad' kräver överskott mot slump i båda."}
+           "note": "22 strategier mot slumpkontroll. Signalerna styrs av klassens strategi (månadsvis tidsserie-test, stabil i båda halvorna) om tillgången själv inte går emot. Valdes efter att resultaten setts => indikation, inte bevis."}
     return out
 
 
@@ -377,8 +535,12 @@ def for_asset(aid: str) -> dict | None:
     return (t or {}).get("per_asset", {}).get(aid)
 
 
+def _alts(pk: dict) -> list[dict]:
+    return pk.get("alts") or [{"strategy": pk["strategy"], "stop_atr": pk["stop_atr"], "target_atr": pk["target_atr"], "hold": pk["hold"]}]
+
+
 def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
-    """Ger tillgångens validerade strategi köpsignal på senaste stapeln? Returnerar plan i ATR-termer."""
+    """Ger någon av tillgångens strategier köpsignal på senaste stapeln? Returnerar plan i ATR-termer."""
     pk = for_asset(aid)
     if not pk or not pk.get("validated"):
         return None
@@ -397,13 +559,15 @@ def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
     a["atr"] = pd.Series(tr).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean().values
     a["sma200"] = pd.Series(c).rolling(200).mean().values
     p = _prep(a)
-    with np.errstate(all="ignore"):
-        sig = np.asarray(STRATS[pk["strategy"]]["fn"](a, p), bool)
-    if not sig[-1] or not np.isfinite(a["atr"][-1]):
-        return {"fires": False, "strategy": pk["strategy"], "name": STRATS[pk["strategy"]]["name"], "rule": STRATS[pk["strategy"]]["rule"], "pk": pk}
-    e, atr = float(c[-1]), float(a["atr"][-1])
-    return {"fires": True, "strategy": pk["strategy"], "name": STRATS[pk["strategy"]]["name"], "rule": STRATS[pk["strategy"]]["rule"], "entry": e,
-            "stop": e - pk["stop_atr"] * atr, "target": e + pk["target_atr"] * atr, "hold": pk["hold"], "atr": atr, "bar_ts": int(ts[-1]), "pk": pk}
+    first = _alts(pk)[0]
+    for alt in _alts(pk):
+        with np.errstate(all="ignore"):
+            sig = np.asarray(STRATS[alt["strategy"]]["fn"](a, p), bool)
+        if sig[-1] and np.isfinite(a["atr"][-1]):
+            e, atr = float(c[-1]), float(a["atr"][-1])
+            return {"fires": True, "strategy": alt["strategy"], "name": STRATS[alt["strategy"]]["name"], "rule": STRATS[alt["strategy"]]["rule"], "entry": e,
+                    "stop": e - alt["stop_atr"] * atr, "target": e + alt["target_atr"] * atr, "hold": alt["hold"], "atr": atr, "bar_ts": int(ts[-1]), "pk": pk, "cls": pk.get("cls")}
+    return {"fires": False, "strategy": first["strategy"], "name": STRATS[first["strategy"]]["name"], "rule": STRATS[first["strategy"]]["rule"], "pk": pk}
 
 
 # ------------------------------------------------------------------ integration: signal, plan, hävstångsprodukt
@@ -432,10 +596,24 @@ def plan_of(sf: dict) -> dict:
     return {"entries": [{"price": e}], "stop": st, "t1": t, "t2": t + (t - e) * 0.5, "horizon_bars": sf["hold"]}
 
 
-def evidence_text(pk: dict) -> str:
-    sel = (table() or {}).get("selection_test") or {}
-    o = pk.get("oos") or {}
-    own = f"Testad på de senaste 40 % av {pk.get('name', 'tillgångens')} historik: snitt {o.get('mean', 0) * 100:+.2f} % per affär, vinst i {(o.get('win') or 0) * 100:.0f} % ({o.get('n', 0)} affärer). " if o.get("n") else ""
-    ex = sel.get("picked_oos_excess_mean")
-    glob = (f"Men över alla {sel.get('n')} marknader gav 'bästa strategin' i snitt {ex * 100:+.2f} % mer än slumpmässiga köp i testet – alltså ingen bevisad fördel. " if ex is not None else "")
-    return own + glob + "Behandla som ett strukturerat underlag, inte en garanti."
+def expectation(cls: str, key: str, lev: int) -> dict | None:
+    eco = (table() or {}).get("economics") or {}
+    L = min((1, 3, 5, 10), key=lambda x: abs(x - lev))
+    e = eco.get(f"{cls}|{key}|{L}")
+    return {**e, "lev": L} if e else None
+
+
+def evidence_text(pk: dict, key: str | None = None) -> str:
+    t = table() or {}
+    cls = pk.get("cls")
+    key = key or pk.get("strategy")
+    ce = ((t.get("class_evidence") or {}).get(cls) or {}).get(key)
+    sv = lambda x: f"{x:+.2f}".replace(".", ",")
+    own = pk.get("oos") or {}
+    mine = f"På {pk.get('name', 'den här tillgången')} har den gett snitt {sv(own['mean'] * 100)} % per affär, vinst i {(own.get('win') or 0) * 100:.0f} % ({own.get('n', 0)} affärer). " if own.get("n") and own.get("mean") is not None else ""
+    if ce and ce.get("t") is not None:
+        cl = f"För {cls} som helhet slog strategin slumpmässiga köp med {sv(ce['excess'] * 100)} % per affär (t = {ce['t']:.1f}, positivt i båda halvorna av {ce['from']}–{ce['to']}: {sv(ce['first_half'] * 100)} % / {sv(ce['second_half'] * 100)} %). "
+    else:
+        cl = ""
+    warn = "Ärligt: valdes efter att vi sett resultatet bland 22 strategier (indikation, inte bevis)" + (", och aktieurvalet är dagens storbolag (överlevnadsbias)" if cls == "aktier" else "") + ". Följ upp med övningsaffärer."
+    return mine + cl + warn

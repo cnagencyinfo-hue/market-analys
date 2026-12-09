@@ -69,7 +69,7 @@ Proaktiv körning via cron (vardagar efter börsstängning):
 - *Så gör du*-kortet: hävstång, insats, stop-loss (nivå + % + kr), mål, hålltid, strategi och en målräknare ("jag vill tjäna 2 000 kr").
 - Mobilnotis vid köpläge: fliken Notiser → *Skapa min kanal* → installera appen ntfy och prenumerera på kanalnamnet. Inga belopp skickas.
 - Bara marknader som är öppna (online) visas; stängda dyker upp igen när de öppnar. Reglage: *inaktiva*, *stängda*.
-- Varje marknad har en egen strategi (15 testade mot slumpkontroll, `analyst/strategies.py`). KÖPLÄGE NU = strategin ger signal; notis med produkt, stop och mål.
+- 22 strategier testade mot slumpkontroll (`analyst/strategies.py`, RESEARCH.md §6). Bara de med mätbart överskott på klassnivå (Bollinger-studs på index/aktier, månadsskifte på index) ger KÖPLÄGE NU; råvaror har ingen. Notis med produkt, stop, mål och realistisk förväntan.
 - AI-chatten är en flytande knapp (🤖) som öppnas/stängs, valet minns.
 - Förberäknad spelbok: `analyst/static_data/playbook.json.gz` (se RESEARCH.md §5). Hämta ny djup data: `scripts/fetch_extra.py`.
 
