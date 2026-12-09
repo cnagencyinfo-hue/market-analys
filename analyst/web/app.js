@@ -358,7 +358,7 @@ function applyMode() {
   $('#modeBtn').textContent = 'Läge: ' + (simple ? 'Enkelt' : 'Avancerat');
   if (simple && !['1d', '1wk'].includes(S.tf)) { S.tf = '1d'; localStorage.setItem('cc.tf', '1d'); G._key = null; if (S.assetId) loadBars(); }
   renderTfs(); if (S.analysis) renderDrawings();
-  if (simple) { if (S.detailTab !== 'analysis') { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
+  if (simple) { if (!DGROUPS[S.detailTab]) { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
 }
 const isSimple = () => (localStorage.getItem('cc.mode') || 'simple') === 'simple';
 function showWelcome() {
@@ -560,15 +560,23 @@ async function pollOverview() {
 }
 
 /* detail tabs under chart */
+const DGROUPS = { analysis: [['analysis']], lev: [['lev']], risk: [['scen', 'Scenarier och sannolikheter'], ['gap', 'Gap och föregående dag']], history: [['versions', 'Versioner av planen'], ['history', 'Tidigare förslag på tillgången']] };
 function renderDetail() {
   const a = S.analysis, el = $('#detailBody');
   if (!a) return;
   if (!a.ok) { el.innerHTML = a.pending ? `<div class="warnbox">⏳ ${esc(a.error)}</div>` : `<div class="errbox">${esc(a.error || 'Ingen analys')}</div><div class="mut">Utan färsk, verifierad data görs ingen analys.</div>`; return; }
-  const T = S.detailTab;
+  const grp = DGROUPS[S.detailTab] || DGROUPS.analysis;
+  if (grp.length === 1) renderDetailTab(grp[0][0], el, a);
+  else { el.innerHTML = grp.map((g, i) => `<details class="dsec" ${i === 0 ? 'open' : ''}><summary>${g[1]}</summary><div id="dsec_${g[0]}"></div></details>`).join(''); grp.forEach(g => renderDetailTab(g[0], $('#dsec_' + g[0]), a)); }
+  el.querySelectorAll('.ref').forEach(r => r.onclick = () => highlight([r.dataset.ref]));
+  bindSummary(a); fillHistory(a.asset_id); if (document.getElementById('tradeCard')) loadTradeCard(a);
+}
+function renderDetailTab(T, el, a) {
   if (T === 'analysis') {
     const p = a.plan, active = ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status);
-    const SIMPLE = isSimple();
-    el.innerHTML = plainSummary(a) + '<div id="histCard" class="histcard"><div class="mut small">📚 Hämtar historik…</div></div>' + (SIMPLE ? '' : (a.new_blocked || []).map(t => `<div class="errbox">⛔ ${esc(t)}</div>`).join('') + (a.status_note ? `<div class="warnbox">${esc(a.status_note)}</div>` : '')) + (SIMPLE ? '<details class="moreall"><summary>📋 Visa all analys</summary>' : '') + `<div class="cols"><div>
+    const SIMPLE = true;
+    const idea = (a.reasons[0] || a.against[0]) ? `<div class="idea"><div><span>Tanken</span>${esc(a.reasons[0] ? a.reasons[0][2] : 'Inga starka skäl just nu.')}</div><div><span>Risken</span>${esc(a.against[0] || '–')}</div></div>` : '';
+    el.innerHTML = plainSummary(a) + idea + '<div id="histCard" class="histcard"><div class="mut small">📚 Hämtar historik…</div></div>' + (SIMPLE ? '' : (a.new_blocked || []).map(t => `<div class="errbox">⛔ ${esc(t)}</div>`).join('') + (a.status_note ? `<div class="warnbox">${esc(a.status_note)}</div>` : '')) + (SIMPLE ? '<details class="moreall"><summary>📋 Visa all analys</summary>' : '') + `<div class="cols"><div>
       <div class="row"><span class="chip ${CLS(a.status)}">${esc(a.status)}</span><span class="mut">Styrka ${fmt(a.score, 0)}/100 (heuristik) · RSI ${fmt(a.rsi, 0)} · ATR ${fmt(a.atr)} · ${a.uptrend ? 'upptrend' : a.downtrend ? 'nedtrend' : 'blandad trend'}</span></div>
       <div class="mut small" style="margin-top:4px">${esc(a.analysis_basis)} · beräknad ${dt(a.computed_at)}</div>
       <div class="sec-t">Varför</div><ul class="ul">${a.reasons.map(r => `<li><b>${esc(r[0])}</b>: ${esc(r[2])}</li>`).join('') || '<li class="mut">Inga starka skäl</li>'}</ul>
@@ -623,8 +631,6 @@ function renderDetail() {
       <div class="small mut">Skapad ${dt(p.created_at)} · ${p.versions.length} version(er) · ${esc(p.strategy || '')}${p.closed_reason ? ' · ' + esc(p.closed_reason) : ''}</div>
       ${p.snap ? `<div class="small">Plan: entry ${fmt(p.snap.plan.entries[0].price)} · stop ${fmt(p.snap.plan.stop)} · mål ${fmt(p.snap.plan.t1)}/${fmt(p.snap.plan.t2)}</div>` : ''}</div>`).join('') : '<div class="mut">Ingen historik för denna tillgång ännu.</div>';
   }
-  el.querySelectorAll('.ref').forEach(r => r.onclick = () => highlight([r.dataset.ref]));
-  bindSummary(a); fillHistory(a.asset_id); if (document.getElementById('tradeCard')) loadTradeCard(a);
 }
 
 /* right column */
