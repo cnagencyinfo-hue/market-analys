@@ -198,3 +198,25 @@ Testat: Studs från nedre bandet (bb_studs) med stop 1–3 ATR, mål 0,5–1,5 A
 - Dagsdata (48 dagar 5-min, 588 dagar timdata) visade ingen kantlinje för ORB/VWAP. Riktig daghandel går inte att validera med gratisdata.
 
 Slutsats: veckohandel med dessa signaler är i praktiken jämnt, med små plusvärden efter kostnader. Ingen kort profil läggs till eftersom Stabil (stop 3, mål 3, 5 dagar) ligger på samma nivå. Appen visar nu vecko-mått: plusveckor, snitt, sämsta vecka och sämsta fyra veckor.
+
+## 17. Matematisk bevisprövning (analyst/stats.py, kortet "Är det bevisat?" i Framåttest)
+
+Metoder: bootstrap-intervall (blockbootstrap), permutationstest (teckenvändning), Holm och Benjamini–Hochberg för många tester, Deflated Sharpe, Monte Carlo av veckoutfall, Kelly, variance ratio (Lo–MacKinlay). Allt är ren numpy med tester i `tests/test_stats.py`. Data: 217 tillgångar, 10 743 avslutade affärer, x1 efter kostnader, in-sample.
+
+**Slumpen kan inte förklara systemet som helhet, men enskilda "bästa strategi per aktie" är brus.**
+- Alla affärer: snitt +0,66 % per affär (95 %: +0,53 till +0,80), vinstandel 55,5 % (54,5–56,4). På dagsnivå (1 535 signaldagar, korrelerade affärer medelvärdesbildade) +0,84 % (+0,50 till +1,23), p < 0,0001. Deflated Sharpe räknad på ca 1 000 provade varianter: 99,9 % sannolikhet att äkta Sharpe > 0.
+- Per klass och strategi klarar Månadsskifte (index), Studs från nedre bandet (aktier och index) korrigering för många tester (Holm). Råvaror/Djup dipp är en indikation (p = 0,005, 180 affärer) men klarar inte korrigeringen.
+- Per tillgång: 221 kombinationer, 44 med p < 0,05 (11 väntas av slump), 0 klarar Holm, 4 klarar BH 10 %. Urval per enskild tillgång är mestadels brus. Tilliten ligger i klass + strategi.
+- Per år: aktier/Studs positiv 10 av 11 år, index/Studs 8 av 11, index/Månadsskifte 8 av 12, råvaror/Djup dipp 9 av 11. Svaga år 2018 och 2022 (björnmarknader).
+
+**Varför köp-dipp har teoretiskt stöd (variance ratio):** aktier VR(10) median 0,89 och 66 % av aktierna har z < −2 (återgår mot snittet), index 0,93, råvaror 0,95–0,98 (20 % har z < −2). Senaste 8 åren svagare (aktier VR(5) 0,93). Gäller dagsdata; kan delvis vara bid-ask-studs och överlevnadsbias.
+
+**Vad som inte stöds:**
+- Veckodagstiming: ingen veckodag avviker signifikant (alla p > 0,11).
+- Marknadsstress som stoppregel: utfallet är inte monotont (stress 1,25–1,6 sämst, över 1,6 bäst). Ingen pausregel läggs till.
+
+**Vad som stöds:** volatilitet är förutsägbar (korrelation mellan |avkastning| imorgon och exponentiellt glidande snitt: median 0,37, 99 % av tillgångarna över 0,2). Insatsen ska därför styras av volatilitet, inte av känsla.
+
+**Hur många oberoende satsningar finns det?** Effektivt antal (deltagandekvot av korrelationsmatrisens egenvärden, senaste 3 år): index 7,0 av 51, aktier 19,5 av 151, råvaror 8,3 av 15, alla 17,7 av 217. Tre samtidiga positioner är alltså ofta färre än tre oberoende satsningar.
+
+**Veckoutfall (Monte Carlo, blockbootstrap, standardprofil, 2016→):** i 3 000 slumpade 26-veckorsperioder är utfallet minus i ca en av tre och 1 av 20 ligger under −6,8 % av kapitalet. Detta är spridning i historiska utfall, inte ett löfte.
