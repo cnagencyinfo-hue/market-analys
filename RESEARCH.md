@@ -260,3 +260,18 @@ Välj på 1980–2012 (IS), mät 2013→ (OOS), överskott mot matchad kontroll,
 - `track`-rutan i köpkortet visar överskott mot slumpköp, och köpnotisen varnar när fördelen inte kan skiljas från noll.
 
 **Att göra härnäst (inte gjort):** tillgångsfilter med punkt-i-tid-universum (överlevnadsbias), faktisk knock-out/Mini Future-modell, och att låta Framåttestet (live) avgöra om Månadsskifte håller.
+
+### 18b. Tvärsnittseffekter (veckohandel) – testade mot universumets snitt
+Köp de sämsta (reversal) eller bästa (momentum) i förra veckans/årets rangordning, håll en vecka, mät överskott mot snittet av alla tillgångar samma vecka. Klusterrobust p per månad.
+| Universum | Signal | Överskott/vecka | Delperioder (85–99 / 00–09 / 10–19 / 20→) |
+|---|---|---|---|
+| 51 index (inga överlevnadsproblem) | Reversal 1 v, köp fredag | +0,18 % (z 6,8) | +0,10 / +0,31 / +0,11 / +0,19 |
+| samma, köp måndag (1 dags fördröjning) | | +0,15 % (z 4,7) | +0,27 / +0,20 / **+0,05 / +0,09** |
+| 151 aktier (dagens storbolag) | Reversal 1 v | +0,39 % (z 8,0) | +0,49 / +0,62 / +0,09 / +0,27 |
+| samma, köp måndag | | +0,32 % | +0,46 / +0,46 / **+0,09 / +0,13** |
+| 151 aktier | Momentum 12–1 | +0,30 % (z 5,5) | +0,48 / +0,21 / +0,20 / +0,20 |
+| 15 råvaror | Reversal, momentum | ≈ 0 / negativt | – |
+Läsning: effekterna finns men har krympt till 0,05–0,13 % per vecka de senaste 15 åren. Aktiesiffrorna är dessutom uppblåsta av överlevnadsbias (dagens storbolag; "höga volatiliteten vann" +0,36 %/vecka är ett typiskt tecken). Efter spread och courtage på ett certifikat (ca 0,1–0,3 % per rundtur) återstår ingenting. Ingen ny strategi läggs till.
+
+### 18c. Kontoresultat, ärligt
+Uppspelning sedan 2016 med ärligt urval och courtage: +42,7 % på 10,9 år (≈ +3,4 %/år på kapitalet med 1 % risk per affär), max nedgång −25,7 %, Sharpe (vecko) 0,53. Det är i nivå med ett bredare aktieindex i risk/avkastning men med sämre nedgång i förhållande till vinsten, och sämre efter courtage vid små insatser. År med förlust: 2020, 2022, 2023, 2025.
