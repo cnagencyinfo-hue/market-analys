@@ -377,20 +377,26 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     if ranked:                                                          # samma dag: mest volatila först (samma prioritet som köpnotiserna)
         ts_all.sort(key=lambda x: (x["signal_ts"] // 86400, -x["atr_pct"]))
     for x in ts_all:
-        live = [(e, r, ex) for e, r, ex in live if e > x["signal_ts"]]
-        L = min(LEVS, key=lambda v: abs(v - min(risk.LEV_CAP.get(x["cls"], 2), int(prof["max_leverage"]))))
+        live = [t_ for t_ in live if t_[0] > x["signal_ts"]]
+        if any(t_[3] == x["asset_id"] for t_ in live):                         # redan öppen i samma tillgång (köpnotiserna visar bara en)
+            skipped["samma tillgång"] = skipped.get("samma tillgång", 0) + 1
+            continue
+        cap_l = min(risk.LEV_CAP.get(x["cls"], 2), int(prof["max_leverage"]))
+        mlp = float(prof.get("max_loss_pct_of_stake") or 100) / 100
+        cands = [v for v in LEVS if v <= cap_l and v * x["stop_atr"] * x["atr_pct"] / 100 <= mlp] or [1]      # samma regel som köpnotiserna: förlust vid stop får inte vara för stor andel av insatsen
+        L = max(cands)
         stop_loss = L * x["stop_atr"] * x["atr_pct"] / 100                     # förlust vid stop som andel av insatsen (utan gap)
         stake = risk.stake_for(risk_kr, max(2.0, stop_loss * 100), L, prof)     # samma storleksregel som köpnotiserna (avrundar nedåt, respekterar exponeringstaket)
         if len(live) >= maxp:
             skipped["platser"] += 1
             continue
-        if sum(r for _, r, _ in live) + risk_kr > max_risk + 1e-9:
+        if sum(t_[1] for t_ in live) + risk_kr > max_risk + 1e-9:
             skipped["risk"] += 1
             continue
-        if max_exp and sum(ex for _, _, ex in live) + stake * L > max_exp + 1e-9:
+        if max_exp and sum(t_[2] for t_ in live) + stake * L > max_exp + 1e-9:
             skipped["exponering"] += 1
             continue
-        live.append((x.get("exit_ts") or (x["signal_ts"] + max(1, int(x["hold"])) * 86400 * 1.5), risk_kr, stake * L))
+        live.append((x.get("exit_ts") or (x["signal_ts"] + max(1, int(x["hold"])) * 86400 * 1.5), risk_kr, stake * L, x["asset_id"]))
         fee = 2 * fee_of(stake)                                                 # köp + sälj
         taken.append({**x, "lev_used": L, "stake": stake, "fee": fee, "pnl": stake * x["ret"][L] - fee})
     closed = [x for x in taken if x["state"] == "stängd"]

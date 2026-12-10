@@ -143,7 +143,7 @@ def test_jamn_profile_only_changes_bb_studs_levels(monkeypatch):
 def test_replay_sizes_by_risk_and_limits_slots(tdb, monkeypatch):
     base = 1_700_000_000
     def mk(i, ret3):
-        return {"name": f"A{i}", "cls": "aktier", "strategy": "bb_studs", "strategy_name": "Studs från nedre bandet", "signal_ts": base + i * 3600, "state": "stängd", "reason": "mål" if ret3 > 0 else "stop",
+        return {"name": f"A{i}", "asset_id": f"a{i}", "cls": "aktier", "strategy": "bb_studs", "strategy_name": "Studs från nedre bandet", "signal_ts": base + i * 3600, "state": "stängd", "reason": "mål" if ret3 > 0 else "stop",
                 "bars": 3, "entry": 100.0, "exit_ts": base + 10 * 86400, "exit_px": 101.0, "hold": 20, "stop_atr": 3.0, "atr_pct": 2.0, "ret": {L: ret3 for L in forward.LEVS}}
     fake = [mk(0, 0.10), mk(1, -0.20), mk(2, 0.10), mk(3, 0.10), mk(4, 0.10)]
     monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": fake)
