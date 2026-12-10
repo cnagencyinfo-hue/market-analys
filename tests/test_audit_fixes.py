@@ -213,3 +213,15 @@ def test_query_params_reject_nan_and_zero(tmp_path, monkeypatch):
             r = c.get(url, cookies=ck, headers=h)
             assert r.status_code == 422, (url, r.status_code)
         assert c.post("/api/logout", cookies=ck, headers=h).status_code == 204
+
+
+def test_default_deny_and_headers_on_early_responses(tmp_path, monkeypatch):
+    from test_improvements import _client
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        for url, code in (("/healthz", 200), ("/anything", 401), ("/api/overview", 401), ("/static/app.js", 200)):
+            r = c.get(url)
+            assert r.status_code == code, (url, r.status_code)
+            assert r.headers.get("x-content-type-options") == "nosniff" and r.headers.get("x-frame-options") == "DENY" and "frame-ancestors" in r.headers.get("content-security-policy", ""), url
+        big = c.post("/api/assets", cookies={"cc_token": server.token()}, headers={"X-Requested-With": "cc"}, json={"id": "abc", "name": "x" * 500, "yahoo": "AAPL"})
+        assert big.status_code == 422

@@ -220,6 +220,18 @@ app.add_middleware(GZipMiddleware, minimum_size=800)
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
+    """Alla svar – även tidiga avslag – går via samma säkerhetsheaders."""
+    resp = await _guard(request, call_next)
+    path = request.url.path
+    resp.headers["Cache-Control"] = "no-cache" if path.startswith("/static/") else "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "DENY"
+    return resp
+
+
+async def _guard(request: Request, call_next):
     path = request.url.path
     if path == "/healthz":                                   # Renders hälsokontroll: avslöjar ingenting
         if time.time() - STATE["started"] > 1800 and "monitor" in stale_jobs():      # bevakningen hänger ⇒ be Render starta om (larmen är hela poängen)
@@ -228,12 +240,12 @@ async def guard(request: Request, call_next):
     host = (request.headers.get("host") or "").split(":")[0]
     if not _local_host(host):
         return Response("Forbidden host", status_code=403)
-    if path.startswith("/api/"):
+    if path.startswith("/api/") or not (path == "/" or path.startswith("/static/")):      # default-deny: allt utom startsidan (egen kontroll) och statiska filer kräver inloggning
         if not _same(request.cookies.get("cc_token"), token()):
             if request.cookies.get("cc_token"):                  # felaktig cookie räknas som felförsök (global spärr)
                 _fail_count("cookie:" + _client_ip(request), time.time(), add=True)
             return JSONResponse({"detail": "ej inloggad – öppna adressen med ?token=… från serverloggen"}, status_code=401)
-        if request.method in ("POST", "PUT", "PATCH"):
+        if path.startswith("/api/") and request.method in ("POST", "PUT", "PATCH"):
             raw = await request.body()
             if len(raw) > 262144:
                 return JSONResponse({"detail": "för stor förfrågan"}, status_code=413)
@@ -242,18 +254,12 @@ async def guard(request: Request, call_next):
                     json.loads(raw, parse_constant=_reject_const)   # NaN/Infinity ger ogiltig JSON hos webbläsaren och förstör beräkningar
                 except ValueError as e:
                     return JSONResponse({"detail": f"ogiltig JSON: {e}"}, status_code=400)
-        if request.headers.get("x-requested-with") != "cc":
+        if path.startswith("/api/") and request.headers.get("x-requested-with") != "cc":
             return JSONResponse({"detail": "saknar X-Requested-With"}, status_code=403)
         origin = request.headers.get("origin")
         if origin and not _local_host(origin.split("//")[-1].split(":")[0]):
             return JSONResponse({"detail": "otillåten origin"}, status_code=403)
-    resp = await call_next(request)
-    resp.headers["Cache-Control"] = "no-cache" if path.startswith("/static/") else "no-store"
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
-    resp.headers["Referrer-Policy"] = "no-referrer"
-    resp.headers["X-Frame-Options"] = "DENY"
-    return resp
+    return await call_next(request)
 
 
 @app.get("/")
@@ -313,10 +319,10 @@ def assets():
 
 class AssetIn(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9\-]{2,32}$")
-    name: str
-    group: str = "Övrigt"
-    yahoo: str | None = None
-    stooq: str | None = None
+    name: str = Field(min_length=1, max_length=80)
+    group: str = Field("Övrigt", max_length=40)
+    yahoo: str | None = Field(None, max_length=40, pattern=r"^[A-Za-z0-9.\-=^_/]+$")
+    stooq: str | None = Field(None, max_length=40, pattern=r"^[A-Za-z0-9.\-=^_/]+$")
 
 
 @app.post("/api/assets")
@@ -325,6 +331,8 @@ def add_asset(a: AssetIn):
         raise HTTPException(409, "id finns redan")
     if not (a.yahoo or a.stooq):
         raise HTTPException(400, "ange yahoo- eller stooq-symbol")
+    if db.one("SELECT COUNT(*) n FROM assets")["n"] >= 400:
+        raise HTTPException(400, "för många tillgångar (max 400)")
     db.x("INSERT INTO assets(id,name,grp,yahoo,stooq,sort) VALUES(?,?,?,?,?,?)", (a.id, a.name, a.group, a.yahoo, a.stooq, 500))
     try:
         r = md.get_bars(a.id, "1d", force=True)
@@ -449,8 +457,8 @@ def act(pid: str, a: ActIn):
 
 
 class InstrumentIn(BaseModel):
-    name: str | None = None
-    type: str = "plain"
+    name: str | None = Field(None, max_length=120)
+    type: str = Field("plain", max_length=30)
     leverage: float = 1
     direction: int = 1
     financing_level: float | None = None
@@ -463,9 +471,9 @@ class PaperIn(BaseModel):
     stake: float
     proposal_id: str | None = None
     instrument: InstrumentIn | None = None
-    order_type: str = "market"
+    order_type: str = Field("market", max_length=10)
     limit_price: float | None = None
-    note: str = ""
+    note: str = Field("", max_length=500)
     override: bool = False
 
 
@@ -512,21 +520,21 @@ class RealIn(BaseModel):
     price: float
     fees: float = 0
     ts: int | None = None
-    broker: str = "Avanza"
+    broker: str = Field("Avanza", max_length=40)
     instrument_id: int | None = None
-    instrument_name: str | None = None
-    ticker: str | None = None
-    isin: str | None = None
-    instrument_type: str = "plain"
+    instrument_name: str | None = Field(None, max_length=120)
+    ticker: str | None = Field(None, max_length=40)
+    isin: str | None = Field(None, max_length=20)
+    instrument_type: str = Field("plain", max_length=30)
     direction: int = 1
     leverage: float = 1
     financing_level: float | None = None
     knockout_level: float | None = None
     ratio: float = 1
-    price_symbol: str | None = None
-    proposal_id: str | None = None
+    price_symbol: str | None = Field(None, max_length=40)
+    proposal_id: str | None = Field(None, max_length=60)
     underlying_price: float | None = None
-    note: str = ""
+    note: str = Field("", max_length=500)
     plan: dict | None = None            # från KÖP NU-kortet: {entry, stop, t1, t2, hold_days}
     strategy: str | None = None
 
