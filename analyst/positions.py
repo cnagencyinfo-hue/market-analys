@@ -258,37 +258,16 @@ def close_paper(md, pid: int, qty: float | None = None) -> dict:
 
 
 # -------------------------------------------------------------- verklig affär
-def register_real(md, d: dict) -> dict:
-    """Registrera en affär som användaren själv gjort hos mäklaren. Ingen order skickas någonstans."""
-    side = d["side"]
-    if side not in ("buy", "sell"):
-        raise ValueError("side måste vara buy eller sell")
-    qty, price = float(d["qty"]), float(d["price"])
-    fees = float(d.get("fees", 0) or 0)
-    if not all(math.isfinite(v) for v in (qty, price, fees)) or qty <= 0 or price <= 0 or fees < 0 or qty > 1e9 or price > 1e9 or fees > 1e9:
-        raise ValueError("antal och pris måste vara ändliga tal > 0, avgifter ≥ 0")
-    for k in ("leverage", "ratio", "financing_level", "knockout_level", "underlying_price"):
-        v = d.get(k)
-        if v is not None and (not math.isfinite(float(v)) or abs(float(v)) > 1e9):
-            raise ValueError(f"{k} måste vara ett ändligt tal")
-    ts = int(d.get("ts") or time.time())
-    if ts > time.time() + 300:
-        raise ValueError("tidpunkten ligger i framtiden")
-    if not d.get("asset_id") or not md.asset(d["asset_id"]):
-        raise ValueError("välj underliggande tillgång (asset_id)")
+def _register_real_tx(md, d, side, qty, price, fees, ts, up):
+    """Position + första affär skapas i en och samma transaktion: ett fel lämnar aldrig en halv position kvar."""
     ins_id = d.get("instrument_id") or get_or_create_instrument({
         "name": d["instrument_name"], "ticker": d.get("ticker"), "isin": d.get("isin"), "underlying_asset_id": d["asset_id"],
         "type": d.get("instrument_type", "plain"), "direction": d.get("direction", 1), "leverage": d.get("leverage", 1),
         "financing_level": d.get("financing_level"), "knockout_level": d.get("knockout_level"), "ratio": d.get("ratio", 1),
         "price_symbol": d.get("price_symbol"), "currency": d.get("currency", "SEK")})
+    if d.get("instrument_id") and not db.one("SELECT 1 x FROM instruments WHERE id=?", (d["instrument_id"],)):
+        raise ValueError("okänt instrument (instrument_id)")
     pos = db.one("SELECT * FROM positions WHERE mode='real' AND instrument_id=? AND state='open'", (ins_id,))
-    up = d.get("underlying_price")
-    if up is None:
-        try:  # underliggande pris vid registreringen, endast om tidpunkten är 'nu' (±10 min)
-            if abs(ts - time.time()) < 600:
-                up = md.quote(d["asset_id"])["price"]
-        except Exception:  # noqa: BLE001
-            up = None
     if side == "buy":
         if not pos:
             snap, ver, strat = None, None, None
@@ -296,6 +275,8 @@ def register_real(md, d: dict) -> dict:
                 from . import proposals
                 snap = proposals.latest_snap(d["proposal_id"])
                 pv = db.one("SELECT current_version,strategy FROM proposals WHERE id=?", (d["proposal_id"],))
+                if not pv:
+                    raise ValueError("okänt förslag (proposal_id)")
                 ver, strat = pv["current_version"], pv["strategy"]
             elif d.get("plan"):                                   # plan från KÖP NU-kortet (strategisignal)
                 pp = d["plan"]
@@ -319,11 +300,55 @@ def register_real(md, d: dict) -> dict:
         pid = pos["id"]
         if qty > _calc(pid)["open_qty"] + 1e-9:
             raise ValueError("du säljer fler än du äger enligt registrerade affärer")
-    with db.tx() as c:
-        c.execute("INSERT INTO trades(position_id,side,qty,price,fees,ts,underlying_price,note) VALUES(?,?,?,?,?,?,?,?)",
-                  (pid, side, qty, price, fees, ts, up, d.get("note", "")))
-        if side == "sell" and abs(_calc(pid)["open_qty"]) < 1e-9:
-            c.execute("UPDATE positions SET state='closed', closed_at=? WHERE id=?", (ts, pid))
+    if side == "sell" and not _timeline_ok(pid, {"side": "sell", "qty": qty, "ts": ts, "id": 10**12}):
+        raise ValueError("försäljningen ligger före köpet i tid (eller säljer mer än du ägde då) – kontrollera tidpunkten")
+    c = db.conn()
+    c.execute("INSERT INTO trades(position_id,side,qty,price,fees,ts,underlying_price,note) VALUES(?,?,?,?,?,?,?,?)",
+              (pid, side, qty, price, fees, ts, up, d.get("note", "")))
+    if side == "sell" and abs(_calc(pid)["open_qty"]) < 1e-9:
+        c.execute("UPDATE positions SET state='closed', closed_at=? WHERE id=?", (ts, pid))
+    return pid, ins_id
+
+
+def register_real(md, d: dict) -> dict:
+    """Registrera en affär som användaren själv gjort hos mäklaren. Ingen order skickas någonstans."""
+    side = d["side"]
+    if side not in ("buy", "sell"):
+        raise ValueError("side måste vara buy eller sell")
+    qty, price = float(d["qty"]), float(d["price"])
+    fees = float(d.get("fees", 0) or 0)
+    if not all(math.isfinite(v) for v in (qty, price, fees)) or qty <= 0 or price <= 0 or fees < 0 or qty > 1e9 or price > 1e9 or fees > 1e9:
+        raise ValueError("antal och pris måste vara ändliga tal > 0, avgifter ≥ 0")
+    for k in ("leverage", "ratio", "financing_level", "knockout_level", "underlying_price"):
+        v = d.get(k)
+        if v is not None and (not math.isfinite(float(v)) or abs(float(v)) > 1e9):
+            raise ValueError(f"{k} måste vara ett ändligt tal")
+    ts = int(d.get("ts") or time.time())
+    if ts > time.time() + 300:
+        raise ValueError("tidpunkten ligger i framtiden")
+    if ts < 946684800:
+        raise ValueError("tidpunkten är orimligt gammal")
+    if d.get("direction", 1) not in (1, -1):
+        raise ValueError("direction måste vara 1 (BULL/lång) eller -1 (BEAR/kort)")
+    if d.get("plan"):
+        pp = d["plan"]
+        try:
+            e0, st0, t10 = float(pp["entry"]), float(pp["stop"]), float(pp["t1"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("planen saknar entry/stop/mål")
+        if not all(math.isfinite(v) for v in (e0, st0, t10)) or not (0 < st0 < e0 < t10):
+            raise ValueError("planen måste ha 0 < stop < entry < mål")
+    if not d.get("asset_id") or not md.asset(d["asset_id"]):
+        raise ValueError("välj underliggande tillgång (asset_id)")
+    up = d.get("underlying_price")
+    if up is None:
+        try:  # underliggande pris vid registreringen, endast om tidpunkten är 'nu' (±10 min)
+            if abs(ts - time.time()) < 600:
+                up = md.quote(d["asset_id"])["price"]
+        except Exception:  # noqa: BLE001
+            up = None
+    with db.tx():
+        pid, ins_id = _register_real_tx(md, d, side, qty, price, fees, ts, up)
     rule_warn = []
     if side == "buy":
         from . import risk
@@ -344,6 +369,49 @@ def register_real(md, d: dict) -> dict:
     v = position_view(md, pid)
     v["rule_warnings"] = rule_warn
     return v
+
+
+
+
+def _timeline_ok(pid: int, extra: dict | None = None, skip_id: int | None = None) -> bool:
+    """Håller antalet sig ≥ 0 i varje ögonblick om man spelar upp alla affärer i tidsordning (med ev. extra affär)? Hindrar fantomvinster av efterregistrerade säljar."""
+    tr = [t for t in db.q("SELECT id,side,qty,ts FROM trades WHERE position_id=?", (pid,)) if t["id"] != skip_id]
+    if extra:
+        tr.append(extra)
+    q = 0.0
+    for t in sorted(tr, key=lambda t: (t["ts"], 0 if t["side"] == "buy" else 1, t["id"])):
+        q += t["qty"] if t["side"] == "buy" else -t["qty"]
+        if q < -1e-9:
+            return False
+    return True
+
+
+def delete_real_trade(md, trade_id: int) -> dict:
+    """Ta bort en felregistrerad VERKLIG affär (ångra misstag). Positionen räknas om; är det positionens enda affär tas positionen bort.
+    Ingenting skickas till mäklaren – det här rättar bara appens egen logg. Händelsen sparas som revisionsspår."""
+    t = db.one("SELECT t.*, p.mode, p.asset_id FROM trades t JOIN positions p ON p.id=t.position_id WHERE t.id=?", (trade_id,))
+    if not t:
+        raise ValueError("affären finns inte")
+    if t["mode"] != "real":
+        raise ValueError("bara verkliga affärer kan tas bort här")
+    pid = t["position_id"]
+    if not _timeline_ok(pid, None, skip_id=trade_id):
+        raise ValueError("kan inte ta bort köpet så länge det finns försäljningar som bygger på det – ta bort försäljningen först")
+    with db.tx() as c:
+        c.execute("DELETE FROM trades WHERE id=?", (trade_id,))
+        left = c.execute("SELECT COUNT(*) n FROM trades WHERE position_id=?", (pid,)).fetchone()["n"]
+        if left == 0:
+            c.execute("DELETE FROM positions WHERE id=?", (pid,))
+        else:
+            qty = _calc(pid)["open_qty"]
+            if abs(qty) < 1e-9:
+                last = c.execute("SELECT MAX(ts) m FROM trades WHERE position_id=?", (pid,)).fetchone()["m"]
+                c.execute("UPDATE positions SET state='closed', closed_at=? WHERE id=?", (last, pid))
+            else:
+                c.execute("UPDATE positions SET state='open', closed_at=NULL WHERE id=?", (pid,))
+    db.event("trade_deleted", f"Verklig affär #{trade_id} ({t['side']} {t['qty']:g} @ {t['price']:g}) borttagen ur loggen (position #{pid})", "info", t["asset_id"], None, pid,
+             dedupe=f"del:{trade_id}")
+    return {"deleted": trade_id, "position_removed": left == 0}
 
 
 # ----------------------------------------------------------------- beräkning

@@ -511,6 +511,11 @@ def real_trade(r: RealIn):
     return _wrap(positions.register_real, md, d)
 
 
+@app.delete("/api/real/trades/{tid}")
+def real_trade_delete(tid: int):
+    return _wrap(positions.delete_real_trade, md, tid)
+
+
 @app.get("/api/positions")
 def list_positions(mode: str, state: str | None = None):
     if mode not in ("paper", "real"):

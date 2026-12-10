@@ -65,3 +65,46 @@ def test_stale_data_gives_no_signal(tdb):
     for i in range(3):
         db.x("INSERT OR REPLACE INTO bars(asset_id,tf,ts,o,h,l,c) VALUES('gold','1d',?,1,1,1,1)", (now - 30 * 86400 + i * 86400,))
     assert strategies.signal_for("gold") is None
+
+
+def test_bars_dedupe_across_sources_and_sanity(tdb):
+    import pandas as pd
+    day = 1_700_000_000 // 86400 * 86400
+    def frame(off, close):
+        return pd.DataFrame({"ts": [day + off, day + 86400 + off], "o": [close, close], "h": [close + 1, close + 1], "l": [close - 1, close - 1], "c": [close, close], "v": [0, 0]})
+    marketdata._store("gold", "1d", frame(14 * 3600 + 1800, 100.0), {}, "yahoo:GC=F")       # öppningstid
+    marketdata._store("gold", "1d", frame(0, 101.0), {}, "stooq:xauusd")                      # 00:00 UTC
+    rows = db.q("SELECT ts,c FROM bars WHERE asset_id='gold' AND tf='1d' ORDER BY ts")
+    assert len(rows) == 2 and all(r["c"] == 101.0 for r in rows)                            # en rad per dag
+    bad = pd.DataFrame({"ts": [day + 5 * 86400, day + 6 * 86400, day + 7 * 86400], "o": [1, 1, 1], "h": [2, 0.5, 2], "l": [1, 1, 1], "c": [1.5, 0.7, 0], "v": [0, 0, 0]})
+    marketdata._store("gold", "1d", bad, {}, "x")
+    assert len(db.q("SELECT 1 FROM bars WHERE asset_id='gold' AND tf='1d'")) == 3           # bara rad 1 av de tre nya var giltig
+    c = db.conn()
+    c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','1d',?,1,2,1,1.5,0,'old',1)", (day + 3600,))
+    assert db.dedupe_daily_bars(c) == 1
+
+
+def test_real_trades_atomic_validated_and_deletable(tdb):
+    import pytest
+    from analyst import positions
+    from test_command_center import FakeMD
+    md = FakeMD()
+    now = int(time.time())
+    base = {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "X"}
+    n0 = len(db.q("SELECT 1 FROM positions"))
+    for bad in ({"instrument_id": 9999, "instrument_name": None}, {"plan": {"entry": 100, "stop": 0, "t1": 110}}, {"plan": {"entry": 100, "stop": 101, "t1": 110}}, {"direction": 2}, {"ts": 5}):
+        with pytest.raises(ValueError):
+            positions.register_real(md, {**base, "ts": now - 60, **bad})
+    assert len(db.q("SELECT 1 FROM positions")) == n0                       # inget halvt skapat
+    v = positions.register_real(md, {**base, "ts": now - 600})
+    pid = v["id"]
+    with pytest.raises(ValueError):                                         # sälj med tidpunkt FÖRE köpet => ingen fantomvinst
+        positions.register_real(md, {**base, "side": "sell", "qty": 10, "price": 90, "ts": now - 3 * 86400})
+    positions.register_real(md, {**base, "side": "sell", "qty": 4, "price": 110, "ts": now - 300})
+    t = db.q("SELECT id,side FROM trades WHERE position_id=? ORDER BY id", (pid,))
+    with pytest.raises(ValueError):                                         # köpet kan inte tas bort medan en säljning bygger på det
+        positions.delete_real_trade(md, t[0]["id"])
+    positions.delete_real_trade(md, t[1]["id"])
+    assert positions._calc(pid)["open_qty"] == 10
+    r = positions.delete_real_trade(md, t[0]["id"])
+    assert r["position_removed"] and db.one("SELECT 1 x FROM positions WHERE id=?", (pid,)) is None

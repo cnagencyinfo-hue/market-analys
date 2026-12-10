@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import numpy as np
 import pandas as pd
 
 from . import db
@@ -154,11 +155,30 @@ def load_csv(path: str):
     return df.dropna(subset=["h", "l", "c"]), {"price": None, "price_ts": None}
 
 
+def sane_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Kastar rader som inte kan vara riktiga priser: icke-ändliga, ≤ 0, h < l eller stängning utanför dagens spann. Returnerar (rena rader, antal bortkastade)."""
+    n0 = len(df)
+    ok = df[["h", "l", "c"]].apply(pd.to_numeric, errors="coerce").notna().all(axis=1)
+    d = df[ok].copy()
+    for k in ("o", "h", "l", "c"):
+        d[k] = pd.to_numeric(d[k], errors="coerce")
+    good = (d.h > 0) & (d.l > 0) & (d.c > 0) & (d.h >= d.l) & (d.c <= d.h * 1.002) & (d.c >= d.l * 0.998)
+    d = d[good & np.isfinite(d.h) & np.isfinite(d.l) & np.isfinite(d.c)]
+    return d, n0 - len(d)
+
+
 def _store(asset_id: str, tf: str, df: pd.DataFrame, meta: dict, source: str):
     t = int(time.time())
+    df, rejected = sane_rows(df)
+    if rejected:
+        meta = {**meta, "rejected_rows": rejected}
     rows = [(asset_id, tf, int(r.ts), float(r.o) if pd.notna(r.o) else float(r.c), float(r.h), float(r.l), float(r.c), float(r.v), source, t)
             for r in df.itertuples()]
     with db.tx() as c:
+        if tf in ("1d", "1wk") and rows:
+            # en källa kan lägga dagsstapeln på öppningstid, en annan på 00:00 UTC: samma dag får aldrig finnas två gånger (förgiftar SMA/ATR)
+            c.executemany("DELETE FROM bars WHERE asset_id=? AND tf=? AND ts>=? AND ts<? AND ts<>?",
+                          [(asset_id, tf, r[2] // 86400 * 86400, r[2] // 86400 * 86400 + 86400, r[2]) for r in rows])
         c.executemany("INSERT OR REPLACE INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
         c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES(?,?,?,?,?)",
                   (asset_id, tf, json.dumps(meta), t, source))

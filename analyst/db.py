@@ -97,6 +97,18 @@ def init() -> None:
         cols = {r["name"] for r in c.execute("PRAGMA table_info(events)")}
         if "notified" not in cols:  # migration
             c.execute("ALTER TABLE events ADD COLUMN notified INTEGER DEFAULT 0")
+        dedupe_daily_bars(c)
+
+
+def dedupe_daily_bars(c) -> int:
+    """Städa dagsstaplar som lagrats två gånger under olika tidsstämplar (Yahoo öppningstid + Stooq 00:00 UTC). Behåller den senast hämtade."""
+    try:
+        cur = c.execute("""DELETE FROM bars WHERE tf IN ('1d','1wk') AND EXISTS (
+            SELECT 1 FROM bars b2 WHERE b2.asset_id=bars.asset_id AND b2.tf=bars.tf AND b2.ts>=bars.ts/86400*86400 AND b2.ts<bars.ts/86400*86400+86400
+              AND b2.ts<>bars.ts AND (b2.fetched_at>bars.fetched_at OR (b2.fetched_at=bars.fetched_at AND b2.ts>bars.ts)))""")
+        return cur.rowcount
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def setting(key: str, default=None):
