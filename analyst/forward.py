@@ -240,3 +240,25 @@ def time_to_target(cls: str, strategy_name: str, days: int = 1095) -> dict | Non
     if len(hits) < 5:
         return None
     return {"median": float(np.median(hits)), "p75": float(np.quantile(hits, 0.75)), "n": len(hits), "of": len(closed), "hit_share": len(hits) / max(1, len(closed))}
+
+
+def track_record(cls: str, strategy_name: str, lev: int, days: int = 1095) -> dict | None:
+    """Hur liknande lägen gått: samma klass och strategi, uppspelade över ~3 år med samma stop/mål/tid-regler och kostnader.
+    Samma källa som Framåttestet, så siffrorna i köpkortet och i Framåttest alltid stämmer överens."""
+    closed = [x for x in _trades_cached(days) if x["state"] == "stängd" and x["cls"] == cls and x["strategy_name"] == strategy_name]
+    if len(closed) < 20:
+        return None
+    L = min(LEVS, key=lambda x: abs(x - lev))
+    r = np.array([x["ret"][L] for x in closed])
+    win, loss = r[r > 0].sum(), -r[r < 0].sum()
+    ts = np.array([x["signal_ts"] for x in closed])
+    span_w = max(1.0, (ts.max() - ts.min()) / 86400 / 7)
+    yrs = {}
+    for t, v in zip(ts, r):
+        yrs.setdefault(datetime.fromtimestamp(int(t), timezone.utc).year, []).append(v)
+    full = [np.mean(v) for v in yrs.values() if len(v) >= 10]
+    reasons = [str(x["reason"]) for x in closed]
+    return {"n": len(r), "lev": L, "win": float((r > 0).mean()), "mean": float(r.mean()), "median": float(np.median(r)), "pf": float(win / loss) if loss > 0 else None,
+            "worst": float(r.min()), "p10": float(np.quantile(r, 0.10)), "per_week": float(len(r) / span_w), "from": datetime.fromtimestamp(int(ts.min()), timezone.utc).strftime("%Y-%m"),
+            "years_pos": int(sum(1 for m in full if m > 0)), "years": len(full),
+            "ended": {"mål": sum(1 for s in reasons if s.startswith("mål")) / len(r), "stop": sum(1 for s in reasons if s.startswith("stop")) / len(r), "tid": sum(1 for s in reasons if s == "tid") / len(r)}}

@@ -297,6 +297,17 @@ def test_notifications_dedupe_quiet_hours_and_no_channel(tdb, monkeypatch):
     assert b"ny kritisk" in sent[-1][1]
 
 
+def test_night_buy_signal_is_delivered_in_the_morning(tdb, monkeypatch):
+    sent = []
+    monkeypatch.setenv("NTFY_TOPIC", "t")
+    db.event("buy_signal", "KÖP Test", "high", dedupe="n1")
+    night = datetime(2026, 12, 1, 22, 30).timestamp()
+    db.x("UPDATE events SET ts=?", (int(night),))
+    assert notify.dispatch(lambda u, d, h: sent.append(d), now=night)["sent"] == 0          # tyst natt
+    morning = datetime(2026, 12, 2, 7, 5).timestamp()                                        # 8,5 h senare: ska inte ha gått förlorad
+    assert notify.dispatch(lambda u, d, h: sent.append(d), now=morning)["sent"] == 1
+
+
 def test_notification_rate_limit(tdb, monkeypatch):
     monkeypatch.setenv("NTFY_TOPIC", "t")
     now = datetime(2026, 12, 1, 12, 0).timestamp()

@@ -273,7 +273,8 @@ async function detailPlan(a, el) {
   el.innerHTML = `<div class="dsum"><div class="d-top"><b>BULL ${esc(nm.split(' ')[0].toUpperCase())} X${p.lev}</b><span class="mut">${esc(p.strategy)}</span></div>
     <div class="tc-row"><span class="lbl">Hävstång</span>${p.levs.filter(r => [1, 2, 3, 5, 10].includes(r.lev)).map(r => `<button class="levbtn ${r.lev === p.lev ? 'on' : ''} ${r.ok ? '' : 'off'}" data-l="${r.lev}">x${r.lev}</button>`).join('')}
       <span class="lbl" style="margin-left:14px">Insats</span>${[1000, 2500, 5000, 10000].map(v => `<button class="levbtn ${v === stake ? 'on' : ''}" data-st="${v}">${fmt(v, 0)}</button>`).join('')}${S.stake3 ? '' : `<span class="mut small">förslag ${fmt(z.stake, 0)} kr</span>`}</div>
-    <div class="d-plan"><div><span>Förlust vid stop</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Vinst vid mål</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div>${p.expectation ? `<div><span>Snitt per affär</span><b class="${p.expectation.mean >= 0 ? 'up' : 'dn'}">${p.expectation.mean >= 0 ? '+' : ''}${fmt(p.expectation.mean * 100, 1)} %</b><em>${p.expectation.n} affärer</em></div>` : ''}</div>
+    <div class="d-plan"><div><span>Förlust vid stop</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Vinst vid mål</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
+    ${trackBlock(p)}
     ${dayMoves(id)}
     ${!p.ok_rules ? `<div class="blk">x${p.lev} bryter mot dina riskregler: ${esc((p.reasons || []).join('; '))}</div>` : ''}</div>`;
   el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { S.lev[id] = Number(b.dataset.l); detailPlan(a, el); });
@@ -304,11 +305,20 @@ async function renderBuyBlock() {
       <div class="small mut">Förlust vid stop ca ${fmt(z.risk_kr, 0)} kr (${fmt(z.risk_pct, 1)} % av kapitalet)</div>
       <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
       <div class="small mut">${esc(timingLine(p))}</div>
+      ${trackBlock(p)}
       ${v}
       <div class="row"><button class="btn" data-bought="${esc(i.id)}"> Jag köpte</button><button class="btn sec small" data-open="${esc(i.id)}">Visa hela planen →</button></div></div>`; } catch (e) { return ''; } }));
   box.innerHTML = `<div class="buyblock">${cards.join('')}</div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   box.querySelectorAll('[data-bought]').forEach(b => b.onclick = async () => { const i = buys.find(x => x.id === b.dataset.bought), L = S.lev[i.id]; const p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`); boughtModal(i, p); });
+}
+const sg = v => (v >= 0 ? '+' : '−') + fmt(Math.abs(v) * 100, 1) + ' %';
+function trackBlock(p) {
+  const t = p.track; if (!t) return '';
+  const e = t.ended;
+  return `<div class="track"><div class="tr-h">Så gick liknande lägen <span class="mut">(${t.n} affärer sedan ${t.from}, x${t.lev}, efter kostnader)</span></div>
+    <div class="tr-g"><div><span>Vinst i</span><b>${fmt(t.win * 10, 0)} av 10</b></div><div><span>Snitt per affär</span><b class="${t.mean >= 0 ? 'up' : 'dn'}">${sg(t.mean)}</b></div><div><span>1 av 10 sämre än</span><b class="dn">${sg(t.p10)}</b></div><div><span>Sämsta</span><b class="dn">${sg(t.worst)}</b></div></div>
+    <div class="small mut">Slutade: mål ${fmt(e['mål'] * 100, 0)} %, stop ${fmt(e.stop * 100, 0)} %, tidsgräns ${fmt(e.tid * 100, 0)} %. Positivt snitt ${t.years_pos} av ${t.years} år. Strategin valdes i efterhand, räkna med något sämre.</div></div>`;
 }
 const timingLine = p => p.timing ? `Förväntad tid till mål ca ${fmt(p.timing.median, 0)} dagar när det händer. Målet nås i ca ${fmt(p.timing.hit_share * 100, 0)} % av affärerna, annars avslutas de av stop eller tid.` : '';
 function manualBuyModal(id) {
@@ -703,7 +713,7 @@ async function renderRisk(el) {
     ${cal.length ? `<table>${cal.map(c => `<tr><td>${dt(c.ts)}</td><td>${esc(c.name)}</td><td>${c.verified ? '<span class="ok small">verifierad</span>' : `<span class="small" style="color:var(--warn)">uppskattad</span> <button class="btn sec small" data-v="${c.id}">Bekräfta</button>`}</td><td><button class="btn dng small" data-d="${c.id}">×</button></td></tr>`).join('')}</table>` : '<div class="mut small">Inga händelser inlästa.</div>'}
     <div class="row"><button class="btn sec small" id="calRef">Uppdatera från Fed</button><button class="btn sec small" id="calAdd">+ Egen händelse</button></div><div class="mut small">FOMC hämtas från federalreserve.gov. Jobbdata och KPI är UPPSKATTADE (BLS blockerar automatisk hämtning) – bekräfta eller rätta datum själv.</div>
     <div class="sec-t">Mobilnotiser</div><div class="small">${nf.channels.length ? 'Aktiva kanaler: <b>' + nf.channels.join(', ') + '</b>' : '<span class="no">Ingen kanal konfigurerad.</span> ' + esc(nf.help)}</div>
-    <div class="row"><button class="btn sec small" id="ntTest" ${nf.channels.length ? '' : 'disabled'}>Skicka testnotis</button></div><div class="mut small">Notiser innehåller tillgång och nivåer men aldrig belopp. Använd en slumpad, hemlig ntfy-topic. Tysta timmar 22–07 (bara kritiska).</div>`;
+    <div class="row"><button class="btn sec small" id="ntTest" ${nf.channels.length ? '' : 'disabled'}>Skicka testnotis</button></div><div class="mut small">Köpnotiser innehåller produkt, föreslagen insats och nivåer i kr, men inga kontouppgifter. Använd en slumpad, hemlig ntfy-topic. Tysta timmar 22–07: bara stop-notiser skickas då, övriga väntar till 07.</div>`;
   $('#riskSave').onclick = async () => { const f = Object.fromEntries(new FormData($('#riskForm'))); Object.keys(f).forEach(k => f[k] = Number(f[k])); try { await api('/api/risk', { method: 'POST', body: f }); $('#riskMsg').textContent = ' Sparat'; renderRight(); } catch (e) { $('#riskMsg').innerHTML = `<span class="no"> ${esc(e.message)}</span>`; } };
   el.querySelectorAll('[data-v]').forEach(b => b.onclick = async () => { await api(`/api/calendar/${b.dataset.v}/verify`, { method: 'POST' }); renderRight(); });
   el.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { await api(`/api/calendar/${b.dataset.d}`, { method: 'DELETE' }); renderRight(); });

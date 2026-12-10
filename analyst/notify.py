@@ -78,11 +78,11 @@ def dispatch(transport=None, now: float | None = None) -> dict:
     sent_h = db.one("SELECT COUNT(*) n FROM notify_log WHERE ts>? AND ok=1", (now - 3600,))["n"]
     hour = datetime.fromtimestamp(now, SE).hour
     quiet = hour >= QUIET[0] or hour < QUIET[1]
-    pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND ts>? ORDER BY id", (now - 6 * 3600,))
+    pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND ts>? ORDER BY id", (now - 12 * 3600,))
     sent = 0
     for e in pend:
         if quiet and e["severity"] != "critical":
-            continue                                         # väntar tills tysta timmar slutat (inom 6 h-fönstret)
+            continue                                         # väntar tills tysta timmar slutat (inom 12 h-fönstret)
         if sent_h + sent >= MAX_PER_HOUR:
             break
         title = {"buy_signal": "KÖP", "target_hit": "MÅL NÅTT", "stop_hit": "STOP NÅDD", "time_out": "TID UT"}.get(e["kind"]) or (e["kind"] or "händelse")

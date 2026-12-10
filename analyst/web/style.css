@@ -353,3 +353,9 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 .regplan .rp-t{font-size:11px;text-transform:uppercase;letter-spacing:.05em;opacity:.65;margin-bottom:2px}
 .regplan>div:not(.rp-t){display:flex;justify-content:space-between;font-size:14px}.regplan span{opacity:.7}
 .regplan .rp-note{font-size:12px;opacity:.7;display:block!important;margin-top:2px}
+
+.track{margin:8px 0;padding:8px 10px;border:1px solid var(--line,#2a3140);border-radius:8px;background:rgba(255,255,255,.02)}
+.track .tr-h{font-weight:600;margin-bottom:6px}
+.track .tr-g{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:6px}
+.track .tr-g span{display:block;font-size:11px;opacity:.7}
+.track .tr-g b{font-size:15px}
