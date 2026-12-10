@@ -133,3 +133,12 @@ Bredare sökning: 22 strategier × med/utan trendfilter × stop (1/1,5/2/3 ATR) 
 `analyst/leverlab.py` (statisk tabell `leverlab.json.gz`, sidan 🔬 Lärlabb): samma insats på varje affär, hävstång x1–x20 mot fasta hålltider 1–20 dagar, med och utan stop (2 ATR), per marknad/strategi samt slumpat köp som jämförelse. Mått: tillväxt (ln(1+r), golv −99 %), snitt kr, vinstandel, sprängda, sämsta 5 %.
 
 Huvudresultat (gamla data, efter kostnader): positivt *snitt* räcker inte – med upprepade lika stora insatser blir tillväxten negativ redan från ca x3–x4 på aktier och x5 på index, och kraftigt negativ från x10. Bäst tillväxt hamnar vid x1–x3 med 10–20 dagars håll (aktier/bb_studs x1 20 d: +1,16 %/affär; index/bb_studs med stop x3 20 d: +0,56 %). Slumpat köp med hävstång ≥ x2 är negativt nästan överallt (dagligt ombalanserade produkter förlorar på volatilitet). Framåttestet loggar nu x1,2,3,4,5,10,15,20 för varje signal.
+
+## 9. Sannolikhetsmaskinen: kalibrering (2026-12-10)
+
+`analyst/calib.py` (statisk tabell `calib.json.gz`, visas på sidan Bevis). 217 tillgångar, 226 000 prognoser, strikt framåt: residualpoolen tränad på de första 40 % av varje historia, utvärdering på resten. Tre volatilitetsmodeller (konstant / EWMA 0,94 / GARCH-lik med återgång) matar en bootstrap med 300 banor per punkt; händelser: uppåt efter 10/20 dagar, mål-före-stop (2/3 ATR 10 d, 3/6 ATR 20 d). Jämfört med grundfrekvensen via Brier skill.
+
+- **Volatilitet går att förutsäga:** korrelation prognos↔utfall 0,75 (GARCH-lik) mot 0,46 för konstant vol.
+- **Riktning går inte:** skill ≈ −0,3 %; efter omkalibrering är lutningen ≈ 0 (modellens "66 %" skulle i verkligheten vara ≈ grundfrekvensen 55 %).
+- **Mål före stop:** råmodellen överskattar träffsannolikheten (förutspår 20 %, utfall 13,5 %) och har negativ skill; efter omkalibrering (Platt, fit på halva tillgångarna, test på andra halvan) ≈ +0,2–0,3 % skill – i praktiken inget övertag, men rangordningen är rätt (högsta kvintilen 15 % mot lägsta 12 %).
+- **Slutsats:** en simuleringsmaskin ger inte riktningsövertag här. Värdet ligger i volatilitetsprognosen: riskstorlek, stop-avstånd, hävstångsval.

@@ -790,6 +790,16 @@ async function renderRisk(el) {
   $('#calAdd').onclick = () => modal('Egen händelse', [{ name: 'name', label: 'Namn' }, { name: 'ts', label: 'Tid', type: 'datetime-local' }], async v => { await api('/api/calendar', { method: 'POST', body: { name: v.name, ts: Math.floor(new Date(v.ts).getTime() / 1000) } }); renderRight(); });
   $('#ntTest').onclick = async () => { try { await api('/api/notify/test', { method: 'POST' }); alert('Skickad'); } catch (e) { alert(e.message); } };
 }
+async function renderCalib(el) {
+  let t; try { t = await api('/api/calib'); } catch (e) { return; }
+  const E = t.events, sk = k => E[k].garch.skill * 100, nm = { upp10: 'Uppåt efter 10 dagar', upp20: 'Uppåt efter 20 dagar', mal_2_3_10: 'Mål före stop (2/3 ATR, 10 d)', mal_3_6_20: 'Mål före stop (3/6 ATR, 20 d)' };
+  const v = t.vol;
+  el.insertAdjacentHTML('afterbegin', `<div class="panel"><div class="ptitle">🎲 Sannolikhetsmaskinen – stämmer simuleringarna?</div>
+    <div class="small mut">${esc(t.note)} ${t.n_assets} tillgångar, ${fmt(E.upp10.n, 0)} prognoser.</div>
+    <table><tr><th>Vad modellen prognostiserar</th><th class="r">Skill mot grundfrekvens</th></tr>${Object.keys(nm).map(k => `<tr><td>${nm[k]}</td><td class="r ${sk(k) >= 0 ? 'up' : 'dn'}">${sk(k) >= 0 ? '+' : ''}${fmt(sk(k), 2)} %</td></tr>`).join('')}
+    <tr><td><b>Svängningar (volatilitet), korrelation mot utfall</b></td><td class="r up"><b>${fmt(v.garch.korr, 2)}</b> <span class="mut small">(konstant: ${fmt(v.konstant.korr, 2)})</span></td></tr></table>
+    <div class="small" style="margin-top:8px"><b>Så läser du det:</b> noll eller negativ skill = simuleringen vet inte mer än den enkla grundfrekvensen. Riktningen går inte att förutsäga bättre än så. <b>Svängningarna går däremot</b> – och det är där maskinen faktiskt tillför något (riskstorlek, stop-avstånd, hävstång).</div></div>`);
+}
 async function renderResearch(el) {
   const [r, lb] = await Promise.all([api('/api/research'), api('/api/leverlab')]);
   const LB = lb.latest;
@@ -1014,7 +1024,7 @@ function renderPage() {
   if (p === 'hist') return renderHistory();
   if (p === 'lab') return renderLab();
   if (CLASSP.includes(p)) return renderClassPage(p);
-  const m = { fwd: ['🧪 Framåttest', renderForward], events: ['🔔 Notiser', renderEvents], research: ['🔬 Bevis', renderResearch], learn: ['🎓 Lär dig', renderLearn] }[p];
+  const m = { fwd: ['🧪 Framåttest', renderForward], events: ['🔔 Notiser', renderEvents], research: ['🔬 Bevis', async b => { await renderResearch(b); await renderCalib(b); }], learn: ['🎓 Lär dig', renderLearn] }[p];
   if (!m) return renderHome();
   const b = wrap(m[0]); Promise.resolve(m[1](b)).catch(e => { b.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; });
 }
