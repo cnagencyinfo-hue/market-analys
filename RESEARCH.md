@@ -55,6 +55,7 @@ och i upptrendsregimen försvinner det mesta av överskottet (index x10 +0,60 %)
 Dashboarden visar därför närmaste historiska inställning vid varje plan, med den här varningen.
 
 ## 6. Strategibibliotek – 22 strategier mot slumpkontroll (`analyst/strategies.py`)
+> **Delvis överspelad (§18):** tabellerna nedan är medelvärden över alla marknader och månadsviktade; poolat överskott per affär och walk-forward står i §18. Månadsskifte på index är det enda som överlever (≈ +0,14 % per affär efter 2013, p ≈ 0,07).
 22 långa strategier (brytningar, högre botten, dippar, RSI2, Bollinger-studs, IBS, kapitulation, volatilitetskläm, kalender- och säsongseffekter m.fl.) × 45 utgångar (stop 1/1,5/2 ATR, mål 1/2/3 ATR, tid 1/3/5/10/20 dagar) på 217 marknader med all historik (ca 86 miljoner affärsutfall).
 **Kontroll:** samma utgång med slumpmässiga ingångar (var 5:e dag). En strategi måste slå kontrollen – annars är det bara marknadens uppgång.
 
@@ -179,6 +180,7 @@ Masterdokumentet (ICT, orderflow, options, macro, quant, Zanshin) testades så l
 **Profilerna på ett konto (uppspelning 3 år, insats så att förlust vid stop ≈ 1 % av kapitalet, högst N samtidiga positioner):** Standard med 3 / 5 / 8 platser: +9,4 / +14,8 / +27,1 % per år (största nedgång 9 / 17 / 19 % av 100 000 kr). Jämn: +1,9 / +1,2 / +4,2 % per år (nedgång 11 / 18 / 27 %). Den höga träffprocenten (63–67 %) räcker alltså inte: när insatsen sätts efter stoppavståndet blir varje vinst ca 0,5 R mot −1 R vid förlust. Slutsats: Standard är klart bättre på pengar; Jämn visas bara som jämförelse. Fler platser ger mer vinst men proportionellt större nedgång; det är ingen gratis förbättring.
 
 ## 14. Kontoresultat över hela historiken (2026-12-10)
+> **Överspelad av §18c/§18e:** siffrorna nedan saknade courtage och använde tillgångsurval med framtidsinformation. Ärligt resultat: ca +28…+39 % på 10,9 år (spann +16…+42 %), nedgång −23 %.
 Uppspelning på ett konto (100 000 kr, 1 % risk per affär, högst 3 samtidiga positioner, först till kvarn) från första möjliga signal (dec 2015, 530 affärer): **Standard +34 % totalt (ca +3 % per år), största nedgång −33 % av kapitalet**. Per år: 2016 −6 %, 2017 +6, 2018 −0,5, 2019 +14, 2020 +11, 2021 +2, 2022 −8, 2023 −14, 2024 +15, 2025 −3, 2026 +20. De senaste tre åren (+9 % per år) är en gynnsam period. Resultatet beror också på startdatum (platserna fylls först till kvarn).
 Profiler över hela historiken: Standard +3,1 %/år, nedgång −33 %; **Stabil** (bred stop 3 ATR, mål 3 ATR, 5 dagar) +1,9 %/år, nedgång −14 %; Jämn +1,8 %/år, nedgång −19 %. Rutnät (stop 2/3 × mål 3/4,5/6 × 5/10/20 dagar, test sedan 2019): stop 3 ATR halverar nedgången mot stop 2 (−14…−25 % mot −30…−60 %) vid likartad avkastning (3–4 %/år); valt efter att ha sett 18 kombinationer, alltså in-sample.
 Slutsats: med dagens strategier är förväntan måttlig och mycket volatil; mer pengar kräver mer risk (och proportionellt större nedgång), inte bättre träffprocent. Strategierna är valda på samma data.
