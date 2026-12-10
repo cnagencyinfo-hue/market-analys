@@ -333,3 +333,6 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 .quiet{padding:18px 4px;color:var(--mut,#8b98a9)}
 #chBuy{margin-right:10px}
 .hotcard .btn{margin-top:8px}
+
+.daymv{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}
+.daymv .dm{background:rgba(255,255,255,.05);border-radius:6px;padding:3px 8px}

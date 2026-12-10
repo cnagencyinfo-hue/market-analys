@@ -259,6 +259,10 @@ function detailSummary(a, el) {
   h += `<div class="idea"><div><span>Tanken</span>${esc(a.reasons[0] ? a.reasons[0][2] : 'Inga starka skäl just nu.')}</div><div><span>Risken</span>${esc(a.against[0] || '–')}</div></div>`;
   el.innerHTML = `<div class="dsum">${h}</div>`;
 }
+function dayMoves(id) {
+  const c = S.overview?.assets.find(x => x.id === id)?.change_pct; if (c == null) return '';
+  return `<div class="daymv"><span class="lbl">Beräknad dagsrörelse i produkten idag (underliggande ${pct(c)})</span>${[2, 3, 4, 5, 8, 10, 12, 15, 20].map(l => `<span class="dm ${c * l >= 0 ? 'up' : 'dn'}">x${l} ${pct(c * l)}</span>`).join('')}</div>`;
+}
 async function detailPlan(a, el) {
   const id = a.asset_id;
   if (!a.leverage_plan) { el.innerHTML = '<div class="mut">Ingen plan just nu.</div>'; return; }
@@ -270,6 +274,7 @@ async function detailPlan(a, el) {
     <div class="tc-row"><span class="lbl">Hävstång</span>${p.levs.filter(r => [1, 2, 3, 5, 10].includes(r.lev)).map(r => `<button class="levbtn ${r.lev === p.lev ? 'on' : ''} ${r.ok ? '' : 'off'}" data-l="${r.lev}">x${r.lev}</button>`).join('')}
       <span class="lbl" style="margin-left:14px">Insats</span>${[1000, 2500, 5000, 10000].map(v => `<button class="levbtn ${v === stake ? 'on' : ''}" data-st="${v}">${fmt(v, 0)}</button>`).join('')}${S.stake3 ? '' : `<span class="mut small">förslag ${fmt(z.stake, 0)} kr</span>`}</div>
     <div class="d-plan"><div><span>Förlust vid stop</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Vinst vid mål</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div>${p.expectation ? `<div><span>Snitt per affär</span><b class="${p.expectation.mean >= 0 ? 'up' : 'dn'}">${p.expectation.mean >= 0 ? '+' : ''}${fmt(p.expectation.mean * 100, 1)} %</b><em>${p.expectation.n} affärer</em></div>` : ''}</div>
+    ${dayMoves(id)}
     ${!p.ok_rules ? `<div class="blk">x${p.lev} bryter mot dina riskregler: ${esc((p.reasons || []).join('; '))}</div>` : ''}</div>`;
   el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { S.lev[id] = Number(b.dataset.l); detailPlan(a, el); });
   el.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { S.stake3 = Number(b.dataset.st); detailPlan(a, el); });
@@ -311,7 +316,7 @@ function manualBuyModal(id) {
     { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any' }, { name: 'price', label: 'Pris per styck (SEK)', type: 'number', step: 'any' }, { name: 'fees', label: 'Courtage (SEK)', type: 'number', step: 'any', value: 0 }],
   async v => {
     if (!num(v.qty) || !num(v.price)) throw new Error('Fyll i antal och pris.');
-    const lev = num(v.lev) || 1;
+    const xm = /\bX(\d+)\b/i.exec(v.iname), lev = xm ? Number(xm[1]) : (num(v.lev) || 1);
     const body = { side: 'buy', asset_id: id, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: 'Avanza', instrument_name: v.iname, instrument_type: lev > 1 ? 'daily_leveraged' : 'plain', direction: 1, leverage: lev,
       plan: pl ? { entry: pl.entries[0].price, stop: pl.stop, t1: pl.t1, t2: pl.t2, hold_days: 20 } : null, note: 'Registrerad från diagrammet' };
     await api('/api/real/trades', { method: 'POST', body }); S.rightTab = 'pos'; renderRight(); renderBuyBlock();
@@ -326,11 +331,12 @@ $('#chBuy').onclick = chartBuy;
 function boughtModal(i, p) {
   const z = p.sizing, name = `BULL ${i.name.split(' ')[0].toUpperCase()} X${p.lev}`;
   modal(' Registrera köpet du gjorde hos Avanza', [
-    { name: 'iname', label: 'Produkt (som på Avanza)', value: name }, { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any', hint: `Förslag: insats ca ${fmt(z.stake, 0)} kr` },
+    { name: 'iname', label: 'Produkt exakt som på Avanza (t.ex. BULL COSTCO X12 VT2)', value: name }, { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any', hint: `Förslag: insats ca ${fmt(z.stake, 0)} kr` },
     { name: 'price', label: 'Pris per styck (SEK)', type: 'number', step: 'any' }, { name: 'fees', label: 'Courtage (SEK)', type: 'number', step: 'any', value: 0 }],
   async v => {
     if (!num(v.qty) || !num(v.price)) { alert('Fyll i antal och pris.'); return; }
-    const body = { side: 'buy', asset_id: i.id, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: 'Avanza', instrument_name: v.iname, instrument_type: 'daily_leveraged', direction: 1, leverage: p.lev,
+    const xm = /\bX(\d+)\b/i.exec(v.iname), lv = xm ? Number(xm[1]) : p.lev;
+    const body = { side: 'buy', asset_id: i.id, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: 'Avanza', instrument_name: v.iname, instrument_type: 'daily_leveraged', direction: 1, leverage: lv,
       strategy: p.strategy, plan: { entry: p.entry, stop: p.stop, t1: p.t1, t2: p.t2, hold_days: p.hold_days }, note: 'Registrerad från KÖP NU' };
     const rr = await api('/api/real/trades', { method: 'POST', body }); if ((rr.rule_warnings || []).length) alert('OBS – affären bryter mot dina regler:\n' + rr.rule_warnings.join('\n'));
     S.rightTab = 'pos'; renderRight(); renderBuyBlock();
@@ -364,6 +370,17 @@ function equitySvg(curve) {
     <polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"/></svg>
     <div class="eqlab"><span>${new Date(x0 * 1000).toLocaleDateString('sv-SE')}</span><span class="${up ? 'up' : 'dn'}"><b>${kr(last)}</b></span><span>${new Date(x1 * 1000).toLocaleDateString('sv-SE')}</span></div>`;
 }
+async function myTradesPanel() {
+  try {
+    const [st, closed, open] = await Promise.all([api('/api/stats?mode=real'), api('/api/positions?mode=real&state=closed'), api('/api/positions?mode=real&state=open')]);
+    if (!closed.length && !open.length) return '<div class="panel"><div class="ptitle">Mina affärer</div><div class="mut small">Inga registrerade affärer än. Varje köp du registrerar hamnar här och i statistiken.</div></div>';
+    const d = t => t ? new Date(t * 1000).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }) : '–';
+    const row = p => `<tr><td>${esc(p.instrument.name)}</td><td>${d(p.opened_at)}</td><td>${p.state === 'closed' ? d(p.closed_at) : 'öppen'}</td><td>${esc(p.strategy || '–')}</td><td class="r ${(p.state === 'closed' ? p.realized : p.unrealized ?? 0) >= 0 ? 'up' : 'dn'}">${p.state === 'closed' ? kr(p.realized) : p.unrealized == null ? 'ej värderad' : kr(p.unrealized)}</td></tr>`;
+    return `<div class="panel"><div class="ptitle">Mina affärer (verkliga)</div>
+      <div class="kpis">${[['Resultat', kr(st.realized), st.realized >= 0 ? 'good' : 'bad'], ['Avslutade', st.n_closed, ''], ['Vinstandel', st.win_rate == null ? '–' : fmt(st.win_rate * 100, 0) + ' %', ''], ['Öppna', open.length, '']].map(([l, v, c]) => `<div class="kpi ${c}"><div class="kl">${l}</div><div class="kv2">${v}</div></div>`).join('')}</div>
+      <table><tr><th>Produkt</th><th>In</th><th>Ut</th><th>Strategi</th><th class="r">Resultat</th></tr>${[...open, ...closed].slice(0, 30).map(row).join('')}</table></div>`;
+  } catch (e) { return ''; }
+}
 async function renderHistory() {
   const el = $('#home'), H = S.h;
   el.innerHTML = '<h2> Historik</h2><div class="skel"></div><div class="skel"></div>';
@@ -374,8 +391,10 @@ async function renderHistory() {
   const kpi = (lab, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="kl">${lab}</div><div class="kv2">${val}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
   const tab = (obj, nm) => Object.entries(obj).sort((a, b) => b[1].pnl - a[1].pnl).map(([n, v]) => `<tr><td>${esc(nm[n] || n)}</td><td class="r">${v.n}</td><td class="r">${fmt(v.wins / v.n * 100, 0)} %</td><td class="r ${v.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(v.pnl)}</b></td></tr>`).join('');
   const maxm = Math.max(1, ...r.months.map(m => Math.abs(m.pnl)));
+  const mine = await myTradesPanel();
   el.innerHTML = `<div class="hist-head"><div><h2> Historik</h2><div class="sub">Vad systemets köplägen hade gett – vinster och förluster i kronor.</div></div>
     <div class="hist-ctl"><label>Period</label>${seg('days', [90, 365, 1095], v => v === 90 ? '3 mån' : v === 365 ? '1 år' : '3 år')}<label>Hävstång</label>${seg('lev', [1, 2, 3, 5, 10, 20], v => 'x' + v)}<label>Insats/affär</label>${seg('stake', [1000, 5000, 10000], v => fmt(v, 0))}<label>Max samtidiga</label>${seg('max_open', [1, 3, 5, 10], v => v)}</div></div>
+    ${mine}
     <div class="warnbox"> ${esc(r.note)}</div>
     <div class="kpis">${kpi('Resultat', kr(k.pnl), k.pnl >= 0 ? 'good' : 'bad', `${k.trades} avslutade affärer${k.open ? ' · ' + k.open + ' öppen' : ''}`)}${kpi('Vinstandel', k.win_rate == null ? '–' : fmt(k.win_rate * 100, 0) + ' %', '', `${k.stops} stop · ${k.targets} mål · ${k.timeouts} tid`)}${kpi('Snitt vinst / förlust', `<span class="up">${kr(k.avg_win)}</span><br><span class="dn">${kr(k.avg_loss)}</span>`, 'two')}${kpi('Vinstfaktor', k.profit_factor == null ? '–' : fmt(k.profit_factor, 2), '', 'vinster ÷ förluster')}${kpi('Största nedgång', kr(k.max_drawdown), 'bad', `sämsta affär ${kr(k.worst)}`)}</div>
     <div class="panel"><div class="ptitle">Ackumulerat resultat</div>${equitySvg(r.curve)}</div>
@@ -540,10 +559,11 @@ function planBlock(p) {
   const L = p.levels, u = p.underlying?.price, e = p.underlying?.entry || L.entry, lev = p.instrument.type !== 'plain' ? p.instrument.leverage : 1;
   const frac = u != null ? Math.max(0, Math.min(1, (u - L.stop) / (L.t1 - L.stop))) : null;
   const hold = p.plan?.plan?.horizon_bars, days = Math.floor((Date.now() / 1000 - p.opened_at) / 86400);
-  const est = u != null && e ? (u / e - 1) * 100 * lev : null;
+  const est = u != null && e ? (u / e - 1) * 100 * lev : null, chg = S.overview?.assets.find(x => x.id === p.asset_id)?.change_pct;
   return `<div class="planbox"><div class="plan-row"><span class="dn">Stop ${fmt(L.stop)}</span><span class="mut">Entry ${fmt(e)}</span><span class="up">Mål ${fmt(L.t1)}</span></div>
     ${frac != null ? `<div class="plan-bar"><i style="width:${(frac * 100).toFixed(0)}%"></i></div>` : ''}
     <div class="small mut">${hold ? `Dag ${days} av max ${hold}` : ''}</div>
+    ${chg != null && lev > 1 ? `<div class="small mut">Idag beräknat <b class="${chg >= 0 ? 'up' : 'dn'}">${pct(chg * lev)}</b> (underliggande ${pct(chg)} × ${lev}). Visar Avanza 0,00 % har produkten inte uppdaterats.</div>` : ''}
     ${est != null && lev > 1 ? `<div class="small mut">Produkten ca <b class="${est >= 0 ? 'up' : 'dn'}">${est >= 0 ? '+' : ''}${fmt(est, 1)} %</b> (uppskattning, x${lev}).</div>` : ''}</div>`;
 }
 function posCard(p) {
