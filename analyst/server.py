@@ -107,7 +107,7 @@ def job_intraday():
 _FWD = {"t": 0.0, "v": None}
 
 
-def forward_cached(max_age: float = 600) -> dict:
+def forward_cached(max_age: float = 3600) -> dict:
     """Uppspelningen tar flera sekunder – cachas och värms av bakgrundsjobbet."""
     if _FWD["v"] is None or time.time() - _FWD["t"] > max_age:
         _FWD["v"], _FWD["t"] = forward.report(), time.time()
@@ -116,6 +116,7 @@ def forward_cached(max_age: float = 600) -> dict:
 
 def job_forward():
     forward_cached(0)
+    forward.history()                                   # värm Historik-sidans standardvy
     return True
 
 
@@ -133,7 +134,7 @@ async def lifespan(app):
     token()
     tasks = [] if os.environ.get("ANALYST_NO_WORKERS") else [
         asyncio.create_task(_loop("quotes", job_quotes, 150)), asyncio.create_task(_loop("analysis", job_analysis, 300, 5)),
-        asyncio.create_task(_loop("monitor", job_monitor, 30, 20)), asyncio.create_task(_loop("calendar", job_calendar, 12 * 3600, 3)), asyncio.create_task(_loop("intraday", job_intraday, 1800, 60)), asyncio.create_task(_loop("forward", job_forward, 3600, 45))]
+        asyncio.create_task(_loop("monitor", job_monitor, 30, 20)), asyncio.create_task(_loop("calendar", job_calendar, 12 * 3600, 3)), asyncio.create_task(_loop("intraday", job_intraday, 1800, 60)), asyncio.create_task(_loop("forward", job_forward, 3300, 45))]
     yield
     for t in tasks:
         t.cancel()
@@ -179,7 +180,7 @@ async def guard(request: Request, call_next):
         if origin and not _local_host(origin.split("//")[-1].split(":")[0]):
             return JSONResponse({"detail": "otillåten origin"}, status_code=403)
     resp = await call_next(request)
-    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Cache-Control"] = "no-cache" if path.startswith("/static/") else "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
     return resp
@@ -269,11 +270,35 @@ def add_asset(a: AssetIn):
 def bars(aid: str, tf: str = "1d", force: bool = False, limit: int | None = None):
     if tf not in TF:
         raise HTTPException(400, "okänt tf")
+    lim = min(limit, 5000) if limit else {"1d": 1500, "1wk": 800}.get(tf)
     try:
-        r = md.get_bars(aid, tf, force=force, limit=min(limit, 5000) if limit else {"1d": 1500, "1wk": 800}.get(tf))
+        if not force and db.one("SELECT 1 AS x FROM feed_meta WHERE asset_id=? AND tf=?", (aid, tf)):
+            _refresh_bg(aid, tf)                                     # visa sparad data direkt, hämta ny i bakgrunden
+            return md.get_bars(aid, tf, cache_only=True, limit=lim)
+        return md.get_bars(aid, tf, force=force, limit=lim)
     except KeyError:
         raise HTTPException(404, "okänd tillgång")
-    return r
+
+
+_BG: set = set()
+
+
+def _refresh_bg(aid: str, tf: str) -> None:
+    """Uppdaterar kurshistoriken i en egen tråd (om den är gammal) så att klick aldrig väntar på leverantören."""
+    import threading
+    key = (aid, tf)
+    if key in _BG:
+        return
+    _BG.add(key)
+
+    def run():
+        try:
+            md.get_bars(aid, tf, limit=1)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            _BG.discard(key)
+    threading.Thread(target=run, daemon=True).start()
 
 
 @app.get("/api/asset/{aid}/quote")

@@ -233,7 +233,7 @@ function selectAsset(id) {
   if (cached && cached.analysis && cached.analysis.asset_id === id) { S.analysis = cached.analysis; renderDetail(); }   // visa direkt, uppdatera sedan
   else $('#detailBody').innerHTML = '<div class="mut">Laddar analys…</div>';
   renderAssets(); renderHead(); renderChatChips();
-  loadBars().then(() => loadAnalysis()); renderRight();
+  loadBars().then(() => loadAnalysis());
 }
 function setTf(tf) { S.tf = tf; localStorage.setItem('cc.tf', tf); G._key = null; renderTfs(); loadBars().then(renderDrawings); }
 

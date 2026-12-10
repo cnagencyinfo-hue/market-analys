@@ -217,7 +217,8 @@ class MarketData:
             raise KeyError(asset_id)
         ttl = TF[tf][3]
         limit = limit or {"1m": 2500, "5m": 2500, "15m": 2500, "1h": 3000, "1d": 3200, "1wk": 800}[tf]
-        with self._lock((asset_id, tf)):
+        import contextlib
+        with (contextlib.nullcontext() if cache_only else self._lock((asset_id, tf))):
             fm = db.one("SELECT * FROM feed_meta WHERE asset_id=? AND tf=?", (asset_id, tf))
             fresh = cache_only or (fm and (time.time() - fm["fetched_at"] < ttl) and not force and not fm["source"].startswith("csv"))
             from_cache, errors = False, []

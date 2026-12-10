@@ -176,7 +176,7 @@ def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 
     (in-sample) – detta visar hur systemet beter sig, inte vad som kommer hända."""
     lev = min(LEVS, key=lambda x: abs(x - lev))
     days = int(max(7, min(days, 3650)))
-    key = (days, int(time.time() // 600))
+    key = (days, int(time.time() // 3600))
     if key not in _HCACHE:
         _HCACHE.clear()
         now = int(time.time())
