@@ -293,21 +293,25 @@ function showHome(on) { document.querySelectorAll('#pages button').forEach(b => 
 
 async function renderBuyBlock() {
   const box = document.getElementById('buyBlock'); if (!box) return;
-  const allBuys = (S.scan?.items || []).filter(i => i.signal && i.signal.kind === 'buy').slice(0, 4);
+  const allBuys = (S.scan?.items || []).filter(i => i.signal && i.signal.kind === 'buy').slice(0, 12);
   const owned = new Set((await api('/api/positions?mode=real&state=open').catch(() => [])).map(x => x.asset_id));
-  const buys = allBuys.filter(i => !owned.has(i.id));
+  let buys = allBuys.filter(i => !owned.has(i.id));
   if (!buys.length) { box.innerHTML = ''; return; }
+  const qd = await api('/api/buy/queue?ids=' + buys.map(x => x.id).join(',')).catch(() => []), Q = Object.fromEntries(qd.map(q => [q.asset_id, q])), order = qd.map(q => q.asset_id);
+  buys.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  { let held = 0; buys = buys.filter(i => !(Q[i.id] && !Q[i.id].allowed) || ++held <= 2); }
   const cards = await Promise.all(buys.map(async i => { try { const L = S.lev[i.id], p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`);
     const z = p.sizing, stake = z.stake, gain = stake * p.t1_product_pct / 100, loss = stake * p.stop_product_pct / 100;
     const v = z.vol ? `<div class="small mut">Volatilitet ${z.vol.ratio > 1.25 ? 'hög, lägre hävstång' : z.vol.ratio < 0.75 ? 'låg' : 'normal'}</div>` : '';
-    return `<div class="buycard"><div class="bc-top"><span class="bc-tag">KÖP NU</span><b>${esc(i.name)}</b><span class="mut small">${esc(p.strategy)}</span></div>
+    return `<div class="buycard ${Q[i.id] && !Q[i.id].allowed ? 'held' : ''}"><div class="bc-top"><span class="bc-tag">${Q[i.id] && !Q[i.id].allowed ? 'VÄNTA' : 'KÖP NU'}</span><b>${esc(i.name)}</b><span class="mut small">${esc(p.strategy)}</span></div>
       <div class="bc-prod">Köp <b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b> för <b>${fmt(stake, 0)} kr</b></div>
       <div class="small mut">Förlust vid stop ca ${fmt(z.risk_kr, 0)} kr (${fmt(z.risk_pct, 1)} % av kapitalet)</div>
       <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
       <div class="small mut">${esc(timingLine(p))}</div>
       ${trackBlock(p)}
       ${v}
-      <div class="row"><button class="btn" data-bought="${esc(i.id)}"> Jag köpte</button><button class="btn sec small" data-open="${esc(i.id)}">Visa hela planen →</button></div></div>`; } catch (e) { return ''; } }));
+      ${Q[i.id] && !Q[i.id].allowed ? `<div class="blk">Köp inte nu: ${esc(Q[i.id].blocks[0])}</div>` : ''}
+      <div class="row">${Q[i.id] && !Q[i.id].allowed ? '' : `<button class="btn" data-bought="${esc(i.id)}"> Jag köpte</button>`}<button class="btn sec small" data-open="${esc(i.id)}">Visa hela planen →</button></div></div>`; } catch (e) { return ''; } }));
   box.innerHTML = `<div class="buyblock">${cards.join('')}</div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   box.querySelectorAll('[data-bought]').forEach(b => b.onclick = async () => { const i = buys.find(x => x.id === b.dataset.bought), L = S.lev[i.id]; const p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`); boughtModal(i, p); });

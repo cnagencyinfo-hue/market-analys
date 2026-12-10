@@ -238,6 +238,34 @@ def gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, l
     return {"allowed": not blocks, "blocks": blocks, "warnings": warns, "status": st}
 
 
+def pick_buys(cands: list[dict], mode: str = "real", now: float | None = None) -> list[dict]:
+    """Köpkandidater i prioritetsordning => vilka får du faktiskt köpa nu? Samma regler som gate(), men dessutom ackumulerat:
+    det som redan släppts igenom räknas som öppet (max antal positioner, total risk, exponering, korrelerade). Varje kandidat:
+    asset_id, stake, lev, loss_pct (förlust vid stop i % av insatsen), risk_kr. Returnerar kandidaterna med allowed/blocks."""
+    prof, st = profile(), limits_status(mode, now)
+    out, acc, used_risk, used_exp = [], [], 0.0, 0.0
+    for c in cands:
+        g = gate(mode, c["asset_id"], c["stake"], c["lev"], c["loss_pct"], now)
+        blocks = list(g["blocks"])
+        if not blocks:
+            if st["n_open"] + len(acc) >= prof["max_positions"]:
+                blocks.append(f"Max {prof['max_positions']} samtidiga positioner: de bättre lägena ovan fyller platserna.")
+            if st["open_risk"] + used_risk + c["risk_kr"] > prof["max_open_risk"] + 1e-9:
+                blocks.append(f"Total risk skulle bli {_n(st['open_risk'] + used_risk + c['risk_kr'])} kr (gräns {_n(prof['max_open_risk'])}) om du köper de ovan också.")
+            if st["exposure"] + used_exp + c["stake"] * c["lev"] > prof["max_leveraged_exposure"] + 1e-9:
+                blocks.append("Hävstångsexponeringen skulle bli för hög om du köper de ovan också.")
+            hit = [a["asset_id"] for a in acc if (correlation(c["asset_id"], a["asset_id"]) or 0) >= prof["corr_threshold"]]
+            if len(hit) >= prof["max_correlated_open"]:
+                blocks.append(f"Rör sig som {hit[0]} ovan (samma satsning två gånger).")
+        ok = not blocks
+        if ok:
+            acc.append(c)
+            used_risk += c["risk_kr"]
+            used_exp += c["stake"] * c["lev"]
+        out.append({**c, "allowed": ok, "blocks": blocks})
+    return out
+
+
 # ------------------------------------------------ volatilitetsstyrd storlek/hävstång
 LEV_CAP = {"index": 3, "aktier": 3, "råvaror": 2}      # Lärlabbet: tillväxten är negativ från ca x4; råvaror saknar bevisad strategi
 

@@ -629,6 +629,21 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
     return out
 
 
+@app.get("/api/buy/queue")
+def buy_queue(ids: str):
+    """Vilka av köplägena får du köpa nu enligt dina riskregler (ackumulerat, bästa historik först)? Samma urval som köpnotiserna."""
+    cands = []
+    for aid in [x for x in ids.split(",") if x][:12]:
+        try:
+            p = asset_playbook(aid)
+        except HTTPException:
+            continue
+        pk = strategies.for_asset(aid) or {}
+        cands.append({"asset_id": aid, "stake": p["sizing"]["stake"], "lev": p["lev"], "loss_pct": p["stop_product_pct"], "risk_kr": p["sizing"]["risk_kr"], "prio": (pk.get("oos") or {}).get("mean") or 0.0})
+    cands.sort(key=lambda c: -c["prio"])
+    return [{"asset_id": c["asset_id"], "allowed": c["allowed"], "blocks": c["blocks"]} for c in risk.pick_buys(cands)]
+
+
 @app.get("/api/profile")
 def get_profile():
     return forward.profile_compare()

@@ -436,3 +436,13 @@ def test_target_and_stop_push_events_for_real_positions(tdb):
     assert db.one("SELECT * FROM events WHERE kind='stop_hit'")["severity"] == "critical"
     monitor.check_positions(md)
     assert len(db.q("SELECT 1 FROM events WHERE kind='stop_hit'")) == 1          # en gång per affär
+
+
+def test_pick_buys_accumulates_risk_and_positions(tdb):
+    from analyst import risk
+    c = lambda a: {"asset_id": a, "stake": 5000, "lev": 3, "loss_pct": 20.0, "risk_kr": 1000.0}
+    out = risk.pick_buys([c("a"), c("b"), c("c"), c("d")])
+    assert [o["allowed"] for o in out] == [True, True, True, False]
+    assert "positioner" in out[3]["blocks"][0] or "risk" in out[3]["blocks"][0].lower()
+    big = risk.pick_buys([{**c("a"), "risk_kr": 2500.0, "loss_pct": 50.0}, c("b")])
+    assert big[0]["allowed"] is False                                         # över gräns per affär (maxförlust 1 000 kr)

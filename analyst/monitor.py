@@ -127,8 +127,10 @@ def check_hot(md) -> int:
 
 
 def check_strategy_signals(md) -> int:
-    """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, stop och mål (dedupe per stapel). Inga belopp."""
-    from . import config, db, events_cal, playbook, risk, strategies
+    """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, insats, stop och mål (dedupe per stapel).
+    Bara de lägen som klarar dina riskregler skickas, i prioritetsordning (bäst historik först) och med ackumulerad risk –
+    annars kunde 10 korrelerade aktier ge 10 köpnotiser samma dag."""
+    from . import config, db, events_cal, forward, playbook, risk, strategies
     n = 0
     t = strategies.table()
     if not t:
@@ -136,7 +138,8 @@ def check_strategy_signals(md) -> int:
     prof = risk.profile()
     if events_cal.blackout(prof):
         return 0
-    sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")
+    cr = config.load_config()["risk"]
+    cands = []
     for aid, pk in t["per_asset"].items():
         if not pk.get("validated"):
             continue
@@ -145,19 +148,24 @@ def check_strategy_signals(md) -> int:
             continue
         lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
         grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
-        cr = config.load_config()["risk"]
         z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cr["capital"], cr["risk_pct"])
-        L = z["lev"]
-        row = next(r for r in lp["rows"] if r["lev"] == L)
+        row = next(r for r in lp["rows"] if r["lev"] == z["lev"])
+        cands.append({"asset_id": aid, "pk": pk, "sf": sf, "z": z, "row": row, "grp": grp, "stake": z["stake"], "lev": z["lev"],
+                      "loss_pct": row["loss_at_stop_pct"], "risk_kr": z["risk_kr"], "prio": (pk.get("oos") or {}).get("mean") or 0.0})
+    cands.sort(key=lambda c: -c["prio"])
+    sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")
+    kr = lambda x: f"{x:,.0f}".replace(",", " ")
+    for c in risk.pick_buys(cands):
+        if not c["allowed"]:
+            continue
+        pk, sf, z, row, L = c["pk"], c["sf"], c["z"], c["row"], c["lev"]
         prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (utan hävstång)"
         gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
-        kr = lambda x: f"{x:,.0f}".replace(",", " ")
-        from . import forward
-        tm = forward.time_to_target(playbook.asset_class(grp), sf["name"])
+        tm = forward.time_to_target(playbook.asset_class(c["grp"]), sf["name"])
         tt = f"Förväntad tid till mål ca {tm['median']:.0f} dagar (nås i ca {tm['hit_share'] * 100:.0f} % av fallen). " if tm else ""
         msg = (f"KÖP {pk['name']}. Produkt: {prod}. Insats ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
                f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Ge upp efter {sf['hold']} dagar oavsett resultat. Registrera köpet i appen när du handlat.")
-        if db.event("buy_signal", msg, "high", asset_id=aid, dedupe=f"strat:{aid}:{sf['bar_ts']}"):
+        if db.event("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{sf['bar_ts']}"):
             n += 1
     return n
 
