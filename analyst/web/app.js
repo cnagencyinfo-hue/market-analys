@@ -379,11 +379,14 @@ async function renderBuyBlock() {
   const box = document.getElementById('buyBlock'); if (!box) return;
   const buys = (S.scan?.items || []).filter(i => i.signal && i.signal.kind === 'buy').slice(0, 4);
   if (!buys.length) { box.innerHTML = ''; return; }
-  const stake = Number(localStorage.getItem('cc.stake2') || 5000);
-  const cards = await Promise.all(buys.map(async i => { try { const L = S.lev[i.id] || 5, p = await api(`/api/asset/${i.id}/playbook?lev=${L}&stake=${stake}`);
+  const cards = await Promise.all(buys.map(async i => { try { const L = S.lev[i.id], p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`);
+    const z = p.sizing, stake = z.stake, gain = stake * p.t1_product_pct / 100, loss = stake * p.stop_product_pct / 100;
+    const v = z.vol ? `<div class="small mut">Volatilitet just nu: ${fmt(z.vol.forecast_daily_pct, 2)} %/dag (normalt ${fmt(z.vol.longrun_daily_pct, 2)} %) – ${z.vol.ratio > 1.25 ? 'orolig, därför lägre hävstång' : z.vol.ratio < 0.75 ? 'lugn' : 'normal'}.</div>` : '';
     return `<div class="buycard"><div class="bc-top"><span class="bc-tag">KÖP NU</span><b>${esc(i.name)}</b><span class="mut small">${esc(p.strategy)}</span></div>
-      <div class="bc-prod">Köp <b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b> för ${fmt(stake, 0)} kr</div>
-      <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(p.gain_kr, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(p.loss_kr, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div></div>
+      <div class="bc-prod">Köp <b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b> för <b>${fmt(stake, 0)} kr</b></div>
+      <div class="small mut">Insatsen är vald så att stop-loss kostar ca ${fmt(z.risk_pct, 1)} % av ditt kapital (${fmt(z.risk_kr, 0)} kr av ${fmt(z.capital, 0)} kr).</div>
+      <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div></div>
+      ${v}${z.why.map(w => `<div class="small mut">• ${esc(w)}</div>`).join('')}
       <button class="btn small" data-open="${esc(i.id)}">Visa hela planen →</button></div>`; } catch (e) { return ''; } }));
   box.innerHTML = `<div class="buyblock">${cards.join('')}</div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));

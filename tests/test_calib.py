@@ -100,3 +100,13 @@ def test_intraday_seed_roundtrip(tdb):
     assert n > 1000
     assert intraday.import_seed() == 0          # idempotent
     assert len(intraday.stored_days("NQ=F")) >= 40
+
+
+def test_sizing_caps_and_risk(tdb):
+    from analyst import risk
+    rows = [{"lev": l, "ok": True, "loss_at_stop_pct": 6.0 * l} for l in (1, 2, 3, 5, 10)]
+    lp = {"rows": rows, "recommended": 10}
+    s = risk.sizing("nonexistent", "index", lp, 5000, 100000, 1.0)
+    assert s["lev"] == 3 and s["why"]
+    assert abs(s["stake"] * 0.18 - 1000) < 20          # förlust vid stop ≈ 1 % av kapitalet
+    assert risk.sizing("nonexistent", "råvaror", lp, 5000, 100000, 1.0)["lev"] == 2

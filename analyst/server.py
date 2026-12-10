@@ -555,7 +555,10 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
         hold, e = pl.get("horizon_bars", 10), pl["entries"][0]["price"]
     if blocked:
         raise HTTPException(400, "ingen aktiv plan just nu")
-    L = lev or (lp["recommended"] if lp["recommended"] > 1 else 1)
+    grp0 = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
+    cfgr = config.load_config()["risk"]
+    szg = risk.sizing(aid, playbook.asset_class(grp0), lp, stake, cfgr["capital"], cfgr["risk_pct"])
+    L = lev or szg["lev"]
     row = next((r for r in lp["rows"] if r["lev"] == L), None)
     if not row:
         raise HTTPException(400, "okänd hävstång")
@@ -567,7 +570,7 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
     strat_name = sf["name"] if sf else (a.get("strategy") or "Övrigt")
     strat_text = (sf["rule"] if sf else STRATEGY_TEXT.get(a.get("strategy") or "Övrigt", STRATEGY_TEXT["Övrigt"]))
     out = {"asset_id": aid, "lev": L, "recommended": lp["recommended"], "stake": stake, "entry": e, "stop": pl["stop"], "t1": pl["t1"], "t2": pl["t2"], "hold_days": hold,
-           "stop_product_pct": row["loss_at_stop_pct"], "t1_product_pct": row["gain_t1_pct"], "ok_rules": row["ok"], "reasons": row["reasons"], "levs": lp["rows"],
+           "stop_product_pct": row["loss_at_stop_pct"], "t1_product_pct": row["gain_t1_pct"], "ok_rules": row["ok"], "reasons": row["reasons"], "levs": lp["rows"], "sizing": szg,
            "loss_kr": stake * row["loss_at_stop_pct"] / 100, "gain_kr": stake * row["gain_t1_pct"] / 100,
            "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "regime": (sf or {}).get("regime"), "strategy_blocked": (sf or {}).get("blocked"), "strategy_health": ((sf or {}).get("health") if sfire else None), "strategy_evidence": strategies.evidence_text(pk, sf["strategy"]) if (pk and sfire) else None,
            "expectation": strategies.expectation(cls, sf["strategy"], L) if sfire else None,

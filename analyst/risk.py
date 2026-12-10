@@ -236,3 +236,42 @@ def gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, l
                 break
             warns.append(f"Korrelerad med {p['asset_id']} ({c:.2f}).")
     return {"allowed": not blocks, "blocks": blocks, "warnings": warns, "status": st}
+
+
+# ------------------------------------------------ volatilitetsstyrd storlek/hävstång
+LEV_CAP = {"index": 3, "aktier": 3, "råvaror": 2}      # Lärlabbet: tillväxten är negativ från ca x4; råvaror saknar bevisad strategi
+
+
+def vol_state(asset_id: str) -> dict | None:
+    """Prognos för kommande dagsvolatilitet (GARCH-lik, utan framtidsläckage) mot långsiktig nivå. >1 = oroligare än normalt."""
+    from . import calib
+    r = _returns(asset_id, 1000)
+    if r is None or len(r) < 250:
+        return None
+    t = np.array([len(r) - 1])
+    f = calib.vol_forecasts(r, t)
+    lr = float(np.sqrt(np.mean(r[-500:] ** 2)))
+    g = float(f["garch"][0])
+    return {"forecast_daily_pct": g * 100, "longrun_daily_pct": lr * 100, "ratio": g / lr if lr > 0 else 1.0}
+
+
+def sizing(asset_id: str, cls: str, lp: dict, stake_default: float, capital: float, risk_pct: float) -> dict:
+    """Föreslagen hävstång (tak från forskningen, ett steg ned vid hög volatilitet) och insats så att förlust vid stop ≈ risk_pct av kapitalet."""
+    ok = sorted(r["lev"] for r in lp["rows"] if r["ok"])
+    cap = LEV_CAP.get(cls, 2)
+    vs = vol_state(asset_id)
+    why = []
+    allowed = [l for l in ok if l <= cap] or [1]
+    lev = max(allowed)
+    if lev > cap or lp["recommended"] > cap:
+        why.append(f"tak x{cap} för {cls}: i Lärlabbet vänder tillväxten ned från ca x4")
+    if vs and vs["ratio"] > 1.25 and lev > 1:
+        lower = [l for l in allowed if l < lev]
+        lev = max(lower) if lower else 1
+        why.append(f"prognosticerad volatilitet {vs['ratio']:.2f}× normal nivå → ett steg lägre hävstång")
+    elif vs and vs["ratio"] < 0.75:
+        why.append(f"lugnt läge (volatilitet {vs['ratio']:.2f}× normal) – ingen höjning ändå, riktningen är inte säkrad")
+    row = next(r for r in lp["rows"] if r["lev"] == lev)
+    max_loss = capital * risk_pct / 100
+    stake = max_loss / (row["loss_at_stop_pct"] / 100) if row["loss_at_stop_pct"] > 0 else stake_default
+    return {"lev": lev, "stake": round(stake, -1), "risk_kr": max_loss, "risk_pct": risk_pct, "capital": capital, "vol": vs, "why": why}
