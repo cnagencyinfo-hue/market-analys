@@ -143,3 +143,67 @@ def table() -> dict | None:
         except Exception:
             _C["v"] = None
     return _C["v"]
+
+
+# ------------------------------------------------------------------ insamling: spara 5-minutersdata varje dag så att evidensen växer
+import time
+from . import config, db
+
+SYMS = {"NQ=F": "Nasdaq-100 (terminer)", "ES=F": "S&P 500 (terminer)"}
+TARGET_DAYS = {"preliminärt": 120, "användbart": 250, "bra": 750}
+_EVAL: dict = {}
+
+
+def collect(symbols=None) -> dict:
+    """Hämtar senaste 5-minutersdata och sparar nya staplar (idempotent). Första gången / efter lucka: 60 dagar bakåt, annars 5 dagar."""
+    from . import marketdata
+    out = {}
+    for sym in (symbols or SYMS):
+        last = db.one("SELECT MAX(ts) AS t, COUNT(*) AS n FROM intraday WHERE sym=?", (sym,))
+        gap = (not last or not last["t"]) or time.time() - last["t"] > 4 * 86400
+        try:
+            df, _ = marketdata.fetch_yahoo(sym, "5m", "60d" if gap else "5d")
+        except Exception as e:  # noqa: BLE001
+            out[sym] = f"fel: {type(e).__name__}: {e}"
+            continue
+        df = df[(df["ts"] % 300 == 0)]                                   # hoppa över ofullständiga staplar
+        rows = [(sym, int(r.ts), float(r.o), float(r.h), float(r.l), float(r.c), float(r.v)) for r in df.itertuples()]
+        before = db.one("SELECT COUNT(*) AS n FROM intraday WHERE sym=?", (sym,))["n"]
+        with db.tx() as c:
+            c.executemany("INSERT OR IGNORE INTO intraday(sym,ts,o,h,l,c,v) VALUES(?,?,?,?,?,?,?)", rows)
+        out[sym] = db.one("SELECT COUNT(*) AS n FROM intraday WHERE sym=?", (sym,))["n"] - before
+        time.sleep(1.0)
+    _EVAL.clear()
+    return out
+
+
+def stored_days(sym: str) -> list[dict]:
+    rows = db.q("SELECT ts,o,h,l,c,v FROM intraday WHERE sym=? ORDER BY ts", (sym,))
+    if not rows:
+        return []
+    return sessions(pd.DataFrame(rows))
+
+
+def status() -> dict:
+    items = []
+    for sym, name in SYMS.items():
+        d = stored_days(sym)
+        n = len(d)
+        nxt = next(((k, v) for k, v in TARGET_DAYS.items() if n < v), None)
+        items.append({"sym": sym, "name": name, "days": n, "from": d[0]["date"] if d else None, "to": d[-1]["date"] if d else None,
+                      "next_goal": {"label": nxt[0], "days": nxt[1], "left": nxt[1] - n} if nxt else None})
+    return {"items": items, "persistent": not config.STORAGE_WARNING, "warning": config.STORAGE_WARNING,
+            "goals": TARGET_DAYS, "note": "Gratiskällan lämnar ca 60 dagar bakåt; allt som sparas utöver det bygger på att tjänsten har en persistent disk."}
+
+
+def evaluate_stored(sym: str = "NQ=F") -> dict | None:
+    """Utvärdering på all sparad data (cachad tills nya staplar kommer). None om < 20 dagar."""
+    if sym in _EVAL:
+        return _EVAL[sym]
+    d = stored_days(sym)
+    if len(d) < 20:
+        return None
+    res = {"symbol": sym, "days": len(d), "from": d[0]["date"], "to": d[-1]["date"], "cost_pts": COST_PTS, "results": evaluate(d),
+           "note": f"{len(d)} sparade handelsdagar. {'Tillräckligt för en preliminär bild.' if len(d) >= TARGET_DAYS['preliminärt'] else 'Fortfarande för få dagar för slutsatser.'} R = risk per affär, efter {COST_PTS} punkters kostnad."}
+    _EVAL[sym] = res
+    return res

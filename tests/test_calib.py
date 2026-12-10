@@ -1,5 +1,6 @@
 """Tester: sannolikhetsmaskinens byggstenar (ingen framtidsläcka, rimliga sannolikheter)."""
 import numpy as np
+from test_command_center import tdb  # noqa: F401
 from analyst import calib
 
 
@@ -77,3 +78,17 @@ def test_intraday_trade_exact_and_sessions():
     s2 = {k: v.copy() for k, v in s.items()}; s2["l"][8] = 98.0; s2["h"][8] = 103.0   # stop och mål samma bar: stop vinner
     assert abs(I.trade(s2, 5, 1, 1.5, 2.0, cost=0.0) + 1.0) < 1e-9
     assert I.trade(s, 5, 1, 1.5, 2.0, cost=0.3) < I.trade(s, 5, 1, 1.5, 2.0, cost=0.0)
+
+
+def test_intraday_collect_is_idempotent_and_skips_partial_bars(tdb, monkeypatch):
+    import pandas as pd
+    from analyst import intraday as I, marketdata
+    base = 1_790_000_100                                                  # delbart med 300
+    ts = [base + 300 * i for i in range(10)] + [base + 300 * 10 + 7]     # sista = ofullständig
+    df = pd.DataFrame({"ts": ts, "o": 1.0, "h": 2.0, "l": 0.5, "c": 1.5, "v": 10.0})
+    monkeypatch.setattr(marketdata, "fetch_yahoo", lambda sym, tf, rng=None: (df, {}))
+    monkeypatch.setattr(I.time, "sleep", lambda s: None)
+    out = I.collect(["NQ=F"])
+    assert out["NQ=F"] == 10
+    assert I.collect(["NQ=F"])["NQ=F"] == 0                               # inga dubbletter
+    assert I.status()["items"][0]["sym"] == "NQ=F"

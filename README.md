@@ -93,3 +93,7 @@ Ingen hänsyn till gap över stop, skatt, valuta eller korrelation mellan försl
 ## 📊 Historik
 
 Knappen **📊 Historik** i huvudmenyn spelar upp systemets köplägen bakåt (3 mån / 1 år / 3 år) och visar vinster och förluster i kronor: resultat, vinstandel, vinstfaktor, största nedgång, ackumulerad kurva, per månad, per inriktning/strategi och senaste affärer. Du väljer hävstång, insats per affär och max samtidiga affärer. Endpoint: `/api/history`. **Observera:** strategierna är valda på samma historik (in-sample) – siffrorna visar hur systemet beter sig, inte vad du kan förvänta dig framåt. Det ärliga facit är fliken Framåttest.
+
+## ⏱ Intradagsinsamling
+
+Tjänsten sparar 5-minutersdata för Nasdaq-100- och S&P 500-terminer (NQ=F, ES=F) var 30:e minut (`intraday`-tabellen, idempotent). Gratiskällan lämnar bara ca 60 dagar bakåt, så **evidensen växer bara om tjänsten har en persistent disk** (se render.yaml, plan Starter) – annars nollställs den vid omstart. Sidan Bevis visar hur många dagar som sparats, när 120/250/750 dagar nås, och utvärderar ORB och VWAP-trend mot slump på all sparad data.

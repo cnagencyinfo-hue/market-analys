@@ -802,11 +802,17 @@ async function renderCalib(el) {
     <div class="small" style="margin-top:8px"><b>Så läser du det:</b> noll eller negativ skill = simuleringen vet inte mer än den enkla grundfrekvensen. Riktningen går inte att förutsäga bättre än så. <b>Svängningarna går däremot</b> – och det är där maskinen faktiskt tillför något (riskstorlek, stop-avstånd, hävstång).</div></div>`);
 }
 async function renderIntraday(el) {
-  let t; try { t = await api('/api/intraday'); } catch (e) { return; }
-  const rows = Object.entries(t.results).filter(([k]) => k.endsWith('|båda')).map(([k, v]) => { const [n, tg] = k.split('|'); return `<tr><td>${esc(n)} (mål ${tg} R)</td><td class="r">${v.n}</td><td class="r ${v.mean_r >= 0 ? 'up' : 'dn'}">${v.mean_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.mean_r), 2)} R</td><td class="r ${v.excess_r >= 0 ? 'up' : 'dn'}">${v.excess_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.excess_r), 2)} R</td><td class="r">${v.t_excess == null ? '–' : fmt(v.t_excess, 1)}</td></tr>`; }).join('');
-  el.insertAdjacentHTML('beforeend', `<div class="panel"><div class="ptitle">⏱ Intradag-pilot – ${esc(t.symbol)}, ${t.days} dagar (${esc(t.from)} → ${esc(t.to)})</div><div class="warnbox">⚠ ${esc(t.note)}</div>
-    <table><tr><th>Strategi</th><th class="r">Affärer</th><th class="r">Snitt per affär</th><th class="r">Mot slump</th><th class="r">t</th></tr>${rows}</table>
-    <div class="small mut" style="margin-top:6px">R = risken per affär (avståndet till stop). Mot slump = jämfört med slumpad entry i slumpad riktning med samma stop/mål. |t| &lt; 2 = ingen påvisbar skillnad.</div></div>`);
+  let r; try { r = await api('/api/intraday'); } catch (e) { return; }
+  const t = r.stored || r.pilot, c = r.collect;
+  const col = `<table><tr><th>Insamling</th><th class="r">Dagar sparade</th><th class="r">Nästa mål</th></tr>${c.items.map(i => `<tr><td>${esc(i.name)}</td><td class="r">${i.days}${i.from ? ` <span class="mut small">(${esc(i.from)} → ${esc(i.to)})</span>` : ''}</td><td class="r">${i.next_goal ? esc(i.next_goal.label) + ' – ' + i.next_goal.left + ' dagar kvar' : '✔'}</td></tr>`).join('')}</table>
+    ${c.persistent ? '' : `<div class="warnbox">⚠ Tjänsten saknar persistent disk – sparad data kan försvinna vid omstart, och mer än ca 60 dagar kan då inte byggas upp. ${esc(c.warning || '')}</div>`}`;
+  let res = '';
+  if (t) {
+    const rows = Object.entries(t.results).filter(([k]) => k.endsWith('|båda')).map(([k, v]) => { const [n, tg] = k.split('|'); return `<tr><td>${esc(n)} (mål ${tg} R)</td><td class="r">${v.n}</td><td class="r ${v.mean_r >= 0 ? 'up' : 'dn'}">${v.mean_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.mean_r), 2)} R</td><td class="r ${v.excess_r >= 0 ? 'up' : 'dn'}">${v.excess_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.excess_r), 2)} R</td><td class="r">${v.t_excess == null ? '–' : fmt(v.t_excess, 1)}</td></tr>`; }).join('');
+    res = `<div class="warnbox">⚠ ${esc(t.note)}</div><table><tr><th>Strategi – ${esc(t.symbol)}, ${t.days} dagar (${esc(t.from)} → ${esc(t.to)})</th><th class="r">Affärer</th><th class="r">Snitt per affär</th><th class="r">Mot slump</th><th class="r">t</th></tr>${rows}</table>
+      <div class="small mut" style="margin-top:6px">R = risken per affär (avståndet till stop). Mot slump = jämfört med slumpad entry med samma stop/mål. |t| &lt; 2 = ingen påvisbar skillnad.</div>`;
+  }
+  el.insertAdjacentHTML('beforeend', `<div class="panel"><div class="ptitle">⏱ Intradag – Nasdaq 5-minuters</div>${res}${col}</div>`);
 }
 async function renderResearch(el) {
   const [r, lb] = await Promise.all([api('/api/research'), api('/api/leverlab')]);

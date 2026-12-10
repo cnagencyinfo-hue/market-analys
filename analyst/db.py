@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS bars(
   asset_id TEXT NOT NULL, tf TEXT NOT NULL, ts INTEGER NOT NULL,
   o REAL, h REAL, l REAL, c REAL, v REAL, source TEXT, fetched_at INTEGER,
   PRIMARY KEY(asset_id, tf, ts));
+CREATE TABLE IF NOT EXISTS intraday(
+  sym TEXT NOT NULL, ts INTEGER NOT NULL, o REAL, h REAL, l REAL, c REAL, v REAL,
+  PRIMARY KEY(sym, ts));
 CREATE TABLE IF NOT EXISTS feed_meta(
   asset_id TEXT NOT NULL, tf TEXT NOT NULL, json TEXT, fetched_at INTEGER, source TEXT,
   PRIMARY KEY(asset_id, tf));
