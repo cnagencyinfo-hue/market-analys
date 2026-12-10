@@ -353,3 +353,56 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
             "curve": curve, "trades": [{"name": x["name"], "cls": x["cls"], "strategy_name": x["strategy_name"], "signal_ts": x["signal_ts"], "exit_ts": x.get("exit_ts"), "state": x["state"],
                                         "reason": x["reason"], "bars": int(x["bars"]), "lev": x["lev_used"], "stake": x["stake"], "pnl": x["pnl"], "entry": x["entry"], "exit_px": x.get("exit_px"),
                                         "hold": x["hold"]} for x in taken[::-1][:400]]}
+
+
+_ECACHE: dict = {}
+
+
+def evidence_report(days: int = 4000) -> dict:
+    """Matematisk bevisprövning av systemets historiska affärer (underliggande avkastning, x1, efter kostnader).
+    - Per klass+strategi: snitt, 95 %-intervall, p-värde (teckenvändning), vinstandel med intervall; Holm-korrigering över ALLA grupper.
+    - Per tillgång+strategi visas bara hur många som klarar korrigering (urval per tillgång är mest brus).
+    - Dagsnivå: affärer samma dag medelvärdesbildas, eftersom de är korrelerade (annars överdrivs säkerheten).
+    Allt är in-sample (strategierna valdes på samma data) – visar styrkan i indikationen, inte en framtida vinst."""
+    from . import stats
+    key = (days, int(time.time() // 3600), strategies.profile_name())
+    if key in _ECACHE:
+        return _ECACHE[key]
+    tr = [x for x in _trades_cached(days) if x["state"] == "stängd"]
+    by_c: dict = {}
+    by_a: dict = {}
+    by_day: dict = {}
+    for x in tr:
+        r = x["ret"][1]
+        by_c.setdefault((x["cls"], x["strategy"]), []).append(r)
+        by_a.setdefault((x["asset_id"], x["strategy"]), []).append(r)
+        by_day.setdefault(x["signal_ts"] // 86400, []).append(r)
+    rows = []
+    for (cls, k), v in by_c.items():
+        if len(v) < 15:
+            continue
+        a = np.array(v)
+        ci = stats.bootstrap_ci(a, n_boot=1500, block=5)
+        win = int((a > 0).sum())
+        rows.append({"cls": cls, "strategy": k, "name": strategies.STRATS[k]["name"], "n": len(a), "mean": float(a.mean()), "mean_ci": ci, "win": win / len(a),
+                     "win_ci": stats.wilson(win, len(a)), "p": stats.perm_pvalue(a, n_perm=6000)})
+    per_asset_p = []
+    for k, v in by_a.items():
+        if len(v) >= 15:
+            per_asset_p.append(stats.perm_pvalue(v, n_perm=2000))
+    pa = [p for p in per_asset_p if p is not None]
+    allp = [r["p"] for r in rows] + pa
+    hh = stats.holm(allp) if allp else []
+    for i, r in enumerate(rows):
+        r["holm"] = bool(hh[i])
+        r["verdict"] = "klarar korrigering" if r["holm"] else ("indikation" if (r["p"] or 1) < 0.05 else "inget bevisat")
+    n_pa = len(pa)
+    dm = [float(np.mean(v)) for v in by_day.values()]
+    ev_day = stats.evidence(dm, n_trials=len(strategies.STRATS) * 45, block=5) if len(dm) >= 10 else None
+    out = {"rows": sorted(rows, key=lambda r: r["p"] if r["p"] is not None else 1), "n_trades": len(tr), "signal_days": len(by_day), "day_level": ev_day,
+           "per_asset": {"groups": n_pa, "p05": sum(1 for p in pa if p < 0.05), "expected_by_chance": round(n_pa * 0.05, 1), "holm": int(sum(hh[len(rows):])) if hh else 0},
+           "note": "In-sample: strategierna valdes på samma historik. Överlevnadsbias i aktier. Räkna med sämre framåt."}
+    if len(_ECACHE) > 6:
+        _ECACHE.clear()
+    _ECACHE[key] = out
+    return out

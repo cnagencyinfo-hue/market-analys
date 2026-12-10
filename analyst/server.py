@@ -120,6 +120,7 @@ def job_forward():
     forward.profile_compare()
     forward.replay(int(time.time()) - 90 * 86400)
     forward.replay(0, days=4000)
+    forward.evidence_report()
     return True
 
 
@@ -670,6 +671,11 @@ def set_profile(body: dict):
     db.set_setting("trade_profile", name)
     strategies._SIG_CACHE.clear()
     return forward.profile_compare()
+
+
+@app.get("/api/stats/evidence")
+def stats_evidence():
+    return forward.evidence_report()
 
 
 @app.get("/api/forward/replay")

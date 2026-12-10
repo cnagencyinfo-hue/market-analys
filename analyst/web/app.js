@@ -701,8 +701,9 @@ async function renderForward(el) {
   const vs = r.vs_backtest.length ? `<div class="card"><h3>Live mot backtest (x5)</h3><table><tr><th>Strategi</th><th class="r">Live</th><th class="r">Backtest</th></tr>${r.vs_backtest.map(x => `<tr><td>${esc(clsN[x.cls] || x.cls)} · ${esc(x.name)}${x.enough ? '' : ' <span class="mut small">(för få)</span>'}</td><td class="r">${pc(x.live_mean)} <span class="mut small">n=${x.live_n}, ${x.signal_days} dagar</span></td><td class="r">${pc(x.backtest_mean)}</td></tr>`).join('')}</table></div>` : '';
   const tr = r.trades.length ? `<div class="sec-t">Senaste signaler</div><table><tr><th>Datum</th><th>Marknad</th><th>Utfall</th><th class="r">x5</th></tr>${r.trades.slice().reverse().map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">${esc(x.strategy_name)}</div></td><td>${esc(x.reason)}${x.bars ? ' · ' + x.bars + ' d' : ''}</td><td class="r ${x.ret['5'] >= 0 ? 'up' : 'dn'}">${pc(x.ret['5'])}</td></tr>`).join('')}</table>` : '';
   const ki = `<details class="more"><summary>Kända svagheter (${r.known_issues.length})</summary><ul class="ul">${r.known_issues.map(k => `<li class="small">${esc(k)}</li>`).join('')}</ul></details>`;
-  el.innerHTML = head + '<div id="fwdRep"></div>' + notes + sum + byc + vs + tr + ki;
+  el.innerHTML = head + '<div id="fwdRep"></div><div id="fwdEv"></div>' + notes + sum + byc + vs + tr + ki;
   renderReplay();
+  renderEvidence();
 }
 S.fwdSince = localStorage.getItem('cc.fwd.since') || 'start';
 const REASON = s => String(s).startsWith('mål') ? 'Mål' : String(s).startsWith('stop') ? 'Stop' : s === 'tid' ? 'Tid ut' : s === 'öppen' ? 'Öppen' : s;
@@ -726,6 +727,24 @@ async function renderReplay() {
     <div class="small mut">Resultatet varierar kraftigt från vecka till vecka. Titta på hela perioden, inte på de senaste veckorna.</div>
     ${rows ? `<table><tr><th>Signal</th><th>Marknad</th><th class="r">Insats</th><th>Utfall</th><th class="r">Resultat</th></tr>${rows}</table>` : '<div class="mut small" style="padding:10px">Inga köpsignaler i perioden än.</div>'}</div>`;
   box.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { S.fwdSince = b.dataset.fs; localStorage.setItem('cc.fwd.since', S.fwdSince); renderReplay(); });
+}
+async function renderEvidence() {
+  const box = $('#fwdEv'); if (!box) return;
+  box.innerHTML = '<div class="skel"></div>';
+  let r; try { r = await api('/api/stats/evidence'); } catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  if (!$('#fwdEv')) return;
+  const d = r.day_level, pa = r.per_asset;
+  const pct = (v, dd = 2) => v == null ? '–' : (v >= 0 ? '+' : '−') + fmt(Math.abs(v) * 100, dd) + ' %';
+  const rows = r.rows.map(x => `<tr><td>${esc(CLSN[x.cls] || x.cls)} · ${esc(x.name)}</td><td class="r">${x.n}</td><td class="r ${x.mean >= 0 ? 'up' : 'dn'}">${pct(x.mean)}<div class="mut small">${x.mean_ci ? pct(x.mean_ci[0]) + ' till ' + pct(x.mean_ci[1]) : ''}</div></td><td class="r">${fmt(x.win * 100, 0)} %</td><td class="r"><span class="badge ${x.holm ? 'ok' : ''}">${esc(x.verdict)}</span></td></tr>`).join('');
+  box.innerHTML = `<div class="card"><h3>Är det bevisat? (matematiken)</h3>
+    <div class="small mut">${r.n_trades} avslutade affärer på ${r.signal_days} olika signaldagar, utan hävstång och efter kostnader. Affärer samma dag räknas som en observation, eftersom marknader rör sig ihop.</div>
+    ${d ? `<div class="kpis"><div class="kpi"><div class="kl">Snitt per signaldag</div><div class="kv2 ${d.mean >= 0 ? 'up' : 'dn'}">${pct(d.mean)}</div><div class="ks">${d.mean_ci ? pct(d.mean_ci[0]) + ' till ' + pct(d.mean_ci[1]) + ' (95 %)' : ''}</div></div>
+      <div class="kpi"><div class="kl">Dagar med plus</div><div class="kv2">${fmt(d.win * 10, 1)} av 10</div><div class="ks">${d.win_ci ? fmt(d.win_ci[0] * 10, 1) + ' till ' + fmt(d.win_ci[1] * 10, 1) : ''}</div></div>
+      <div class="kpi"><div class="kl">Chans för slump</div><div class="kv2">${d.p == null ? '–' : d.p < 0.001 ? 'under 0,1 %' : fmt(d.p * 100, 1) + ' %'}</div><div class="ks">${d.dsr ? 'Hållbart efter ca 1000 provade varianter: ' + fmt(d.dsr.prob * 100, 1) + ' %' : ''}</div></div></div>
+      <div class="infobox">${esc(d.text)}</div>` : ''}
+    <table><tr><th>Grupp</th><th class="r">Affärer</th><th class="r">Snitt per affär</th><th class="r">Vinst</th><th class="r">Dom</th></tr>${rows}</table>
+    <div class="warnbox">Per tillgång: ${pa.groups} kombinationer testade, ${pa.p05} ser bra ut, men ${fmt(pa.expected_by_chance, 0)} väntas av ren tur och ${pa.holm} klarar korrigering för många tester. Slutsats: tilliten ligger i grupperna ovan (klass + strategi), inte i enskilda aktiers egna "bästa strategi".</div>
+    <div class="small mut">${esc(r.note)} Starkt stöd på historik är inte en garanti: marknaden kan ändras och vi har sett resultatet innan vi valde strategi.</div></div>`;
 }
 async function renderEvents(el) {
   const [ev, nt] = await Promise.all([api('/api/events?limit=80'), api('/api/notify')]);
