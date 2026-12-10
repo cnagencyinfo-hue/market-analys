@@ -93,7 +93,7 @@ def test_forward_endpoint(tmp_path, monkeypatch):
 
 
 def _fake_trades(monkeypatch, items):
-    monkeypatch.setattr(forward, "trades", lambda since: items)
+    monkeypatch.setattr(forward, "trades", lambda since, **kw: items)
     forward._HCACHE.clear()
 
 
@@ -124,7 +124,17 @@ def test_time_to_target_uses_only_target_hits(monkeypatch):
     from analyst import forward
     mk = lambda reason, bars: {"state": "stängd", "cls": "aktier", "strategy_name": "S", "reason": reason, "bars": bars}
     fake = [mk("mål", b) for b in (4, 6, 8, 10, 12)] + [mk("stop", 2)] * 5 + [mk("tid", 20)] * 10
-    monkeypatch.setattr(forward, "_trades_cached", lambda days: fake)
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None: fake)
     t = forward.time_to_target("aktier", "S")
     assert t["median"] == 8 and t["n"] == 5 and t["of"] == 20 and abs(t["hit_share"] - 0.25) < 1e-9
     assert forward.time_to_target("index", "S") is None
+
+
+def test_jamn_profile_only_changes_bb_studs_levels(monkeypatch):
+    pk = {"strategy": "bb_studs", "stop_atr": 2.0, "target_atr": 3.0, "hold": 10,
+          "alts": [{"strategy": "bb_studs", "stop_atr": 2.0, "target_atr": 3.0, "hold": 10}, {"strategy": "manadsskifte", "stop_atr": 2.0, "target_atr": 3.0, "hold": 3}]}
+    std = strategies._alts(pk, "standard")
+    jamn = strategies._alts(pk, "jamn")
+    assert std[0]["target_atr"] == 3.0
+    assert (jamn[0]["stop_atr"], jamn[0]["target_atr"], jamn[0]["hold"]) == (3.0, 1.5, 20)
+    assert jamn[1] == std[1]                                   # andra strategier påverkas inte

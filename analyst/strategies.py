@@ -586,8 +586,28 @@ def arrays(rows: list[dict]) -> dict:
     return a
 
 
-def _alts(pk: dict) -> list[dict]:
-    return pk.get("alts") or [{"strategy": pk["strategy"], "stop_atr": pk["stop_atr"], "target_atr": pk["target_atr"], "hold": pk["hold"]}]
+# Handelsprofiler: samma signaler, olika stop/mål. "jamn" = litet mål, bred stop, ofta vinst (testat över hela historiken, se RESEARCH.md §13).
+PROFILES = {"standard": {}, "jamn": {"bb_studs": (3.0, 1.5, 20)}}
+PROFILE_TEXT = {"standard": "Större mål, vinst oftast i ungefär hälften av affärerna.", "jamn": "Litet mål och bred stop för Studs från nedre bandet: oftare vinst, men mindre per vinst."}
+
+
+def profile_name() -> str:
+    from . import db
+    try:
+        n = db.setting("trade_profile", "standard")
+    except Exception:  # noqa: BLE001 – ingen inställningstabell (t.ex. minimal testdatabas) ⇒ standard
+        return "standard"
+    return n if n in PROFILES else "standard"
+
+
+def _alts(pk: dict, profile: str | None = None) -> list[dict]:
+    base = pk.get("alts") or [{"strategy": pk["strategy"], "stop_atr": pk["stop_atr"], "target_atr": pk["target_atr"], "hold": pk["hold"]}]
+    ov = PROFILES.get(profile or profile_name()) or {}
+    out = []
+    for alt in base:
+        o = ov.get(alt["strategy"])
+        out.append({**alt, "stop_atr": o[0], "target_atr": o[1], "hold": o[2]} if o else alt)
+    return out
 
 
 def health(cls: str, key: str) -> dict | None:
@@ -640,6 +660,7 @@ def signal_for(aid: str) -> dict | None:
     from . import db
     last = db.one("SELECT MAX(ts) AS t FROM bars WHERE asset_id=? AND tf='1d'", (aid,))
     key = (last or {}).get("t")
+    key = (key, profile_name())
     hit = _SIG_CACHE.get(aid)
     if hit and hit[0] == key:
         return hit[1]

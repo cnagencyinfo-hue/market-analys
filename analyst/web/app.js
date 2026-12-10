@@ -371,10 +371,20 @@ async function renderHome() {
   const n = buyItems().length, total = (S.scan?.items || []).length;
   el.innerHTML = `<h2>Översikt</h2>
     <div id="buyBlock"></div>
+    <div id="profBox"></div>
     ${n ? '' : `<div class="quiet">Inga köpläge just nu. ${total} tillgångar bevakas och dyker upp här direkt när de går in i köpläge.</div>`}
     ${t.hot.length ? `<h3>Rör sig just nu</h3><div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.head)}</span> <span class="small ${(h.change_pct ?? 0) >= 0 ? 'up' : 'dn'}">${pct(h.change_pct)}</span></div><button class="btn small" data-open="${esc(h.id)}">Öppna</button></div>`; }).join('')}</div>` : ''}
     ${ev}`;
-  renderBuyBlock(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  renderBuyBlock(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+}
+async function renderProfile(set) {
+  const box = $('#profBox'); if (!box) return;
+  box.innerHTML = '<div class="mut small">Räknar profiler…</div>';
+  let r; try { r = set ? await api('/api/profile', { method: 'POST', body: { profile: set } }) : await api('/api/profile'); } catch (e) { box.innerHTML = ''; return; }
+  if (!Object.keys(r.profiles).length) { box.innerHTML = ''; return; }
+  const nm = { standard: 'Standard', jamn: 'Jämn' };
+  box.innerHTML = `<div class="profbox"><div class="tr-h">Handelsprofil <span class="mut">(samma signaler, olika mål. Uppspelning 3 år, x1, efter kostnader)</span></div><div class="profrow">${Object.entries(r.profiles).map(([k, v]) => `<button class="prof ${k === r.current ? 'on' : ''}" data-pf="${k}"><b>${nm[k] || k}</b><span>${esc(v.text)}</span><span>Alla strategier: vinst i <b>${fmt(v.win * 10, 0)} av 10</b>, snitt <b class="${v.mean >= 0 ? 'up' : 'dn'}">${sg(v.mean)}</b>, profit factor ${v.pf ? fmt(v.pf, 2) : '–'}, sämsta ${sg(v.worst)} (${v.n} affärer)</span>${v.win_studs != null ? `<span>Bara Studs från nedre bandet: vinst i <b>${fmt(v.win_studs * 10, 0)} av 10</b>, snitt ${sg(v.mean_studs)} (${v.n_studs} affärer)</span>` : ''}</button>`).join('')}</div></div>`;
+  box.querySelectorAll('[data-pf]').forEach(b => b.onclick = async () => { if (b.dataset.pf !== r.current) { await renderProfile(b.dataset.pf); S._listSig = null; renderBuyBlock(); } });
 }
 
 /* ------------------------------------------------------------ Historik: vinster/förluster i kronor */

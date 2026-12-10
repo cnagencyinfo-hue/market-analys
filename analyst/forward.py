@@ -68,7 +68,7 @@ def _simulate(a: dict, e: int, stop_atr: float, tgt_atr: float, hold: int, cfg: 
             "next_open_slip": (float(nxt / c[e] - 1) if nxt else None)}
 
 
-def trades(since_ts: int | None = None, until_ts: int | None = None) -> list[dict]:
+def trades(since_ts: int | None = None, until_ts: int | None = None, profile: str | None = None) -> list[dict]:
     """Alla affärer som tillgångarnas strategier skulle ha utlöst i fönstret."""
     since = since_ts if since_ts is not None else window()["start_ts"]
     cfg = load_config()["paper"]
@@ -84,7 +84,7 @@ def trades(since_ts: int | None = None, until_ts: int | None = None) -> list[dic
         a = strategies.arrays(rows)
         p = strategies._prep(a)
         n = len(a["c"])
-        for alt in strategies._alts(pk):
+        for alt in strategies._alts(pk, profile):
             with np.errstate(all="ignore"):
                 sig = np.asarray(strategies.STRATS[alt["strategy"]]["fn"](a, p), bool)
             ok = sig.copy()
@@ -170,12 +170,13 @@ def report() -> dict:
 _HCACHE: dict = {}
 
 
-def _trades_cached(days: int) -> list:
-    key = (days, int(time.time() // 3600))
+def _trades_cached(days: int, profile: str | None = None) -> list:
+    profile = profile or strategies.profile_name()
+    key = (days, int(time.time() // 3600), profile)
     if key not in _HCACHE:
-        if len(_HCACHE) > 3:
+        if len(_HCACHE) > 5:
             _HCACHE.clear()
-        _HCACHE[key] = trades(int(time.time()) - days * 86400)
+        _HCACHE[key] = trades(int(time.time()) - days * 86400, profile=profile)
     return _HCACHE[key]
 
 
@@ -262,3 +263,17 @@ def track_record(cls: str, strategy_name: str, lev: int, days: int = 1095) -> di
             "worst": float(r.min()), "p10": float(np.quantile(r, 0.10)), "per_week": float(len(r) / span_w), "from": datetime.fromtimestamp(int(ts.min()), timezone.utc).strftime("%Y-%m"),
             "years_pos": int(sum(1 for m in full if m > 0)), "years": len(full),
             "ended": {"mål": sum(1 for s in reasons if s.startswith("mål")) / len(r), "stop": sum(1 for s in reasons if s.startswith("stop")) / len(r), "tid": sum(1 for s in reasons if s == "tid") / len(r)}}
+
+
+def profile_compare(days: int = 1095) -> dict:
+    """Samma signaler under varje handelsprofil, uppspelade med samma kostnader: träff, snitt, profit factor och sämsta affär (x1)."""
+    out = {}
+    for name in strategies.PROFILES:
+        cl = [x for x in _trades_cached(days, name) if x["state"] == "stängd"]
+        r = np.array([x["ret"][1] for x in cl])
+        if len(r) < 20:
+            continue
+        rs = np.array([x["ret"][1] for x in cl if x["strategy"] == "bb_studs"])
+        w, l = r[r > 0].sum(), -r[r < 0].sum()
+        out[name] = {"n": len(r), "win": float((r > 0).mean()), "win_studs": float((rs > 0).mean()) if len(rs) >= 20 else None, "mean_studs": float(rs.mean()) if len(rs) >= 20 else None, "n_studs": len(rs), "mean": float(r.mean()), "pf": float(w / l) if l > 0 else None, "worst": float(r.min()), "text": strategies.PROFILE_TEXT[name]}
+    return {"current": strategies.profile_name(), "profiles": out}

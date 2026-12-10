@@ -104,19 +104,20 @@ def job_intraday():
     return intraday.collect()
 
 
-_FWD = {"t": 0.0, "v": None}
+_FWD = {"t": 0.0, "v": None, "p": None}
 
 
 def forward_cached(max_age: float = 3600) -> dict:
     """Uppspelningen tar flera sekunder – cachas och värms av bakgrundsjobbet."""
-    if _FWD["v"] is None or time.time() - _FWD["t"] > max_age:
-        _FWD["v"], _FWD["t"] = forward.report(), time.time()
+    if _FWD["v"] is None or _FWD["p"] != strategies.profile_name() or time.time() - _FWD["t"] > max_age:
+        _FWD["v"], _FWD["t"], _FWD["p"] = forward.report(), time.time(), strategies.profile_name()
     return _FWD["v"]
 
 
 def job_forward():
     forward_cached(0)
     forward.history()                                   # värm Historik-sidans standardvy
+    forward.profile_compare()
     return True
 
 
@@ -626,6 +627,21 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
                        "vs_plan_t1": need_und / max(1e-9, abs(pl["t1"] / e - 1) * 100),
                        "history": playbook.lookup(pbk, cls, regime, L, (e - pl["stop"]) / atr, (e * need_und / 100) / atr, hold)}
     return out
+
+
+@app.get("/api/profile")
+def get_profile():
+    return forward.profile_compare()
+
+
+@app.post("/api/profile")
+def set_profile(body: dict):
+    name = body.get("profile")
+    if name not in strategies.PROFILES:
+        raise HTTPException(400, "okänd profil")
+    db.set_setting("trade_profile", name)
+    strategies._SIG_CACHE.clear()
+    return forward.profile_compare()
 
 
 @app.get("/api/forward")
