@@ -234,7 +234,9 @@ def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 
         openx.append(x.get("exit_ts") or (x["signal_ts"] + 10 * 86400))
         taken.append(x)
     closed = [x for x in taken if x["state"] == "stängd"]
-    pnl = lambda x: stake * x["ret"][lev]
+    cfgp = load_config()["paper"]
+    fee = 2 * max(stake * float(cfgp.get("fee_pct", 0.069)) / 100, float(cfgp.get("min_fee", 1.0)))    # courtage köp + sälj (samma som uppspelningen)
+    pnl = lambda x: stake * x["ret"][lev] - fee
     curve, cum, peak, mdd = [], 0.0, 0.0, 0.0
     for x in sorted(closed, key=lambda x: x["exit_ts"]):
         cum += pnl(x)
@@ -257,9 +259,9 @@ def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 
             d["wins"] += pnl(x) > 0
             d["pnl"] += pnl(x)
         return out
-    return {"days": days, "lev": lev, "stake": stake, "max_open": max_open, "in_sample": True,
+    return {"days": days, "lev": lev, "stake": stake, "max_open": max_open, "in_sample": True, "fee_per_trade": fee,
             "note": "Uppspelning av vad systemets signaler hade gett – strategierna valdes på just den här historiken, så det är en bild av beteendet, inte ett löfte. "
-                    f"Högst {max_open} affärer öppna samtidigt; {skipped} signaler hoppades över.",
+                    f"Högst {max_open} affärer öppna samtidigt; {skipped} signaler hoppades över. Courtage ({fee:.0f} kr per affär, köp + sälj) är avdraget.",
             "kpi": {"trades": len(closed), "open": sum(1 for x in taken if x["state"] == "öppen"), "skipped": skipped, "pnl": float(sum(wins) + sum(losses)),
                     "win_rate": float(len(wins) / len(closed)) if closed else None, "avg_win": float(np.mean(wins)) if wins else None, "avg_loss": float(np.mean(losses)) if losses else None,
                     "profit_factor": float(sum(wins) / -sum(losses)) if losses and sum(losses) < 0 else None, "max_drawdown": float(mdd),

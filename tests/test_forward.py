@@ -112,7 +112,7 @@ def test_history_pnl_cap_and_drawdown(monkeypatch):
     h = forward.history(365, 5, 1000, 1)
     k = h["kpi"]
     assert k["trades"] == 3 and k["skipped"] == 1
-    assert k["pnl"] == pytest.approx(1000 * (0.05 - 0.10 + 0.01))
+    assert k["pnl"] == pytest.approx(1000 * (0.05 - 0.10 + 0.01) - 3 * h["fee_per_trade"]) and h["fee_per_trade"] > 0       # courtage ingår
     assert k["max_drawdown"] <= -99 and h["in_sample"] is True
     assert abs(h["curve"][-1]["cum"] - k["pnl"]) < 1e-6
     assert sum(m["n"] for m in h["months"]) == 3
