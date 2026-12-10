@@ -359,7 +359,7 @@ def by_year(closed: list[dict]) -> list[dict]:
     return [{**v, "year": y} for y, v in sorted(out.items())]
 
 
-def replay(since_ts: int, max_positions: int | None = None, profile: str | None = None, days: int = 1095, ranked: bool = True, selection: str = "expanding", _cmp: bool = True) -> dict:
+def replay(since_ts: int, max_positions: int | None = None, profile: str | None = None, days: int = 1095, ranked: bool = True, selection: str = "expanding", _cmp: bool = True, _seed: int | None = None) -> dict:
     """Köpkorten uppspelade sedan `since_ts`: samma strategier/profil, samma hävstångstak (risk.LEV_CAP), insats så att förlust vid stop ≈ din risk per affär,
     och samma platsregler som köpnotiserna (max samtidiga positioner och total öppen risk, först till kvarn i tid). Allt i kronor på ditt kapital."""
     from . import risk
@@ -374,7 +374,10 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     fee_of = lambda stake: max(stake * fee_pct / 100, min_fee)             # courtage per sida på köpbeloppet
     taken, skipped, live = [], {"platser": 0, "risk": 0, "exponering": 0}, []
     max_exp = float(prof.get("max_leveraged_exposure") or 0)
-    if ranked:                                                          # samma dag: mest volatila först (samma prioritet som köpnotiserna)
+    if _seed is not None:                                               # kontroll: slumpad turordning bland samma dags signaler (hur mycket beror resultatet på prioriteringen?)
+        rg = np.random.default_rng(_seed)
+        ts_all.sort(key=lambda x: (x["signal_ts"] // 86400, rg.random()))
+    elif ranked:                                                        # samma dag: mest volatila först (samma prioritet som köpnotiserna)
         ts_all.sort(key=lambda x: (x["signal_ts"] // 86400, -x["atr_pct"]))
     for x in ts_all:
         live = [t_ for t_ in live if t_[0] > x["signal_ts"]]
@@ -425,7 +428,16 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
             hind = replay(since_ts, max_positions, profile, days, ranked, "hindsight", _cmp=False)["kpi"]["pnl"]
         except Exception:                                               # noqa: BLE001 – jämförelsen är bara en kontroll
             hind = None
-    return {"since_ts": since_ts, "selection": selection, "hindsight_pnl": hind, "cost_sensitivity": sens, "fees_total": float(sum(x["fee"] for x in closed)), "first_ts": first, "years": years, "weekly": wstat, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
+    omc = None
+    if _cmp and selection == "expanding" and _seed is None and len(closed) >= 20:
+        try:                                                            # 24 körningar med slumpad turordning samma dag: spridningen visar hur mycket som är tur i prioriteringen
+            rs = [replay(since_ts, max_positions, profile, days, ranked, selection, _cmp=False, _seed=sd)["kpi"] for sd in range(24)]
+            pn = np.array([q["pnl"] for q in rs], float)
+            omc = {"runs": len(rs), "p05": float(np.percentile(pn, 5)), "median": float(np.median(pn)), "p95": float(np.percentile(pn, 95)), "share_positive": float((pn > 0).mean()),
+                   "mdd_median": float(np.median([q["max_drawdown"] for q in rs]))}
+        except Exception:                                               # noqa: BLE001 – kontrollen är extra
+            omc = None
+    return {"since_ts": since_ts, "selection": selection, "hindsight_pnl": hind, "order_mc": omc, "cost_sensitivity": sens, "fees_total": float(sum(x["fee"] for x in closed)), "first_ts": first, "years": years, "weekly": wstat, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
             "kpi": {"signals": len(ts_all), "taken": len(taken), "closed": len(closed), "open": len(open_), "pnl": float(sum(w) + sum(l)), "pnl_pct": float((sum(w) + sum(l)) / cap * 100) if cap else None,
                     "open_pnl": float(sum(x["pnl"] for x in open_)), "win": float(len(w) / len(closed)) if closed else None, "avg_win": float(np.mean(w)) if w else None, "avg_loss": float(np.mean(l)) if l else None,
                     "max_drawdown": float(mdd), "stops": sum(1 for x in closed if str(x["reason"]).startswith("stop")), "targets": sum(1 for x in closed if str(x["reason"]).startswith("mål")),

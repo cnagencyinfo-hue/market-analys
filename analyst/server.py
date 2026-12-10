@@ -786,6 +786,9 @@ def stats_evidence():
     return forward.evidence_report()
 
 
+_RCACHE: dict = {}
+
+
 @app.get("/api/forward/replay")
 def forward_replay(since: str = "start"):
     """Alla köplägen sedan teststart (eller N dagar bakåt) uppspelade i kronor på ditt kapital."""
@@ -794,7 +797,14 @@ def forward_replay(since: str = "start"):
         ts, days = 0, 4000
     else:
         ts, days = (w["start_ts"] if since == "start" else int(time.time()) - int(max(7, min(int(since), 1100))) * 86400), 1095
-    out = forward.replay(ts, days=days)
+    from . import risk as _risk
+    key = (ts if ts == 0 else ts // 3600, days, _risk.sizing_inputs(), json.dumps(_risk.profile(), sort_keys=True, default=str), strategies.profile_name(), int(time.time() // 900))
+    out = _RCACHE.get(key)
+    if out is None:                                       # tung (24 kontrollkörningar): spara 15 min
+        if len(_RCACHE) > 8:
+            _RCACHE.clear()
+        out = _RCACHE[key] = forward.replay(ts, days=days)
+    out = dict(out)
     out["before_start"] = ts < w["start_ts"]
     out["start"] = w["start"]
     return out

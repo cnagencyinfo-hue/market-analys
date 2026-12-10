@@ -225,3 +225,20 @@ def test_default_deny_and_headers_on_early_responses(tmp_path, monkeypatch):
             assert r.headers.get("x-content-type-options") == "nosniff" and r.headers.get("x-frame-options") == "DENY" and "frame-ancestors" in r.headers.get("content-security-policy", ""), url
         big = c.post("/api/assets", cookies={"cc_token": server.token()}, headers={"X-Requested-With": "cc"}, json={"id": "abc", "name": "x" * 500, "yahoo": "AAPL"})
         assert big.status_code == 422
+
+
+def test_replay_order_robustness(tdb, monkeypatch):
+    """Turordnings-kontrollen kör samma affärer med slumpad prioritet och ger ett spann."""
+    import time
+    import numpy as np
+    from analyst import forward
+    base = int(time.time()) - 400 * 86400
+    rng = np.random.default_rng(1)
+    fake = [{"signal_ts": base + (i // 3) * 86400 * 2, "exit_ts": base + (i // 3) * 86400 * 2 + 5 * 86400, "state": "stängd", "reason": "mål", "bars": 5, "hold": 5, "cls": "index", "asset_id": f"a{i}", "name": f"A{i}",
+             "strategy_name": "s", "strategy": "s", "atr_pct": float(rng.uniform(0.5, 3)), "stop_atr": 2.0, "target_atr": 3.0, "entry": 100.0, "exit_px": 101.0,
+             "ret": {1: 0.01, 2: 0.02, 3: 0.03, 5: 0.05, 10: 0.1}} for i in range(90)]
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": fake)
+    r = forward.replay(0, days=4000)
+    assert r["order_mc"] and r["order_mc"]["runs"] == 24 and r["order_mc"]["p05"] <= r["order_mc"]["median"] <= r["order_mc"]["p95"]
+    r2 = forward.replay(0, days=4000, _seed=3, _cmp=False)
+    assert r2["order_mc"] is None and r2["kpi"]["taken"] > 0

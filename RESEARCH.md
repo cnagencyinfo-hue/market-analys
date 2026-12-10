@@ -281,3 +281,17 @@ Testat: tradingdag 0–3 från månadens start, 0–4 från slutet, veckodag, m�
 - Sista handelsdagen i månaden: +0,19 % (före 2013, z 2,7) → **+0,09 % (efter, z 1,4, p 0,08)**. Enda effekten som finns kvar i båda delarna. Dag 1 från slutet gick från +0,11 % till −0,09 %.
 - Decembereffekten: +0,12 % före 2013 (z 3,3), −0,02 % efter. Veckodagar: ingen skillnad som håller (måndag +0,05 % efter 2013, p 0,05, bland 29 test).
 Slutsats: stöd för Månadsskifte som enda kalendereffekt, men effekten har halverats (≈ 0,1 % per dag, i nivå med spread på ett certifikat).
+
+### 18e. Hur mycket är tur i turordningen? (kontoresultatet)
+
+Uppspelningen tar köplägen först-till-kvarn och prioriterar mest volatila tillgången när flera kommer samma dag. Eftersom platserna (3 samtidiga) är flaskhalsen avgör turordningen vilka affärer som alls tas. Kontroll: samma 2016→-uppspelning (standardprofil, courtage, expanderande urval) kördes 24 gånger med slumpad turordning inom dagen.
+
+| | Resultat (kr per 100 000 kr kapital) |
+|---|---|
+| Systemets prioritering (volatilast först) | +39 400 |
+| Slumpad turordning: mitten | +28 100 |
+| Slumpad turordning: 5:e–95:e percentilen | +16 300 … +42 500 |
+| Plus i hur många av 24 körningar | alla |
+| Största nedgång (mitten) | −23 200 |
+
+Slutsats: att resultatet är positivt håller i alla körningar, men siffran +39 % ligger i övre delen av spannet. En ärligare förväntan är **+28 % på 10,9 år (ca 2,5 %/år)** med ett spann på +16…+42 %. Siffran visas nu i appen (Framåttest → uppspelningen, "Hur mycket är tur i turordningen?"). Regeln "volatilast först" är inte själv testad som edge; den har i uppspelningen gett mer än slumpen men det är ett utfall av ett enda spår.
