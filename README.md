@@ -97,3 +97,12 @@ Knappen **📊 Historik** i huvudmenyn spelar upp systemets köplägen bakåt (3
 ## ⏱ Intradagsinsamling
 
 Tjänsten sparar 5-minutersdata för Nasdaq-100- och S&P 500-terminer (NQ=F, ES=F) var 30:e minut (`intraday`-tabellen, idempotent). Gratiskällan lämnar bara ca 60 dagar bakåt, så **evidensen växer bara om tjänsten har en persistent disk** (se render.yaml, plan Starter) – annars nollställs den vid omstart. Sidan Bevis visar hur många dagar som sparats, när 120/250/750 dagar nås, och utvärderar ORB och VWAP-trend mot slump på all sparad data.
+
+## 🛠 Drift, backup och ärlig bevisnivå
+
+- **Åtkomst:** allt utom startsidan, `/healthz` och statiska filer kräver token (`?token=…` första gången, sedan cookie). Token ligger i `ANALYST_ACCESS_TOKEN` eller i `.token` (rättighet 600). Logga ut: `POST /api/logout`.
+- **Hälsa:** `/healthz` svarar 503 om bevakningen har stannat (så att en uppringning/UptimeRobot märker det). I appen visas en röd banner om servern inte svarar eller något jobb hänger.
+- **Backup:** Notiser → "Ladda ner säkerhetskopia" (`GET /api/export`: positioner, affärer, instrument, inställningar, journal, senaste händelser). På Render måste en **persistent disk** vara monterad och `ANALYST_DATA_DIR` peka dit (t.ex. `/var/data`), annars försvinner dina registrerade affärer vid omstart – appen varnar när disken saknas.
+- **Städning:** databasen rensas dagligen på gamla analyser, notislogg, chatt och händelser (`db.prune`).
+- **Ärlig bevisnivå:** se `AUDIT.md` (granskningen), `RESEARCH.md` §18 (överskott mot slumpköp, walk-forward) och §18e (hur mycket av kontoresultatet som är tur i turordningen). Kort: ingen fördel är bevisad i aktier, enda spår är månadsskifte på index; inga automatiska ordrar.
+- **Verktyg:** `python tools/walkforward.py` återskapar walk-forward-tabellerna.
