@@ -154,7 +154,7 @@ def readiness(md) -> dict:
          "detail": (res or {}).get("verdict_text", "Inget test körts ännu.")},
         {"id": "paper_n", "label": "Minst 30 avslutade pappersaffärer", "ok": st["n_closed"] >= 30, "detail": f"{st['n_closed']} avslutade"},
         {"id": "paper_pf", "label": "Pappershandel: positivt resultat efter kostnader (profit factor > 1)", "ok": bool(st["profit_factor"] and st["profit_factor"] > 1 and st["realized"] > 0),
-         "detail": f"realiserat {st['realized']:,.0f}, profit factor {st['profit_factor'] and round(st['profit_factor'], 2)}"},
+         "detail": f"realiserat {st['realized']:,.0f}, profit factor {round(st['profit_factor'], 2) if st['profit_factor'] else '–'}"},
         {"id": "paper_dd", "label": "Max drawdown i pappershandel ryms inom din förlustgräns", "ok": st["n_closed"] > 0 and st["max_drawdown"] <= risk.profile()["weekly_loss_limit"] * 2,
          "detail": f"max drawdown {st['max_drawdown']:,.0f}"},
     ]

@@ -344,7 +344,7 @@ function trackBlock(p) {
   return `<div class="track"><div class="tr-h">Så gick liknande lägen <span class="mut">(${t.n} affärer sedan ${t.from}, x${t.lev}, efter kostnader)</span></div>
     <div class="tr-g"><div><span>Vinst i</span><b>${fmt(t.win * 10, 0)} av 10</b></div><div><span>Snitt per affär</span><b class="${t.mean >= 0 ? 'up' : 'dn'}">${sg(t.mean)}</b></div><div><span>1 av 10 sämre än</span><b class="dn">${sg(t.p10)}</b></div><div><span>Sämsta</span><b class="dn">${sg(t.worst)}</b></div></div>
     ${edgeLine(t.edge)}
-    <div class="small mut">Slutade: mål ${fmt(e['mål'] * 100, 0)} %, stop ${fmt(e.stop * 100, 0)} %, tidsgräns ${fmt(e.tid * 100, 0)} %. Positivt snitt ${t.years_pos} av ${t.years} år. Strategin valdes i efterhand, räkna med något sämre.</div></div>`;
+    <div class="small mut">Slutade: mål ${fmt(e['mål'] * 100, 0)} %, stop ${fmt(e.stop * 100, 0)} %, tidsgräns ${fmt(e.tid * 100, 0)} %. Positivt snitt ${t.years_pos} av ${t.years} år. Testat bara bakåt i tiden: inget bevis att det håller framåt, räkna med sämre.</div></div>`;
 }
 const timingLine = p => p.timing ? `Förväntad tid till mål ca ${fmt(p.timing.median, 0)} dagar när det händer. Målet nås i ca ${fmt(p.timing.hit_share * 100, 0)} % av affärerna, annars avslutas de av stop eller tid.` : '';
 function manualBuyModal(id) {
@@ -388,6 +388,12 @@ function boughtModal(i, p) {
     const rr = await api('/api/real/trades', { method: 'POST', body }); if ((rr.rule_warnings || []).length) alert('OBS – affären bryter mot dina regler:\n' + rr.rule_warnings.join('\n'));
     S.rightTab = 'pos'; renderRight(); renderBuyBlock();
   }, 'Lägg i Mina affärer');
+  const form = $('#modalRoot .modal'), tot = document.createElement('div'); tot.className = 'small'; tot.style.cssText = 'margin:6px 0;grid-column:1/-1';
+  form.querySelector('#mErr').before(tot);
+  const upd2 = () => { const q = num(form.qty.value), pr = num(form.price.value); if (!q || !pr) { tot.textContent = ''; return; }
+    const sum = q * pr, ratio = sum / z.stake; tot.className = 'small ' + (ratio > 1.2 ? 'dn' : 'mut');
+    tot.textContent = `Du köper ${fmt(q, 0)} st × ${fmt(pr)} = ${fmt(sum, 0)} kr (förslag ${fmt(z.stake, 0)} kr)` + (ratio > 1.2 ? ' – över 120 % av förslaget, kontrollera antal och pris (pris = certifikatets kurs, inte kursen på tillgången).' : ''); };
+  form.addEventListener('input', upd2);
 }
 async function renderHome() {
   const el = $('#home');
@@ -399,7 +405,7 @@ async function renderHome() {
     <div id="buyBlock"></div>
     <div id="capBox"></div>
     <div id="profBox"></div>
-    ${n ? '' : `<div class="quiet">Inga köpläge just nu. ${total} tillgångar bevakas och dyker upp här direkt när de går in i köpläge.</div>`}
+    ${n ? '' : `<div class="quiet">Inga köplägen just nu. ${total} tillgångar bevakas och dyker upp här direkt när de går in i köpläge.</div>`}
     ${t.hot.length ? `<h3>Rör sig just nu</h3><div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.head)}</span> <span class="small ${(h.change_pct ?? 0) >= 0 ? 'up' : 'dn'}">${pct(h.change_pct)}</span></div><button class="btn small" data-open="${esc(h.id)}">Öppna</button></div>`; }).join('')}</div>` : ''}
     ${ev}`;
   renderBuyBlock(); renderCapital(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
@@ -409,7 +415,7 @@ async function renderCapital() {
   let r; try { r = await api('/api/risk'); } catch (e) { box.innerHTML = ''; return; }
   const p = r.profile;
   box.innerHTML = `<div class="capline">Kapital <b>${fmt(p.capital, 0)} kr</b> · risk per affär högst <b>${fmt(p.max_loss_per_trade, 0)} kr</b> · total öppen risk högst <b>${fmt(p.max_open_risk, 0)} kr</b> · dagsförlust högst <b>${fmt(p.daily_loss_limit, 0)} kr</b> <button class="btn sec small" id="capEdit">Ändra kapital</button></div>`;
-  $('#capEdit').onclick = () => modal('Ditt kapital för den här strategin', [{ type: 'info', html: '<div class="mut small">Insats och alla förlustgränser räknas om efter kapitalet: 1 % per affär, 3 % total öppen risk, 2 % per dag, 4 % per vecka. Du kan finjustera under Notiser, Dina regler.</div>' }, { name: 'capital', label: 'Kapital (kr)', type: 'number', value: p.capital, step: 'any' }],
+  $('#capEdit').onclick = () => modal('Ditt kapital för den här strategin', [{ type: 'info', html: '<div class="mut small">Insats och alla förlustgränser räknas om efter kapitalet: 1 % per affär, 3 % total öppen risk, 2 % per dag, 4 % per vecka. Riskreglerna ligger fast på de här nivåerna.</div>' }, { name: 'capital', label: 'Kapital (kr)', type: 'number', value: p.capital, step: 'any' }],
     async v => { await api('/api/capital', { method: 'POST', body: { capital: num(v.capital) } }); S._listSig = null; renderCapital(); renderBuyBlock(); }, 'Spara');
 }
 async function renderProfile(set) {
@@ -424,7 +430,7 @@ async function renderProfile(set) {
 
 /* ------------------------------------------------------------ Historik: vinster/förluster i kronor */
 S.h = { days: Number(localStorage.getItem('cc.h.days')) || 365, lev: Number(localStorage.getItem('cc.h.lev')) || 5, stake: Number(localStorage.getItem('cc.h.stake')) || 5000, max_open: Number(localStorage.getItem('cc.h.mo')) || 5 };
-const kr = x => x == null ? '–' : (x >= 0 ? '+' : '−') + fmt(Math.abs(x), 0) + ' kr';
+const kr = x => x == null ? '–' : Math.abs(x) < 0.5 ? '0 kr' : (x >= 0 ? '+' : '−') + fmt(Math.abs(x), 0) + ' kr';
 function equitySvg(curve) {
   if (!curve.length) return '<div class="mut small" style="padding:20px">Inga avslutade affärer i perioden.</div>';
   const W = 760, H = 190, P = 8, xs = curve.map(c => c.ts), ys = [0, ...curve.map(c => c.cum)], x0 = xs[0], x1 = xs[xs.length - 1] || x0 + 1;
@@ -1063,10 +1069,11 @@ async function renderMC() {
   const sg = (key, opts, f) => `<div class="seg small">${opts.map(v => `<button data-mk="${key}" data-v="${esc(v)}" class="${String(Z[key]) === String(v) ? 'on' : ''}">${f(v)}</button>`).join('')}</div>`;
   const P = x => (x >= 0 ? '+' : '−') + fmt(Math.abs(x * 100), 0) + ' %', p0 = x => fmt(x * 100, 1) + ' %';
   const row = (n, a, b, fm) => `<tr><td>${n}</td><td class="r">${fm(a)}</td><td class="r">${fm(b)}</td></tr>`;
-  box.innerHTML = `<div class="panel" style="margin-top:18px"><div class="ptitle"> Monte Carlo – ett år i 10 000 simulerade versioner</div>
+  box.innerHTML = `<div class="panel" style="margin-top:18px"><div class="ptitle">Hur stort kan det svänga? (simulering på gammal data, ingen prognos)</div>
+    <div class="warnbox">Strategierna valdes på samma historik och har inte visat någon säker fördel mot slumpköp (se Framåttest → Är det bevisat?). Siffrorna visar spridningen, inte vad du kan förvänta dig. Läs den dåliga kolumnen först.</div>
     <div class="hist-ctl" style="margin:8px 0"><label>Strategi</label>${sg('key', keys, v => esc(LABN[v] || v))}<label>Hävstång</label>${sg('lev', [1, 2, 3, 5, 10], v => 'x' + v)}<label>Del av kapitalet per affär</label>${sg('frac', [0.05, 0.1, 0.2, 0.33], v => Math.round(v * 100) + ' %')}<label>Affärer per år</label>${sg('n', [10, 20, 30, 60], v => v)}</div>
     <table><tr><th></th><th class="r">Slumpad ordning</th><th class="r">Månadsblock (realistiskare)</th></tr>
-    ${row('Typiskt år (median)', r.iid.median, r.block.median, P)}${row('Dåligt år (5:e percentilen)', r.iid.p5, r.block.p5, P)}${row('Bra år (95:e percentilen)', r.iid.p95, r.block.p95, P)}
+    ${row('Typiskt år (median)', r.iid.median, r.block.median, P)}${row('Dåligt år (5:e percentilen)', r.iid.p5, r.block.p5, P)}${row('Mycket bra år (överkant, osannolikt)', r.iid.p95, r.block.p95, P)}
     ${row('Andel förlustår', r.iid.loss_years, r.block.loss_years, p0)}${row('Typisk största nedgång', r.iid.dd_median, r.block.dd_median, P)}${row('Dålig största nedgång (95 %)', r.iid.dd_p95, r.block.dd_p95, P)}${row('Risk att tappa hälften av kapitalet', r.iid.lose_half, r.block.lose_half, p0)}${row('Risk att tappa 90 %', r.iid.ruin, r.block.ruin, p0)}</table>
     <div class="small mut" style="margin-top:8px">${r.trades_in_sample} historiska affärer bakom. <b>Månadsblock</b> drar hela månader åt gången, eftersom affärer i samma månad hänger ihop – det ger mer verklighetstrogen risk än ren slump. ${esc(r.note || '')}</div></div>`;
   box.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { const k = b.dataset.mk; Z[k] = k === 'key' ? b.dataset.v : Number(b.dataset.v); localStorage.setItem('cc.mc.' + k, Z[k]); renderMC(); });
