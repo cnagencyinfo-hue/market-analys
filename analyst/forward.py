@@ -276,8 +276,25 @@ def profile_compare(days: int = 1095) -> dict:
         rs = np.array([x["ret"][1] for x in cl if x["strategy"] == "bb_studs"])
         w, l = r[r > 0].sum(), -r[r < 0].sum()
         rp = replay(0, profile=name, days=4000)                              # hela historiken (2018→): 3-årsperioden är för gynnsam
-        out[name] = {"year_pct": rp["kpi"]["pnl_pct"] / max(1.0, (time.time() - (rp["first_ts"] or time.time())) / 86400 / 365) if rp["kpi"]["pnl_pct"] is not None else None, "year_win": rp["kpi"]["win"], "mdd_pct": rp["kpi"]["max_drawdown"] / rp["capital"] * 100 if rp["capital"] else None, "n": len(r), "win": float((r > 0).mean()), "win_studs": float((rs > 0).mean()) if len(rs) >= 20 else None, "mean_studs": float(rs.mean()) if len(rs) >= 20 else None, "n_studs": len(rs), "mean": float(r.mean()), "pf": float(w / l) if l > 0 else None, "worst": float(r.min()), "text": strategies.PROFILE_TEXT[name]}
+        out[name] = {"weekly": rp["weekly"], "year_pct": rp["kpi"]["pnl_pct"] / max(1.0, (time.time() - (rp["first_ts"] or time.time())) / 86400 / 365) if rp["kpi"]["pnl_pct"] is not None else None, "year_win": rp["kpi"]["win"], "mdd_pct": rp["kpi"]["max_drawdown"] / rp["capital"] * 100 if rp["capital"] else None, "n": len(r), "win": float((r > 0).mean()), "win_studs": float((rs > 0).mean()) if len(rs) >= 20 else None, "mean_studs": float(rs.mean()) if len(rs) >= 20 else None, "n_studs": len(rs), "mean": float(r.mean()), "pf": float(w / l) if l > 0 else None, "worst": float(r.min()), "text": strategies.PROFILE_TEXT[name]}
     return {"current": strategies.profile_name(), "profiles": out}
+
+
+def weekly_stats(closed: list[dict], first_ts, now: float | None = None) -> dict | None:
+    """Resultat per vecka (avslutsvecka, veckor utan affär räknas som 0) – det som betyder något när man handlar dag/vecka."""
+    if not closed or not first_ts:
+        return None
+    now = now or time.time()
+    wk = lambda t: int(t // (7 * 86400))
+    w0, w1 = wk(first_ts), wk(now)
+    pnl = np.zeros(max(1, w1 - w0 + 1))
+    n = np.zeros(len(pnl))
+    for x in closed:
+        i = min(len(pnl) - 1, max(0, wk(x["exit_ts"]) - w0))
+        pnl[i] += x["pnl"]
+        n[i] += 1
+    return {"weeks": int(len(pnl)), "green": float((pnl > 0).mean()), "red": float((pnl < 0).mean()), "flat": float((pnl == 0).mean()), "avg": float(pnl.mean()), "median": float(np.median(pnl)),
+            "worst": float(pnl.min()), "best": float(pnl.max()), "trades_per_week": float(n.mean()), "worst4": float(np.convolve(pnl, np.ones(4), "valid").min()) if len(pnl) >= 4 else None}
 
 
 def by_year(closed: list[dict]) -> list[dict]:
@@ -326,7 +343,9 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     l = [x["pnl"] for x in closed if x["pnl"] <= 0]
     open_ = [x for x in taken if x["state"] == "öppen"]
     years = by_year(closed)
-    return {"since_ts": since_ts, "first_ts": min((x["signal_ts"] for x in taken), default=None), "years": years, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
+    first = min((x["signal_ts"] for x in taken), default=None)
+    wstat = weekly_stats(closed, first)
+    return {"since_ts": since_ts, "first_ts": first, "years": years, "weekly": wstat, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
             "kpi": {"signals": len(ts_all), "taken": len(taken), "closed": len(closed), "open": len(open_), "pnl": float(sum(w) + sum(l)), "pnl_pct": float((sum(w) + sum(l)) / cap * 100) if cap else None,
                     "open_pnl": float(sum(x["pnl"] for x in open_)), "win": float(len(w) / len(closed)) if closed else None, "avg_win": float(np.mean(w)) if w else None, "avg_loss": float(np.mean(l)) if l else None,
                     "max_drawdown": float(mdd), "stops": sum(1 for x in closed if str(x["reason"]).startswith("stop")), "targets": sum(1 for x in closed if str(x["reason"]).startswith("mål")),

@@ -588,7 +588,7 @@ def arrays(rows: list[dict]) -> dict:
 
 # Handelsprofiler: samma signaler, olika stop/mål. "jamn" = litet mål, bred stop, ofta vinst (testat över hela historiken, se RESEARCH.md §13).
 PROFILES = {"standard": {}, "stabil": {"bb_studs": (3.0, 3.0, 5)}, "jamn": {"bb_studs": (3.0, 1.5, 20)}}
-PROFILE_TEXT = {"stabil": "Bred stop, mål 3 ATR, 5 dagars hållning för Studs från nedre bandet: ungefär hälften så stora nedgångar över hela historiken, snabbare affärer.", "standard": "Större mål, vinst oftast i ungefär hälften av affärerna.", "jamn": "Litet mål och bred stop för Studs från nedre bandet: oftare vinst, men klart mindre pengar per år när insatsen styrs av risken."}
+PROFILE_TEXT = {"stabil": "Bred stop, mål 3 ATR, 5 dagars hållning för Studs från nedre bandet: ungefär hälften så stora nedgångar över hela historiken, snabbare affärer.", "standard": "Större mål, vinst oftast i ungefär hälften av affärerna.", "jamn": "Litet mål och bred stop för Studs från nedre bandet: oftare vinst, men klart mindre pengar per vecka när insatsen styrs av risken."}
 
 
 def profile_name() -> str:
