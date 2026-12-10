@@ -38,3 +38,31 @@ def test_simulate_probabilities_are_sane():
     p = calib.simulate(np.array([0.01, 0.01]), z, np.array([0.01, 0.01]), np.random.default_rng(5))
     assert abs(p["upp10"][0] - 0.5) < 0.1 and 0 <= p["mal_2_3_10"][0] < 0.5
     assert p["mal_3_6_20"][0] < p["mal_2_3_10"][0]      # längre/svårare mål => lägre sannolikhet
+
+
+def test_montecarlo_simulate_properties():
+    from analyst import montecarlo as mc
+    r = np.array([0.1, -0.05, 0.02, -0.1, 0.04] * 40)
+    a = mc.simulate(r, 0.2, 30, 2000)
+    assert a["p5"] <= a["median"] <= a["p95"] and 0 <= a["loss_years"] <= 1 and a["dd_p95"] <= a["dd_median"] <= 0
+    b = mc.simulate(r, 0.4, 30, 2000)
+    assert b["dd_p95"] <= a["dd_p95"]                                   # större insats => djupare nedgång
+    zero = mc.simulate(np.zeros(50), 0.5, 10, 500)
+    assert zero["median"] == 0 and zero["loss_years"] == 0 and zero["ruin"] == 0
+    blk = mc.simulate(r, 0.2, 30, 500, months=np.repeat(np.arange(40), 5))
+    assert blk["n_trades"] == 30
+
+
+def test_regime_labels_use_only_past_and_blocking_rules():
+    from analyst import regime
+    rng = np.random.default_rng(2)
+    r = rng.normal(0.0005, 0.01, 900)
+    c = 100 * np.cumprod(1 + r)
+    a = {"c": c, "r": r}
+    L1 = regime.labels(a)
+    r2 = r.copy(); r2[700:] *= 5; c2 = 100 * np.cumprod(1 + r2)
+    L2 = regime.labels({"c": c2, "r": r2})
+    assert np.array_equal(L1["trend"][:700], L2["trend"][:700]) and np.array_equal(L1["vol"][:700], L2["vol"][:700])
+    ned = {"trend": "ned", "vol": "lugn", "text": "nedåtrend, lugn marknad"}
+    assert regime.blocked("aktier", "bb_studs", ned) and regime.blocked("index", "bb_studs", {**ned, "trend": "upp", "vol": "orolig"})
+    assert regime.blocked("aktier", "bb_studs", {**ned, "trend": "upp"}) is None and regime.blocked("index", "manadsskifte", ned) is None

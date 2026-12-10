@@ -286,6 +286,7 @@ async function loadTradeCard(a) {
   el.innerHTML = `<div class="tc-head"><b>🎯 Så gör du</b>${sg ? sigBadge(sc) : ''}</div>
     <div class="tc-row"><span class="lbl">Hävstång</span>${(L ? L.rows.filter(r => [2, 3, 5, 7, 10, 15].includes(r.lev)) : []).map(r => `<button class="levbtn ${r.lev === p.lev ? 'on' : ''} ${r.ok ? '' : 'off'}" data-l="${r.lev}" title="${r.ok ? '' : esc((r.reasons || [])[0] || 'passar inte dina regler')}">x${r.lev}${r.lev === p.recommended ? ' ⭐' : ''}</button>`).join('')}</div>
     <div class="tc-row"><span class="lbl">Insats</span>${[1000, 2500, 5000, 10000].map(v => `<button class="levbtn stk ${v === stake ? 'on' : ''}" data-st="${v}">${fmt(v, 0)} kr</button>`).join('')}</div>
+    ${p.regime ? `<div class="regline">Marknadsläge: <b>${esc(p.regime.text)}</b></div>` : ''}${p.strategy_blocked ? `<div class="warnbox">⛔ ${esc(p.strategy_blocked.reason)}</div>` : ''}${p.strategy_health && p.strategy_health.status !== 'OK' ? `<div class="warnbox">⚠ Strategin har senaste året varit sämre än slump – ${p.strategy_health.status === 'AV' ? 'avstängd' : 'var försiktig / lägre insats'}.</div>` : ''}
     <ol class="steps">
       <li><b>Köp</b> ett BULL-certifikat på <b>${esc(nm)}</b> med hävstång <b>x${p.lev}</b> (Avanza → sök "BULL ${esc(nm.split(' ')[0].toUpperCase())} X${p.lev}"). Köp aldrig för mer än du kan förlora.</li>
       <li><b>När:</b> ${when}</li>
@@ -989,6 +990,23 @@ $('#helpBtn').onclick = openGuide;
 S.lab = { combo: localStorage.getItem('cc.lab.combo') || 'aktier|bb_studs', stop: localStorage.getItem('cc.lab.stop') ?? '', metric: localStorage.getItem('cc.lab.metric') || 'growth' };
 const LABN = { 'aktier|bb_studs': 'Aktier – Bollinger-studs', 'index|bb_studs': 'Index – Bollinger-studs', 'index|manadsskifte': 'Index – månadsskifte', 'råvaror|slump': 'Råvaror – slumpat köp', 'aktier|slump': 'Aktier – slumpat köp (jämförelse)', 'index|slump': 'Index – slumpat köp (jämförelse)' };
 const LABM = { growth: 'Tillväxt', kr_mean: 'Snitt kr', win: 'Vinstandel', wiped: 'Sprängda', p5: 'Sämsta 5 %' };
+
+S.mc = { key: localStorage.getItem('cc.mc.key') || 'aktier|bb_studs', lev: Number(localStorage.getItem('cc.mc.lev')) || 3, frac: Number(localStorage.getItem('cc.mc.frac')) || 0.2, n: Number(localStorage.getItem('cc.mc.n')) || 30 };
+async function renderMC() {
+  const box = document.getElementById('mcBox'); if (!box) return; const Z = S.mc;
+  let r; try { r = await api(`/api/montecarlo?key=${encodeURIComponent(Z.key)}&lev=${Z.lev}&frac=${Z.frac}&n=${Z.n}`); } catch (e) { box.innerHTML = ''; return; }
+  const keys = [...new Set(r.options.map(o => o.key.split('|').slice(0, 2).join('|')))];
+  const sg = (key, opts, f) => `<div class="seg small">${opts.map(v => `<button data-mk="${key}" data-v="${esc(v)}" class="${String(Z[key]) === String(v) ? 'on' : ''}">${f(v)}</button>`).join('')}</div>`;
+  const P = x => (x >= 0 ? '+' : '−') + fmt(Math.abs(x * 100), 0) + ' %', p0 = x => fmt(x * 100, 1) + ' %';
+  const row = (n, a, b, fm) => `<tr><td>${n}</td><td class="r">${fm(a)}</td><td class="r">${fm(b)}</td></tr>`;
+  box.innerHTML = `<div class="panel" style="margin-top:18px"><div class="ptitle">🎲 Monte Carlo – ett år i 10 000 simulerade versioner</div>
+    <div class="hist-ctl" style="margin:8px 0"><label>Strategi</label>${sg('key', keys, v => esc(LABN[v] || v))}<label>Hävstång</label>${sg('lev', [1, 2, 3, 5, 10], v => 'x' + v)}<label>Del av kapitalet per affär</label>${sg('frac', [0.05, 0.1, 0.2, 0.33], v => Math.round(v * 100) + ' %')}<label>Affärer per år</label>${sg('n', [10, 20, 30, 60], v => v)}</div>
+    <table><tr><th></th><th class="r">Slumpad ordning</th><th class="r">Månadsblock (realistiskare)</th></tr>
+    ${row('Typiskt år (median)', r.iid.median, r.block.median, P)}${row('Dåligt år (5:e percentilen)', r.iid.p5, r.block.p5, P)}${row('Bra år (95:e percentilen)', r.iid.p95, r.block.p95, P)}
+    ${row('Andel förlustår', r.iid.loss_years, r.block.loss_years, p0)}${row('Typisk största nedgång', r.iid.dd_median, r.block.dd_median, P)}${row('Dålig största nedgång (95 %)', r.iid.dd_p95, r.block.dd_p95, P)}${row('Risk att tappa hälften av kapitalet', r.iid.lose_half, r.block.lose_half, p0)}${row('Risk att tappa 90 %', r.iid.ruin, r.block.ruin, p0)}</table>
+    <div class="small mut" style="margin-top:8px">${r.trades_in_sample} historiska affärer bakom. <b>Månadsblock</b> drar hela månader åt gången, eftersom affärer i samma månad hänger ihop – det ger mer verklighetstrogen risk än ren slump. ${esc(r.note || '')}</div></div>`;
+  box.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { const k = b.dataset.mk; Z[k] = k === 'key' ? b.dataset.v : Number(b.dataset.v); localStorage.setItem('cc.mc.' + k, Z[k]); renderMC(); });
+}
 async function renderLab() {
   const el = $('#home'), Z = S.lab; let t;
   try { t = await api('/api/leverlab'); } catch (e) { el.innerHTML = `<div class="pagewrap"><h2>🔬 Lärlabb</h2><div class="errbox">${esc(e.message)}</div></div>`; return; }
@@ -1008,7 +1026,8 @@ async function renderLab() {
     <div class="hist-ctl" style="margin:12px 0"><label>Marknad</label>${sel('combo', combos.map(k => [k, LABN[k]]))}<label>Mått</label>${sel('metric', Object.entries(LABM))}<label>Stop</label>${sel('stop', [['', 'Ingen (bara tid)'], ['2', 'Stop 2 ATR']])}</div>
     <div class="panel"><table class="labtbl"><tr><th>Hävstång \ Håll</th>${t.holds.map(H => `<th>${H} d</th>`).join('')}</tr>${t.levs.map(row).join('')}</table></div>
     ${best ? `<div class="idea"><div><span>Bäst tillväxt här</span>x${best.L} med ${best.H} dagars håll: ${pct(best.c.growth * 100)} per affär · snitt ${best.c.kr_mean >= 0 ? '+' : '−'}${fmt(Math.abs(best.c.kr_mean), 0)} kr på 5 000 kr · vinstandel ${fmt(best.c.win * 100, 0)} %</div><div><span>Så läser du det</span><b>Tillväxt</b> är det som händer med ditt kapital när du upprepar samma insats: en enda förlust på −100 % väger tungt. Positivt snitt i kronor men negativ tillväxt = du går back i längden.</div></div>` : ''}
-    <div class="warnbox">⚠ ${esc(t.note)}</div></div>`;
+    <div class="warnbox">⚠ ${esc(t.note)}</div><div id="mcBox"></div></div>`;
+  renderMC();
   el.querySelectorAll('[data-lk]').forEach(b => b.onclick = () => { Z[b.dataset.lk] = b.dataset.v; localStorage.setItem('cc.lab.' + b.dataset.lk, Z[b.dataset.lk]); renderLab(); });
 }
 const CLASSP = ['råvaror', 'index', 'aktier'];

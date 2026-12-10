@@ -142,3 +142,14 @@ Huvudresultat (gamla data, efter kostnader): positivt *snitt* räcker inte – m
 - **Riktning går inte:** skill ≈ −0,3 %; efter omkalibrering är lutningen ≈ 0 (modellens "66 %" skulle i verkligheten vara ≈ grundfrekvensen 55 %).
 - **Mål före stop:** råmodellen överskattar träffsannolikheten (förutspår 20 %, utfall 13,5 %) och har negativ skill; efter omkalibrering (Platt, fit på halva tillgångarna, test på andra halvan) ≈ +0,2–0,3 % skill – i praktiken inget övertag, men rangordningen är rätt (högsta kvintilen 15 % mot lägsta 12 %).
 - **Slutsats:** en simuleringsmaskin ger inte riktningsövertag här. Värdet ligger i volatilitetsprognosen: riskstorlek, stop-avstånd, hävstångsval.
+
+## 10. Kvantitativ analys av de två TikTok-referenserna (2026-12-10)
+
+Inget i videorna är verifierat (90 % positiva månader, +40 066 USD/år median, 81,3 % win rate, +593,7 % m.m. är påståenden). Principerna används, siffrorna inte.
+
+**Fanns redan (verifierat i koden/testerna):** strategibibliotek med slumpkontroll, tidsuppdelad IS/OOS-utvärdering, kostnader, gap-medveten utgång, klassnivåtest per månad, framåttest (stateless uppspelning), sannolikhetskalibrering (§9), hävstång×håll (§8).
+**Tillkom nu:**
+1. `analyst/regime.py` – marknadsregim per dag utan framtidsläcka (trend ned/sidled/upp × vol lugn/orolig). Regimvis utvärdering visar att bb_studs förlorar mot slump i nedtrend (aktier −1,1 %/−2,5 %, index −0,1 %/−0,9 %, få affärer) och att index/bb_studs saknar fördel i orolig marknad ⇒ de lägena **blockeras** (ingen ny köpsignal läggs till). Månadsskifte har positivt överskott i alla regimer.
+2. Strategihälsa (`strategies.health`): senaste 12/24 månaders överskott mot slump; "SVAG" ⇒ varning, "AV" (12 m negativt, t < −2 och 24 m negativt) ⇒ strategin stängs av. Alla tre strategier är OK just nu (aktier/bb_studs +0,96 %/månad, t 1,5).
+3. `analyst/montecarlo.py` – 10 000 simulerade år ur strategins verkliga utfall (sista 40 %), slumpad ordning och månadsblock; andel förlustår, risk att tappa hälften/90 %, drawdown. Månadsblock ger tydligt sämre risk än slumpad ordning (aktier x5, 20 %/affär: halverat 15 % mot 1,7 %).
+**Saknas / kräver test:** intradagsdata (Nasdaq 5-min/prop-firm-regler), regimväljare mellan flera strategier (kräver fler strategier med stabilt regimberoende – idag har bara bb_studs/månadsskifte visat överskott), ändringspunktsdetektering (CUSUM) för tidigare larm, parameterkänslighet (robusthetstest), Risk of Ruin per kontoregler.

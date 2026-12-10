@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import time
+import numpy as np
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from pydantic import BaseModel, Field
 
 import threading
 
-from . import calib, chat, config, forward, history, lab, leverlab, playbook, scanner, strategies, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from . import calib, montecarlo, chat, config, forward, history, lab, leverlab, playbook, scanner, strategies, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
 from .marketdata import HEALTH, TF, MarketData
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -564,7 +565,7 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
     out = {"asset_id": aid, "lev": L, "recommended": lp["recommended"], "stake": stake, "entry": e, "stop": pl["stop"], "t1": pl["t1"], "t2": pl["t2"], "hold_days": hold,
            "stop_product_pct": row["loss_at_stop_pct"], "t1_product_pct": row["gain_t1_pct"], "ok_rules": row["ok"], "reasons": row["reasons"], "levs": lp["rows"],
            "loss_kr": stake * row["loss_at_stop_pct"] / 100, "gain_kr": stake * row["gain_t1_pct"] / 100,
-           "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "strategy_evidence": strategies.evidence_text(pk, sf["strategy"]) if (pk and sfire) else None,
+           "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "regime": (sf or {}).get("regime"), "strategy_blocked": (sf or {}).get("blocked"), "strategy_health": ((sf or {}).get("health") if sfire else None), "strategy_evidence": strategies.evidence_text(pk, sf["strategy"]) if (pk and sfire) else None,
            "expectation": strategies.expectation(cls, sf["strategy"], L) if sfire else None,
            "history": plan_stat, "cls": cls, "regime": regime, "playbook_available": bool(pbk)}
     if goal and goal > 0:
@@ -582,6 +583,21 @@ def get_forward():
     r = forward.report()
     r["trades"] = [{k: v for k, v in x.items() if k in ("name", "cls", "strategy_name", "signal_ts", "state", "reason", "bars", "ret", "entry", "stop", "target", "hold", "asset_id")} for x in r["trades"][-80:]]
     return r
+
+
+@app.get("/api/montecarlo")
+def api_montecarlo(key: str = "aktier|bb_studs", lev: int = 3, frac: float = 0.2, n: int = 30):
+    t = montecarlo.table()
+    if not t:
+        raise HTTPException(404, "Monte Carlo-underlaget är inte beräknat än")
+    d = (t.get("samples") or {}).get(f"{key}|{lev}")
+    if not d:
+        raise HTTPException(400, "okänd kombination")
+    frac = min(max(frac, 0.01), 1.0); n = min(max(int(n), 5), 200)
+    r, m = np.array(d["r"]), np.array(d["m"])
+    return {"key": key, "lev": lev, "trades_in_sample": len(r), "iid": montecarlo.simulate(r, frac, n, 10000),
+            "block": montecarlo.simulate(r, frac, n, 4000, months=m), "note": t.get("note"),
+            "options": montecarlo.options()}
 
 
 @app.get("/api/calib")

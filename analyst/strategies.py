@@ -413,7 +413,16 @@ def class_evidence(rows: list[dict], cfg: dict) -> dict:
         d = (s_ - c_.reindex(s_.index)).dropna()
         h = len(d) // 2
         tt = lambda x: float(x.mean() / (x.std(ddof=1) / np.sqrt(len(x)))) if len(x) > 3 and x.std() > 0 else None
-        out.setdefault(cls, {})[key] = {"months": int(len(d)), "excess": float(d.mean()), "t": tt(d), "first_half": float(d.iloc[:h].mean()), "t1": tt(d.iloc[:h]),
+        rec = {}
+        for w in (12, 24):
+            x = d[d.index > d.index.max() - w]
+            rec[str(w)] = {"months": int(len(x)), "excess": float(x.mean()) if len(x) else None, "t": tt(x) if len(x) > 3 else None}
+        e12, e24, t12 = rec["12"]["excess"], rec["24"]["excess"], rec["12"]["t"]
+        status = "OK"
+        if e12 is not None and e12 < 0:
+            status = "AV" if (t12 is not None and t12 < -2 and e24 is not None and e24 < 0) else "SVAG"
+        out.setdefault(cls, {})[key] = {"health": {**rec, "status": status, "until": int(1960 + d.index.max() // 12), "until_month": int(d.index.max() % 12 + 1)},
+                                        "months": int(len(d)), "excess": float(d.mean()), "t": tt(d), "first_half": float(d.iloc[:h].mean()), "t1": tt(d.iloc[:h]),
                                         "second_half": float(d.iloc[h:].mean()), "t2": tt(d.iloc[h:]), "avg_trade": float(pd.concat(v)["r"].mean()),
                                         "from": int(1960 + d.index.min() // 12), "to": int(1960 + d.index.max() // 12)}
     return out
@@ -553,6 +562,11 @@ def _alts(pk: dict) -> list[dict]:
     return pk.get("alts") or [{"strategy": pk["strategy"], "stop_atr": pk["stop_atr"], "target_atr": pk["target_atr"], "hold": pk["hold"]}]
 
 
+def health(cls: str, key: str) -> dict | None:
+    """Strategins senaste 12/24 månader mot slump – styr om signalen visas, varnas eller stängs av."""
+    return ((((table() or {}).get("class_evidence") or {}).get(cls) or {}).get(key) or {}).get("health")
+
+
 def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
     """Ger någon av tillgångens strategier köpsignal på senaste stapeln? Returnerar plan i ATR-termer."""
     pk = for_asset(aid)
@@ -568,14 +582,22 @@ def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
     ts, c = a["ts"], a["c"]
     p = _prep(a)
     first = _alts(pk)[0]
+    from . import regime
+    reg = regime.current(a)
+    blocked = None
     for alt in _alts(pk):
         with np.errstate(all="ignore"):
             sig = np.asarray(STRATS[alt["strategy"]]["fn"](a, p), bool)
         if sig[-1] and np.isfinite(a["atr"][-1]):
+            hl = health(pk.get("cls"), alt["strategy"])
+            why = regime.blocked(pk.get("cls"), alt["strategy"], reg) or ("Strategin har de senaste 12 månaderna varit sämre än slump och är tillfälligt avstängd." if hl and hl.get("status") == "AV" else None)
+            if why:
+                blocked = blocked or {"strategy": alt["strategy"], "reason": why}
+                continue
             e, atr = float(c[-1]), float(a["atr"][-1])
-            return {"fires": True, "strategy": alt["strategy"], "name": STRATS[alt["strategy"]]["name"], "rule": STRATS[alt["strategy"]]["rule"], "entry": e,
+            return {"fires": True, "regime": reg, "health": hl, "strategy": alt["strategy"], "name": STRATS[alt["strategy"]]["name"], "rule": STRATS[alt["strategy"]]["rule"], "entry": e,
                     "stop": e - alt["stop_atr"] * atr, "target": e + alt["target_atr"] * atr, "hold": alt["hold"], "atr": atr, "bar_ts": int(ts[-1]), "pk": pk, "cls": pk.get("cls")}
-    return {"fires": False, "strategy": first["strategy"], "name": STRATS[first["strategy"]]["name"], "rule": STRATS[first["strategy"]]["rule"], "pk": pk}
+    return {"fires": False, "regime": reg, "blocked": blocked, "strategy": first["strategy"], "name": STRATS[first["strategy"]]["name"], "rule": STRATS[first["strategy"]]["rule"], "pk": pk}
 
 
 # ------------------------------------------------------------------ integration: signal, plan, hävstångsprodukt
