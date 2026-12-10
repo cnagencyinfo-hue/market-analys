@@ -88,7 +88,7 @@ def consistent_suffix(rows: list[dict], tf: str) -> tuple[list[dict], int]:
 def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
     itv, dflt, _, _ = TF[tf]
     span = f"period1=0&period2={int(time.time()) + 86400}" if rng == "max" else f"range={rng or dflt}"   # range=max ger tyst grövre intervall
-    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol)
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol, safe="")
            + f"?{span}&interval={itv}&includePrePost=false")
     try:
         j = json.loads(_http(url))
@@ -124,7 +124,7 @@ def fetch_stooq(symbol: str, tf: str):
     if tf not in ("1d", "1wk"):
         raise RuntimeError("Stooq stöder bara dag/vecka")
     try:
-        raw = _http(f"https://stooq.com/q/d/l/?s={urllib.parse.quote(symbol)}&i={'d' if tf == '1d' else 'w'}").decode("utf-8", "replace")
+        raw = _http(f"https://stooq.com/q/d/l/?s={urllib.parse.quote(symbol, safe="")}&i={'d' if tf == '1d' else 'w'}").decode("utf-8", "replace")
         if "Date" not in raw.splitlines()[0]:
             raise RuntimeError("ogiltigt svar")
         d = pd.read_csv(io.StringIO(raw), parse_dates=["Date"])

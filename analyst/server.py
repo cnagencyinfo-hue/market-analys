@@ -161,7 +161,25 @@ FAILS: dict[str, list[float]] = {}
 
 
 def _client_ip(request: Request) -> str:
-    return (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+    """Sista värdet i X-Forwarded-For är det som proxyn (Render) själv la till – första värdet styrs av klienten och får inte användas."""
+    xff = request.headers.get("x-forwarded-for")
+    return (xff.split(",")[-1].strip() if xff else (request.client.host if request.client else "?"))[:64]
+
+
+def _fail_count(key: str, now_: float, add: bool = False) -> int:
+    FAILS[key] = [t for t in FAILS.get(key, []) if now_ - t < 600]
+    if add:
+        FAILS[key].append(now_)
+    if len(FAILS) > 2000:                                    # minnestak: släng utgångna poster
+        for k in [k for k, v in FAILS.items() if not v or now_ - v[-1] >= 600]:
+            FAILS.pop(k, None)
+        if len(FAILS) > 2000:
+            FAILS.clear()
+    return len(FAILS[key])
+
+
+def _reject_const(c):
+    raise ValueError(f"ogiltigt tal i JSON: {c}")
 
 
 app.add_middleware(GZipMiddleware, minimum_size=800)
@@ -177,7 +195,18 @@ async def guard(request: Request, call_next):
         return Response("Forbidden host", status_code=403)
     if path.startswith("/api/"):
         if not _same(request.cookies.get("cc_token"), token()):
+            if request.cookies.get("cc_token"):                  # felaktig cookie räknas som felförsök (global spärr)
+                _fail_count("cookie:" + _client_ip(request), time.time(), add=True)
             return JSONResponse({"detail": "ej inloggad – öppna adressen med ?token=… från serverloggen"}, status_code=401)
+        if request.method in ("POST", "PUT", "PATCH"):
+            raw = await request.body()
+            if len(raw) > 262144:
+                return JSONResponse({"detail": "för stor förfrågan"}, status_code=413)
+            if raw.strip():
+                try:
+                    json.loads(raw, parse_constant=_reject_const)   # NaN/Infinity ger ogiltig JSON hos webbläsaren och förstör beräkningar
+                except ValueError as e:
+                    return JSONResponse({"detail": f"ogiltig JSON: {e}"}, status_code=400)
         if request.headers.get("x-requested-with") != "cc":
             return JSONResponse({"detail": "saknar X-Requested-With"}, status_code=403)
         origin = request.headers.get("origin")
@@ -186,7 +215,9 @@ async def guard(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["Cache-Control"] = "no-cache" if path.startswith("/static/") else "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
+    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "DENY"
     return resp
 
 
@@ -195,11 +226,11 @@ def index(request: Request, t: str | None = None, token_q: str | None = None):
     tk = request.query_params.get("token")
     if tk:
         ip, now_ = _client_ip(request), time.time()
-        FAILS[ip] = [t for t in FAILS.get(ip, []) if now_ - t < 600]
-        if len(FAILS[ip]) >= 8:
+        if _fail_count(ip, now_) >= 8 or _fail_count("*", now_) >= 40:      # per IP och totalt (skydd mot roterande IP)
             raise HTTPException(429, "för många felaktiga försök – vänta 10 minuter")
         if not _same(tk, token()):
-            FAILS[ip].append(now_)
+            _fail_count(ip, now_, add=True)
+            _fail_count("*", now_, add=True)
             raise HTTPException(403, "fel token")
         r = RedirectResponse("/", status_code=303)
         r.set_cookie("cc_token", tk, httponly=True, samesite="strict", secure=config.is_public(), max_age=86400 * 30)

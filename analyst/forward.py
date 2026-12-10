@@ -280,7 +280,7 @@ def profile_compare(days: int = 1095) -> dict:
     return {"current": strategies.profile_name(), "profiles": out}
 
 
-def weekly_stats(closed: list[dict], first_ts, now: float | None = None) -> dict | None:
+def weekly_stats(closed: list[dict], first_ts, now: float | None = None, capital: float | None = None) -> dict | None:
     """Resultat per vecka (avslutsvecka, veckor utan affär räknas som 0) – det som betyder något när man handlar dag/vecka."""
     if not closed or not first_ts:
         return None
@@ -293,8 +293,12 @@ def weekly_stats(closed: list[dict], first_ts, now: float | None = None) -> dict
         i = min(len(pnl) - 1, max(0, wk(x["exit_ts"]) - w0))
         pnl[i] += x["pnl"]
         n[i] += 1
-    return {"weeks": int(len(pnl)), "green": float((pnl > 0).mean()), "red": float((pnl < 0).mean()), "flat": float((pnl == 0).mean()), "avg": float(pnl.mean()), "median": float(np.median(pnl)),
-            "worst": float(pnl.min()), "best": float(pnl.max()), "trades_per_week": float(n.mean()), "worst4": float(np.convolve(pnl, np.ones(4), "valid").min()) if len(pnl) >= 4 else None}
+    out = {"weeks": int(len(pnl)), "green": float((pnl > 0).mean()), "red": float((pnl < 0).mean()), "flat": float((pnl == 0).mean()), "avg": float(pnl.mean()), "median": float(np.median(pnl)),
+           "worst": float(pnl.min()), "best": float(pnl.max()), "trades_per_week": float(n.mean()), "worst4": float(np.convolve(pnl, np.ones(4), "valid").min()) if len(pnl) >= 4 else None}
+    if capital and len(pnl) >= 40:                       # Monte Carlo: slumpa fram nya kvartal/halvår ur de faktiska veckorna (block om 4 veckor)
+        from . import stats
+        out["mc"] = {str(h): stats.drawdown_mc(pnl / capital, h, 1.0, n_paths=3000, ruin=0.2, block=4) for h in (4, 13, 26)}
+    return out
 
 
 def by_year(closed: list[dict]) -> list[dict]:
@@ -344,7 +348,7 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     open_ = [x for x in taken if x["state"] == "öppen"]
     years = by_year(closed)
     first = min((x["signal_ts"] for x in taken), default=None)
-    wstat = weekly_stats(closed, first)
+    wstat = weekly_stats(closed, first, capital=cap)
     return {"since_ts": since_ts, "first_ts": first, "years": years, "weekly": wstat, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
             "kpi": {"signals": len(ts_all), "taken": len(taken), "closed": len(closed), "open": len(open_), "pnl": float(sum(w) + sum(l)), "pnl_pct": float((sum(w) + sum(l)) / cap * 100) if cap else None,
                     "open_pnl": float(sum(x["pnl"] for x in open_)), "win": float(len(w) / len(closed)) if closed else None, "avg_win": float(np.mean(w)) if w else None, "avg_loss": float(np.mean(l)) if l else None,

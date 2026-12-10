@@ -9,6 +9,8 @@ import zlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import math
+
 import numpy as np
 
 from . import db, events_cal
@@ -39,8 +41,8 @@ def save_profile(p: dict) -> dict:
     for k, v in p.items():
         if k not in DEFAULTS:
             raise ValueError(f"okänd inställning {k}")
-        if float(v) < 0:
-            raise ValueError(f"{k} får inte vara negativ")
+        if not math.isfinite(float(v)) or float(v) < 0 or float(v) > 1e9:
+            raise ValueError(f"{k} måste vara ett ändligt tal ≥ 0")
         cur[k] = type(DEFAULTS[k])(v)
     db.set_setting("risk_profile", cur)
     return cur
@@ -286,8 +288,8 @@ def vol_state(asset_id: str) -> dict | None:
 def set_capital(capital: float) -> dict:
     """Sätt kapitalet och skala pengagränserna proportionellt mot förvalen (1 % per affär, 3 % total risk, 2 %/4 % dag/vecka, 50 % exponering)."""
     capital = float(capital)
-    if capital < 1000:
-        raise ValueError("kapitalet måste vara minst 1 000 kr")
+    if not math.isfinite(capital) or capital < 1000 or capital > 1e9:
+        raise ValueError("kapitalet måste vara ett tal mellan 1 000 och 1 000 000 000 kr")
     f = capital / DEFAULTS["capital"]
     cur = profile()
     cur["capital"] = capital

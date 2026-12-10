@@ -457,3 +457,43 @@ def test_capital_is_single_source_for_sizing(tdb):
     assert p["max_open_risk"] == 1500 and p["daily_loss_limit"] == 1000
     with pytest.raises(ValueError):
         risk.set_capital(10)
+
+
+def test_input_hardening_nan_and_bruteforce(tmp_path, monkeypatch):
+    """Granskningsfynd: NaN/Infinity i POST, kapital/risk utan gränser, brute force-spärr som kringgicks med falsk X-Forwarded-For."""
+    monkeypatch.setenv("ANALYST_NO_WORKERS", "1")
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "h.db")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    from fastapi.testclient import TestClient
+    from analyst import server
+    server.FAILS.clear()
+    H = {"X-Requested-With": "cc", "Content-Type": "application/json"}
+    with TestClient(server.app, base_url="http://127.0.0.1:8765") as c:
+        ck = {"cc_token": server.token()}
+        for body in ('{"capital": NaN}', '{"capital": Infinity}', '{"capital": -Infinity}'):
+            assert c.post("/api/capital", content=body, headers=H, cookies=ck).status_code == 400
+        assert c.post("/api/capital", json={"capital": 1e15}, headers=H, cookies=ck).status_code == 400
+        assert c.post("/api/capital", json={"capital": 50000}, headers=H, cookies=ck).status_code == 200
+        assert c.post("/api/risk", json={"max_loss_per_trade": 1e30}, headers=H, cookies=ck).status_code == 400
+        big = '{"x": "' + "a" * 300000 + '"}'
+        assert c.post("/api/risk", content=big, headers=H, cookies=ck).status_code == 413
+        # roterande X-Forwarded-For hjälper inte: det är SISTA värdet (proxyns) som räknas, och totalspärren slår till
+        server.FAILS.clear()
+        codes = [c.get("/?token=fel", headers={"X-Forwarded-For": f"1.2.3.{i}, 9.9.9.9"}).status_code for i in range(12)]
+        assert codes[:8] == [403] * 8 and codes[8] == 429
+        server.FAILS.clear()
+        codes = [c.get("/?token=fel", headers={"X-Forwarded-For": f"9.9.{i}.1, 8.8.{i}.2"}).status_code for i in range(60)]
+        assert 429 in codes and codes.count(403) <= 40 + 1
+        server.FAILS.clear()
+    from analyst import positions, risk
+    for bad in (float("nan"), float("inf"), -1.0, 0.0):
+        try:
+            positions.register_real(None, {"side": "buy", "qty": bad, "price": 10, "asset_id": "x", "instrument_name": "t"})
+            assert False
+        except ValueError:
+            pass
+    try:
+        risk.set_capital(float("nan"))
+        assert False
+    except ValueError:
+        pass

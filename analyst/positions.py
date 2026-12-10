@@ -10,6 +10,7 @@ Principer
 from __future__ import annotations
 
 import json
+import math
 import time
 from datetime import datetime, timezone
 
@@ -27,8 +28,8 @@ def paper_account() -> dict:
 
 
 def set_paper_capital(capital: float) -> dict:
-    if capital <= 0:
-        raise ValueError("kapital måste vara > 0")
+    if not math.isfinite(capital) or capital <= 0 or capital > 1e12:
+        raise ValueError("kapital måste vara ett ändligt tal > 0")
     paper_account()
     db.x("UPDATE paper_account SET capital=? WHERE id=1", (capital,))
     return paper_account()
@@ -264,8 +265,12 @@ def register_real(md, d: dict) -> dict:
         raise ValueError("side måste vara buy eller sell")
     qty, price = float(d["qty"]), float(d["price"])
     fees = float(d.get("fees", 0) or 0)
-    if qty <= 0 or price <= 0 or fees < 0:
-        raise ValueError("antal och pris måste vara > 0, avgifter ≥ 0")
+    if not all(math.isfinite(v) for v in (qty, price, fees)) or qty <= 0 or price <= 0 or fees < 0 or qty > 1e9 or price > 1e9 or fees > 1e9:
+        raise ValueError("antal och pris måste vara ändliga tal > 0, avgifter ≥ 0")
+    for k in ("leverage", "ratio", "financing_level", "knockout_level", "underlying_price"):
+        v = d.get(k)
+        if v is not None and (not math.isfinite(float(v)) or abs(float(v)) > 1e9):
+            raise ValueError(f"{k} måste vara ett ändligt tal")
     ts = int(d.get("ts") or time.time())
     if ts > time.time() + 300:
         raise ValueError("tidpunkten ligger i framtiden")

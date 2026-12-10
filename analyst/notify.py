@@ -1,5 +1,5 @@
 """Mobilnotiser via ntfy och/eller Telegram. Konfigureras i .env (NTFY_TOPIC, TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID).
-Notiser innehåller tillgång, nivåer och status – aldrig insatser eller belopp.
+Köpnotiser innehåller produkt, nivåer och ungefärlig insats i kr (inga kontouppgifter). ntfy.sh-kanalnamnet är den enda hemligheten: använd ett långt slumpat namn (appen genererar ett) och dela det inte.
 Skyddar mot spam: max N per timme, tysta timmar (bara kritiska), dedupe via händelsernas nyckel."""
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def ntfy_topic() -> str | None:
 
 def set_topic(topic: str | None) -> str | None:
     import re
-    if topic and not re.fullmatch(r"[A-Za-z0-9_-]{12,64}", topic):
+    if topic and not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", topic):
         raise ValueError("Topic ska vara 12–64 tecken (a–z, A–Z, 0–9, _ och -). Använd gärna den slumpade.")
     db.set_setting("ntfy_topic", topic or None)
     return topic or None

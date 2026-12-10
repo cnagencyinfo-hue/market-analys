@@ -5,6 +5,8 @@ on:
     paths-ignore:
       - "analyst/static_data/intraday_seed.csv.gz"
   workflow_dispatch: {}
+permissions:
+  contents: read
 jobs:
   deploy:
     runs-on: ubuntu-latest

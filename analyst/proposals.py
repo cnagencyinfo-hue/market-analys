@@ -70,7 +70,7 @@ def _add_version(pid: str, snap: dict, reason: str) -> int:
 
 
 def buy_message(asset_id: str, a: dict) -> str:
-    """Kort, konkret instruktion: produkt, stop och mål i produktens termer. Inga belopp (notiser innehåller aldrig insatser)."""
+    """Kort, konkret instruktion: produkt, stop och mål i produktens termer. Insatsen i kr står i köpnotisen (se monitor.check_strategy_signals)."""
     name = (db.one("SELECT name FROM assets WHERE id=?", (asset_id,)) or {"name": asset_id})["name"]
     lp = a.get("leverage_plan")
     p = a["plan"]

@@ -43,7 +43,7 @@ def _clean(df: pd.DataFrame) -> pd.DataFrame:
 def fetch_yahoo(symbol: str, rng: str = "3y") -> pd.DataFrame:
     url = (
         "https://query1.finance.yahoo.com/v8/finance/chart/"
-        f"{urllib.parse.quote(symbol)}?range={rng}&interval=1d&includeAdjustedClose=true"
+        f"{urllib.parse.quote(symbol, safe="")}?range={rng}&interval=1d&includeAdjustedClose=true"
     )
     j = json.loads(_http(url))
     res = (j.get("chart", {}).get("result") or [None])[0]
@@ -56,7 +56,7 @@ def fetch_yahoo(symbol: str, rng: str = "3y") -> pd.DataFrame:
 
 
 def fetch_stooq(symbol: str) -> pd.DataFrame:
-    url = f"https://stooq.com/q/d/l/?s={urllib.parse.quote(symbol)}&i=d"
+    url = f"https://stooq.com/q/d/l/?s={urllib.parse.quote(symbol, safe="")}&i=d"
     raw = _http(url).decode("utf-8", "replace")
     if "Date" not in raw.splitlines()[0]:
         raise DataError(f"Stooq: ogiltigt svar för {symbol}")
