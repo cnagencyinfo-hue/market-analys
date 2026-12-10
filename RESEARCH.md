@@ -220,3 +220,9 @@ Metoder: bootstrap-intervall (blockbootstrap), permutationstest (teckenvändning
 **Hur många oberoende satsningar finns det?** Effektivt antal (deltagandekvot av korrelationsmatrisens egenvärden, senaste 3 år): index 7,0 av 51, aktier 19,5 av 151, råvaror 8,3 av 15, alla 17,7 av 217. Tre samtidiga positioner är alltså ofta färre än tre oberoende satsningar.
 
 **Veckoutfall (Monte Carlo, blockbootstrap, standardprofil, 2016→):** i 3 000 slumpade 26-veckorsperioder är utfallet minus i ca en av tre och 1 av 20 ligger under −6,8 % av kapitalet. Detta är spridning i historiska utfall, inte ett löfte.
+
+### 17b. Tre regler som testades mot affärsdatan (inga ändringar gjorda)
+- **Bredd (antal signaler samma dag):** ingen jämn trappa. Snitt per signal 0,6 % (1–2 signaler), 0,7 % (3–5), 1,3 % (6–10), 1,5 % (11–20), 0,5 % (över 20, mest Månadsskifte). Ingen "hög övertygelse"-nivå går att motivera.
+- **Hälsoregeln** (stäng av strategi efter 12 dåliga månader): affärer som kom efter ett dåligt trailing-år gav i snitt +0,62 % mot +0,73 % efter ett bra år. Aktier/Studs var till och med bättre efter dåligt år (+2,4 %). Regeln har inget bevisat värde, men är i dag inaktiv (alla fyra strategier har status OK). Den lämnas som varning.
+- **Regimblockeringar** (BLOCK i regime.py): nedtrendsblockeringen på aktier påverkar bara 18 av 3 484 affärer (snitt −1,3 %, för få för slutsats). Blockeringen av orolig marknad på index slår bort 339 affärer med snitt +0,5 % mot +0,64 % för tillåtna: skillnaden är inom osäkerhetsmarginalen, så blockeringen är oprövad (kostar ca en fjärdedel av indexsignalerna).
+- Marknadsstress (relativ volatilitet) som pausregel: ej monoton, se §17.
