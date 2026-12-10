@@ -180,7 +180,8 @@ def prune(now: float | None = None) -> dict:
     for tab, col, keep_days in (("analyses", "ts", 45), ("notify_log", "ts", 60), ("chat", "ts", 60), ("instrument_quotes", "ts", 45), ("events", "ts", 150)):
         try:
             with _lock:
-                out[tab] = conn().execute(f"DELETE FROM {tab} WHERE {col} < ?", (now - keep_days * day,)).rowcount
+                out[tab] = conn().execute(f"DELETE FROM {tab} WHERE {col} < ?" + (" AND id NOT IN (SELECT MAX(id) FROM instrument_quotes GROUP BY instrument_id)" if tab == "instrument_quotes" else ""),      # senaste produktkursen per instrument behålls alltid
+                               (now - keep_days * day,)).rowcount
         except Exception as e:  # noqa: BLE001 – tabellen kan saknas i äldre databaser
             out[tab] = f"fel: {type(e).__name__}"
     try:

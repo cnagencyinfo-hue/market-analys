@@ -297,3 +297,6 @@ Uppspelningen tar köplägen först-till-kvarn och prioriterar mest volatila til
 | Största nedgång (mitten) | −23 200 |
 
 Slutsats: att resultatet är positivt håller i alla körningar, men siffran +39 % ligger i övre delen av spannet. En ärligare förväntan är **+28 % på 10,9 år (ca 2,5 %/år)** med ett spann på +16…+42 %. Siffran visas nu i appen (Framåttest → uppspelningen, "Hur mycket är tur i turordningen?"). Regeln "volatilast först" är inte själv testad som edge; den har i uppspelningen gett mer än slumpen men det är ett utfall av ett enda spår.
+
+### 18f. Rättelse av p-värden (efter regressionsgranskningen)
+Klusterrobusta p-värden använder nu Student-t med (antal månader − 1) frihetsgrader i stället för normalfördelning (simulering under nollhypotesen: 3 kluster gav 11 % falska positiva, 5 kluster 9 %). Effekt på beviskortet: index/Månadsskifte +0,21 % (−0,04…+0,45 %), p = 0,049 ⇒ domen sänkt till **svag indikation** (intervallet korsar noll). Övriga grupper oförändrat "inget bevisat". Per tillgång: 13 av 206 under 5 % (10,3 väntat), 0 efter Holm.

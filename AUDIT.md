@@ -4,7 +4,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 
 ## 1. Det viktigaste (läs detta)
 
-1. **Matematiken säger: det finns ingen bevisad fördel i aktiesignalerna.** När man mäter mot slumpköp (samma tillgång, samma stop/mål/tid, samma år) är överskottet för Aktier/Studs −0,04 % per affär (intervall −0,77…+0,69). Det som såg ut som "bevisat" var marknadens uppgång plus överlevnadsbias (dagens storbolag). Enda gruppen med spår av verklig fördel: **Månadsskifte på index** (+0,22 % per affär, p 0,04; efter 2013 halverad till ca +0,14 %). Se RESEARCH §18.
+1. **Matematiken säger: det finns ingen bevisad fördel i aktiesignalerna.** När man mäter mot slumpköp (samma tillgång, samma stop/mål/tid, samma år) är överskottet för Aktier/Studs −0,04 % per affär (intervall −0,77…+0,69). Det som såg ut som "bevisat" var marknadens uppgång plus överlevnadsbias (dagens storbolag). Enda gruppen med spår av verklig fördel: **Månadsskifte på index** (+0,21 % per affär, p 0,049 med korrekt t-fördelning, intervall −0,04…+0,45 % ⇒ "svag indikation"; efter 2013 halverad till ca +0,14 %). Se RESEARCH §18.
 2. **Kontoresultatet var för snällt på tre sätt (rättat):** tillgångsurvalet tittade på framtiden, courtage saknades och beviskortet testade mot noll i stället för mot slump. Ärlig uppspelning 2016→: **+39 % på 10,9 år (ca +3 %/år på kapitalet vid 1 % risk), max nedgång −23 %, Sharpe 0,51.** Med minimicourtage 39 kr per sida faller det till ca +10 tkr av 100 tkr kapital: *små insatser med fast minimicourtage är förlustaffärer i förväg.* Turordningskontroll (24 körningar med slumpad prioritet vid platsbrist): mitten +28 %, spann +16…+42 %, alltid plus. +39 % är alltså i övre delen; räkna hellre med ca +28 % (≈2,5 %/år). RESEARCH §18e.
 3. **Dagshandel på intraday-data går inte att bedöma** (bara 48 dagar data). Veckohandel via tvärsnittseffekter (reversal/momentum) har krympt till 0,05–0,13 % per vecka, under spread och courtage.
 4. Appen lägger aldrig ordrar och visar inte påhittad data. Det är fortfarande sant och verifierat.
@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 190 automatiska tester.
+- 202 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -44,7 +44,14 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Drift | Databasen växte obegränsat | **Rättat**: daglig städning |
 | UI | Mobil/surfplatta bruten; klippt panel; dubbelklick gav dubbla affärer; tysta fel; köpräknare ignorerade riskregler; BEVAKA visade köpplan; riskregler ej nåbara | **Rättat** (verifierat med Playwright 375/414/768/1366) |
 | UI | Månadsskifte fel dag för NZ/AU-index (0 av 180 träffar) | **Rättat**: börsens lokala dag |
-| Statistik | Veckostatistik torsdag–onsdag | **Rättat** (måndag–söndag) |
+| Statistik | Veckostatistik torsdag–onsdag; pågående veckans affärer lades i sista färdiga veckan | **Rättat** (måndag–söndag, pågående vecka räknas först när den är klar) |
+| Regression (egen granskning av nattens ändringar) | `/api/buy/queue` gav alltid tom lista (FastAPI-`Query`-defaults vid direktanrop) ⇒ köpräknaren ignorerade riskreglerna | **Rättat + test** |
+| Regression | Kritiskt STOP-larm gavs upp efter 8 försök (~4 min kanalavbrott) och kom aldrig fram | **Rättat**: växande paus (max 10 min), aldrig upp inom 12 h; test |
+| Regression | Dagsstaplar för kaffe/kakao/bomull (5–11 %) kastades för att avräkningskursen ligger utanför dagens spann | **Rättat**: spannet vidgas, bara >10 % kastas |
+| Regression | Cache-thrash: värmejobbet slängde sina egna poster, tunga svar i förfrågan | **Rättat** (rensa gamla timmar, större tak, 15 min svarscache) |
+| Statistik | Klusterrobust p för generöst vid få kluster (11 % falska positiva vid 3 kluster); "indikation" trots intervall över noll | **Rättat**: Student-t med k−1 frihetsgrader; domen "svag indikation" när intervallet korsar noll |
+| Övrigt | Månadsskifte missades efter sommartidsskifte+helg; radera enda affär lämnade förslaget som VERKLIG; symbolpaus per tidsram; senaste produktkurs prunades; falsk "nätverksfel"-banner vid renderfel | **Rättat** (alla med test) |
+| Stoppalarm | En felaktig kurs (±20 % på en dag) kunde få dig att sälja i panik | **Rättat**: larmet går ändå men med uppmaning att kontrollera kursen |
 
 ## 4. Vad som kan gå fel (riskbild)
 

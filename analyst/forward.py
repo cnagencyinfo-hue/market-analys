@@ -435,7 +435,8 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
         scen = [("Courtage 0,25 % per sida", lambda x: 2 * max(x["stake"] * 0.0025, 1.0) - x["fee"]), ("Courtage minst 39 kr per sida", lambda x: 2 * max(x["stake"] * 0.0025, 39.0) - x["fee"]),
                 ("Extra spread 0,5 % per affär", lambda x: x["stake"] * 0.005), ("Extra spread 1 % per affär", lambda x: x["stake"] * 0.01)]
         sens = [{"label": lab, "pnl": tot - float(sum(f(x) for x in closed))} for lab, f in scen]
-        sens.append({"label": "Brytpunkt: extra kostnad per affär som tar bort all vinst", "per_trade": tot / len(closed)})
+        if tot > 0:
+            sens.append({"label": "Brytpunkt: extra kostnad per affär som tar bort all vinst", "per_trade": tot / len(closed)})
     hind = None
     if _cmp and selection == "expanding":
         try:
@@ -544,7 +545,8 @@ def evidence_report(days: int = 4000) -> dict:
     hh = stats.holm(allp) if allp else []
     for i, r in enumerate(rows):
         r["holm"] = bool(hh[i])
-        r["verdict"] = "klarar korrigering" if r["holm"] else ("indikation" if (r["p"] or 1) < 0.05 else "inget bevisat")
+        low = (r["excess_ci"] or (None, None))[0]
+        r["verdict"] = "klarar korrigering" if r["holm"] else ("indikation" if (r["p"] or 1) < 0.05 and low is not None and low > 0 else ("svag indikation" if (r["p"] or 1) < 0.05 else "inget bevisat"))
     n_pa = len(pa)
     dm = [float(np.mean([t[1] for t in v])) for v in by_day.values()]
     dg = [int(next(iter(v))[2]) for v in by_day.values()]

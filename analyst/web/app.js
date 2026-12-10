@@ -379,7 +379,7 @@ function boughtModal(i, p) {
     { name: 'iname', label: 'Produkt exakt som på Avanza (t.ex. BULL COSTCO X12 VT2)', value: name }, { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any', hint: `Förslag: insats ca ${fmt(z.stake, 0)} kr` },
     { name: 'price', label: 'Pris per styck (SEK)', type: 'number', step: 'any' }, { name: 'fees', label: 'Courtage (SEK)', type: 'number', step: 'any', value: 0 }],
   async v => {
-    if (!num(v.qty) || !num(v.price)) { alert('Fyll i antal och pris.'); return; }
+    if (!num(v.qty) || !num(v.price)) throw new Error('Fyll i antal och pris.');
     localStorage.setItem('cc.prod.' + i.id, v.iname);
     const xm = /\bX(\d+)\b/i.exec(v.iname), lv = xm ? Number(xm[1]) : p.lev;
     const body = { side: 'buy', asset_id: i.id, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: 'Avanza', instrument_name: v.iname, instrument_type: 'daily_leveraged', direction: 1, leverage: lv,
@@ -609,8 +609,8 @@ function netMark(k, ok) {
 }
 async function pollScanner() {
   if (document.hidden) return;
+  try { S.scan = await api('/api/scanner'); netMark('scan', true); } catch (e) { netMark('scan', false); return; }
   try {
-    S.scan = await api('/api/scanner');
     const all = buyItems(); S.bq = {};
     if (all.length) { try { (await api('/api/buy/queue?ids=' + all.map(x => x.id).join(','))).forEach(q => S.bq[q.asset_id] = q.allowed); } catch (e) { S.bq = null; } }
     const ok = all.filter(i => !S.bq || S.bq[i.id] !== false), held = all.length - ok.length, el = $('#buyNow');
@@ -618,14 +618,14 @@ async function pollScanner() {
     el.textContent = ok.length ? `${ok.length} köpläge${ok.length > 1 ? 'n' : ''} nu` : `${held} köpläge${held > 1 ? 'n' : ''} väntar (riskregler)`;
     el.title = ok.map(i => i.name).join(', ') + (held ? ` · väntar: ${all.filter(i => S.bq && S.bq[i.id] === false).map(i => i.name).join(', ')}` : '');
     el.onclick = () => { S.q = ''; $('#assetSearch').value = ''; gotoPage('home'); };
-    netMark('scan', true);
     renderAssets(); if (S.home && S.page === 'home') renderBuyBlock();
     if (S.scan.items.some(i => i.tier === 'pending')) { clearTimeout(S.scanT); S.scanT = setTimeout(pollScanner, 5000); }
-  } catch (e) { netMark('scan', false); }
+  } catch (e) { console.error(e); }                       // renderfel är inget nätverksfel
 }
 async function pollOverview() {
   if (document.hidden) return;
-  try { S.overview = await api('/api/overview'); netFail.stale = S.overview.stale_jobs || []; if (!S.assetId) S.assetId = S.overview.assets[0]?.id; renderTicker(); renderAssets(); renderHead(); netMark('ov', true); } catch (e) { netMark('ov', false); }
+  try { S.overview = await api('/api/overview'); netFail.stale = S.overview.stale_jobs || []; netMark('ov', true); } catch (e) { netMark('ov', false); return; }
+  try { if (!S.assetId) S.assetId = S.overview.assets[0]?.id; renderTicker(); renderAssets(); renderHead(); } catch (e) { console.error(e); }
 }
 
 /* detail tabs under chart */
@@ -755,7 +755,7 @@ async function renderReplay() {
     ${r.weekly ? `<div class="kpis">${kp('Snitt per vecka', kr(r.weekly.avg), r.weekly.avg >= 0 ? 'up' : 'dn', `${r.weekly.weeks} veckor`)}${kp('Plusveckor', fmt(r.weekly.green * 10, 0) + ' av 10', '', `${fmt(r.weekly.red * 10, 0)} minus, ${fmt(r.weekly.flat * 10, 0)} utan avslut`)}${kp('Sämsta vecka', kr(r.weekly.worst), 'dn', r.weekly.worst4 == null ? '' : 'fyra i rad ' + kr(r.weekly.worst4))}${kp('Bästa vecka', kr(r.weekly.best), 'up')}${kp('Avslut per vecka', fmt(r.weekly.trades_per_week, 1))}${r.weekly.sharpe != null ? kp('Risk/avkastning (Sharpe)', fmt(r.weekly.sharpe, 2), '', 'bred aktieindex brukar ligga kring 0,4–0,7') : ''}</div>` : ''}
     ${r.weekly && r.weekly.mc ? `<div class="infobox"><b>Hur kan nästa period gå?</b> Slumpar fram nya perioder ur de verkliga veckorna (3 000 gånger, i block om 4 veckor):<table><tr><th>Period</th><th class="r">Plus</th><th class="r">Mitten</th><th class="r">1 av 20 sämre än</th><th class="r">Sämsta nedgång (1 av 20)</th></tr>${Object.entries(r.weekly.mc).filter(([h, m]) => m).map(([h, m]) => `<tr><td>${h} veckor</td><td class="r">${fmt((1 - m.p_loss) * 100, 0)} %</td><td class="r ${m.final.median >= 0 ? 'up' : 'dn'}">${(m.final.median >= 0 ? '+' : '−') + fmt(Math.abs(m.final.median) * 100, 1)} %</td><td class="r dn">${(m.final.p05 >= 0 ? '+' : '−') + fmt(Math.abs(m.final.p05) * 100, 1)} %</td><td class="r dn">−${fmt(Math.abs(m.mdd.p05) * 100, 1)} %</td></tr>`).join('')}</table><div class="small mut">Av kapitalet. Det är spridningen i historiska utfall, inte ett löfte: en sämre period än historiens sämsta är alltid möjlig.</div></div>` : ''}
     <div class="small mut">${k.signals} köpsignaler, ${k.taken} fick plats. ${r.skipped.platser} hoppades över för att alla ${r.max_positions} platser var upptagna, ${r.skipped.risk} för total risk${r.skipped.exponering ? ', ' + r.skipped.exponering + ' för hävstångsexponering' : ''}${r.skipped['samma tillgång'] ? ', ' + r.skipped['samma tillgång'] + ' för att tillgången redan var öppen' : ''}. Med dina regler och långa hållningstider blir det få affärer: platserna är flaskhalsen.</div>
-    ${r.hindsight_pnl != null ? `<div class="infobox"><b>Ärligt urval:</b> en tillgång får handlas först när dess egna tidigare affärer varit lönsamma (inget tittande på framtiden). Resultatet ovan är det. Om man i efterhand bara hade valt tillgångar som blev bra hade det sett ut som ${kr(r.hindsight_pnl)} – det är för snällt och går inte att upprepa.</div>` : ''}
+    ${r.hindsight_pnl != null ? `<div class="infobox"><b>Urval av tillgångar:</b> en tillgång får handlas först när dess egna tidigare affärer varit lönsamma (ingen framtidsinformation i det valet). Strategierna och utgångsreglerna per klass är däremot valda på hela historiken. Om man i efterhand bara hade valt tillgångar som blev bra hade resultatet blivit ${kr(r.hindsight_pnl)}${r.hindsight_pnl > k.pnl ? ' – det är för snällt och går inte att upprepa' : ' – här var efterhandsvalet inte bättre, så urvalet gör ingen stor skillnad'}.</div>` : ''}
     ${r.order_mc ? `<div class="infobox"><b>Hur mycket är tur i turordningen?</b> När flera köplägen kommer samma dag och platserna inte räcker väljer systemet de mest volatila först. Slumpas den ordningen ${r.order_mc.runs} gånger blir resultatet mellan ${kr(r.order_mc.p05)} och ${kr(r.order_mc.p95)} (mitten ${kr(r.order_mc.median)}, plus i ${fmt(r.order_mc.share_positive * 10, 0)} av 10 körningar, största nedgång i mitten ${kr(r.order_mc.mdd_median)}). Breda spann betyder att resultatet beror mycket på vilka som råkade få plats.</div>` : ''}
     ${r.cost_sensitivity ? `<div class="infobox"><b>Om handeln blir dyrare</b> (courtage ${fmt(r.fees_total, 0)} kr ingår redan, enligt dina inställningar):<table>${r.cost_sensitivity.filter(c => c.pnl != null).map(c => `<tr><td>${esc(c.label)}</td><td class="r ${c.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(c.pnl)}</b></td></tr>`).join('')}</table>${r.cost_sensitivity.filter(c => c.per_trade != null).map(c => `<div class="small mut">${esc(c.label)}: ca ${fmt(c.per_trade, 0)} kr per affär. Små insatser med fast minimicourtage blir därför snabbt olönsamma.</div>`).join('')}</div>` : ''}
     ${equitySvg(r.curve)}

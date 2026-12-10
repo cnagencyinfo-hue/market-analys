@@ -64,7 +64,7 @@ def stale_jobs(now: float | None = None) -> list[str]:
     for name, every in JOB_EVERY.items():
         w = STATE["workers"].get(name)
         run = STATE.get("running", {}).get(name)
-        if run and now - run > 1200:
+        if run and now - run > (3600 if name == "forward" else 1200):             # den tunga värmningen kan ta lång tid på en långsam värd
             out.append(name)
         elif w and now - w["at"] > max(600, 5 * every + 300):
             out.append(name)

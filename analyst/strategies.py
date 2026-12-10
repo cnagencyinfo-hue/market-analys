@@ -268,7 +268,7 @@ def _cal(a):
         d = pd.to_datetime(ts, unit="s")
         nxt = np.asarray((d + pd.offsets.BDay(1)).month != d.month)
         month = np.asarray(d.month)
-        gap_days = np.diff(ts) / 86400
+        gap_days = np.diff(ts // 86400)                      # hela kalenderdagar (inte råa sekunder: sommartidsskiften gav 5,04 dagar efter påsk)
         tom = nxt.copy()
         if len(ts) > 1:
             tom[:-1] = (month[1:] != month[:-1]) & (gap_days <= 5)

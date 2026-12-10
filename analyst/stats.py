@@ -40,6 +40,60 @@ def norm_ppf(p: float) -> float:
     return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1)
 
 
+def _betacf(a: float, b: float, x: float) -> float:
+    tiny = 1e-300
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 300):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d; d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / c; c = c if abs(c) > tiny else tiny
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d; d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / c; c = c if abs(c) > tiny else tiny
+        de = d * c
+        h *= de
+        if abs(de - 1.0) < 3e-14:
+            break
+    return h
+
+
+def _betainc(a: float, b: float, x: float) -> float:
+    """Regulariserad ofullständig betafunktion I_x(a, b)."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    bt = math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1.0 - x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _betacf(a, b, x) / a
+    return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
+
+
+def t_sf(t: float, df: float) -> float:
+    """P(T > t) för Students t-fördelning med df frihetsgrader (få kluster ⇒ tjockare svansar än normalfördelningen)."""
+    if df <= 0:
+        return float("nan")
+    tail = 0.5 * _betainc(df / 2.0, 0.5, df / (df + t * t))
+    return tail if t >= 0 else 1.0 - tail
+
+
+def t_ppf(p: float, df: float) -> float:
+    """Inversen av t-fördelningens fördelningsfunktion (bisektion), p i (0,1)."""
+    lo, hi = -1e3, 1e3
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        if 1.0 - t_sf(mid, df) < p:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
 def _clean(x) -> np.ndarray:
     x = np.asarray(x, float)
     return x[np.isfinite(x)]
@@ -65,7 +119,7 @@ def t_stat(x) -> float | None:
 
 def cluster_p(x, groups) -> dict | None:
     """Ensidigt p-värde och 95 %-intervall för 'snittet är över noll' med klusterrobust standardfel (observationer i samma grupp, t.ex. månad,
-    är beroende av varandra). Normalapproximation: har inget golv som permutationstest (golv 1/(n_perm+1) hindrar Holm-korrigering över många tester)."""
+    är beroende av varandra). Student-t med (kluster − 1) frihetsgrader: har inget golv som permutationstest (golv 1/(n_perm+1) hindrar Holm-korrigering över många tester)."""
     x = np.asarray(x, float)
     g = np.asarray(groups)
     ok = np.isfinite(x)
@@ -85,7 +139,9 @@ def cluster_p(x, groups) -> dict | None:
     if se <= 0:
         return None
     z = m / se
-    return {"mean": m, "se": se, "z": z, "p": float(1 - norm_cdf(z)), "ci": (m - 1.96 * se, m + 1.96 * se), "clusters": k}
+    df = k - 1                                                          # klusterrobust inferens: t med (antal kluster − 1) frihetsgrader, annars för generöst vid få kluster
+    tc = t_ppf(0.975, df)
+    return {"mean": m, "se": se, "z": z, "p": float(t_sf(z, df)), "ci": (m - tc * se, m + tc * se), "clusters": k, "df": df}
 
 
 def perm_pvalue(x, n_perm: int = 20000, seed: int = 7) -> float | None:

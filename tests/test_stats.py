@@ -102,3 +102,15 @@ def test_evidence_with_groups_uses_cluster_p():
     r = rng.normal(0.003, 0.02, 600)
     out = stats.evidence(r, n_trials=1, groups=np.arange(600) // 10, label="överskottet")
     assert out["verdict"] in ("stark", "indikation") and "överskottet" in out["text"] or out["verdict"] in ("svag", "ingen")
+
+
+def test_student_t_matches_known_values():
+    assert abs(stats.t_ppf(0.975, 5) - 2.5706) < 1e-3 and abs(stats.t_ppf(0.975, 30) - 2.0423) < 1e-3
+    assert abs(stats.t_sf(2.0, 10) - 0.03669) < 1e-4 and abs(stats.t_sf(-1.0, 3) - 0.8045) < 1e-3
+    assert abs(stats.t_sf(0.0, 7) - 0.5) < 1e-12
+
+
+def test_cluster_p_few_clusters_is_less_generous_than_normal():
+    x = [0.5, 0.6, 0.4, 0.55, 0.45, 0.5]
+    cp = stats.cluster_p(x, [1, 1, 2, 2, 3, 3])                          # 3 kluster => df 2
+    assert cp["df"] == 2 and cp["p"] > 1 - stats.norm_cdf(cp["z"]) and cp["ci"][1] - cp["mean"] > 1.96 * cp["se"]

@@ -409,7 +409,10 @@ def delete_real_trade(md, trade_id: int) -> dict:
         c.execute("DELETE FROM trades WHERE id=?", (trade_id,))
         left = c.execute("SELECT COUNT(*) n FROM trades WHERE position_id=?", (pid,)).fetchone()["n"]
         if left == 0:
+            pr = c.execute("SELECT proposal_id FROM positions WHERE id=?", (pid,)).fetchone()
             c.execute("DELETE FROM positions WHERE id=?", (pid,))
+            if pr and pr["proposal_id"]:                                          # förslaget som markerades VERKLIG ska bevakas igen, annars försvinner det ur bevakningen
+                c.execute("UPDATE proposals SET user_state='BEVAKAS' WHERE id=? AND user_state='VERKLIG'", (pr["proposal_id"],))
         else:
             qty = _calc(pid)["open_qty"]
             if abs(qty) < 1e-9:

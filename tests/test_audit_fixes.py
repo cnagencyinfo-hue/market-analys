@@ -152,7 +152,12 @@ def test_stale_jobs_detected():
     server.STATE["workers"]["monitor"]["at"] = int(now - 3000)                       # 50 min utan körning
     assert server.stale_jobs(now) == ["monitor"]
     server.STATE["workers"]["monitor"]["at"] = int(now)
-    server.STATE["running"]["forward"] = now - 1500                                  # hänger i 25 min
+    server.STATE["running"]["forward"] = now - 1500                                  # tung värmning: 25 min är ok för forward
+    assert server.stale_jobs(now) == []
+    server.STATE["running"]["monitor"] = now - 1500                                  # men hänger bevakningen i 25 min är det fel
+    assert server.stale_jobs(now) == ["monitor"]
+    server.STATE["running"].pop("monitor")
+    server.STATE["running"]["forward"] = now - 3900
     assert server.stale_jobs(now) == ["forward"]
     server.JOB_EVERY.clear(); server.STATE["workers"].clear(); server.STATE["running"] = {}
 
@@ -304,3 +309,37 @@ def test_cached_edge_survives_restart_via_saved_rows(tdb):
         {"cls": "index", "name": "Månadsskifte", "excess": 0.002, "excess_ci": [-0.0004, 0.0045], "p": 0.047, "n": 100, "control": 0.001, "holm": False}]})
     e = forward.cached_edge("index", "Månadsskifte")
     assert e and e["ci"][0] < 0 and e["n"] == 100
+
+
+def test_deleting_only_trade_restores_proposal_to_watching(tdb):
+    from test_command_center import FakeMD
+    from analyst import positions
+    md = FakeMD()
+    db.x("INSERT INTO proposals(id,asset_id,created_at,user_state) VALUES('p9','gold',1,'BEVAKAS')")
+    v = positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "X", "proposal_id": "p9", "ts": int(time.time()) - 60})
+    assert db.one("SELECT user_state s FROM proposals WHERE id='p9'")["s"] == "VERKLIG"
+    tid = db.q("SELECT id FROM trades WHERE position_id=?", (v["id"],))[0]["id"]
+    positions.delete_real_trade(md, tid)
+    assert db.one("SELECT user_state s FROM proposals WHERE id='p9'")["s"] == "BEVAKAS"
+
+
+def test_month_turn_flag_survives_dst_gap_after_holiday():
+    """NZ: sista dagen i mars 2018 följdes av stapel efter påsk 5,04 dagar senare (sommartidsskifte); ska ändå flaggas som månadsskifte."""
+    import numpy as np
+    from analyst import strategies
+    d = lambda s: int(np.datetime64(s).astype("datetime64[s]").astype(np.int64))
+    ts = [d("2018-03-27T21:00"), d("2018-03-28T21:00"), d("2018-03-29T21:00"), d("2018-04-03T22:00"), d("2018-04-04T22:00")]   # NZ-stapel 21:00 UTC, efter DST-byte 22:00
+    a = {"ts": np.array(ts, dtype=np.int64)}
+    tom = strategies._cal(a)["tom"]
+    assert list(tom[:4]) == [False, False, True, False]
+
+
+def test_prune_keeps_latest_manual_quote_per_instrument(tdb):
+    import time
+    old = int(time.time()) - 100 * 86400
+    db.x("INSERT INTO instrument_quotes(instrument_id,price,ts,source) VALUES(1,10,?,'m')", (old - 1000,))
+    db.x("INSERT INTO instrument_quotes(instrument_id,price,ts,source) VALUES(1,11,?,'m')", (old,))
+    db.x("INSERT INTO instrument_quotes(instrument_id,price,ts,source) VALUES(2,5,?,'m')", (old,))
+    db.prune()
+    rows = db.q("SELECT instrument_id,price FROM instrument_quotes ORDER BY instrument_id")
+    assert [(r["instrument_id"], r["price"]) for r in rows] == [(1, 11.0), (2, 5.0)]

@@ -86,19 +86,22 @@ def consistent_suffix(rows: list[dict], tf: str) -> tuple[list[dict], int]:
     return rows[cut:], cut
 
 
-SYM_FAIL: dict = {}      # symbol -> (antal fel i rad, pausad till)
+SYM_FAIL: dict = {}      # (symbol, tf) -> (antal fel i rad, pausad till)
 
 
-def _sym_fail(symbol: str) -> None:
-    n = SYM_FAIL.get(symbol, (0, 0))[0] + 1
+def _sym_fail(symbol: str, tf: str = "1d") -> None:
+    k = (symbol, tf)                                                      # ett fel på 5-minutersdata ska inte pausa dagsdatat för samma symbol
+    n = SYM_FAIL.get(k, (0, 0))[0] + 1
     if len(SYM_FAIL) > 2000:
         SYM_FAIL.clear()
-    SYM_FAIL[symbol] = (n, time.time() + min(6 * 3600, 600 * 2 ** min(n - 1, 5)))
+    SYM_FAIL[k] = (n, time.time() + min(6 * 3600, 600 * 2 ** min(n - 1, 5)))
+    if sum(1 for v in SYM_FAIL.values() if v[1] > time.time()) >= 10:     # många olika symboler samtidigt = källan har ändrats/ligger nere, inte enskilda dåliga symboler
+        HEALTH.fail("yahoo", "många symboler svarar 404/tomt samtidigt")
 
 
 def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
     """En trasig symbol (404/tomt svar) pausas för sig – den ska inte sätta hela Yahoo i väntläge och svälta övriga tillgångar."""
-    until = SYM_FAIL.get(symbol, (0, 0))[1]
+    until = SYM_FAIL.get((symbol, tf), (0, 0))[1]
     if time.time() < until:
         raise RuntimeError(f"Yahoo: {symbol} pausad efter upprepade fel (försöker igen om {int((until - time.time()) / 60) + 1} min)")
     itv, dflt, _, _ = TF[tf]
@@ -109,7 +112,7 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
         j = json.loads(_http(url))
     except urllib.error.HTTPError as e:
         if e.code in (400, 404):
-            _sym_fail(symbol)
+            _sym_fail(symbol, tf)
         else:
             HEALTH.fail("yahoo", f"HTTP {e.code}", rate_limited=e.code == 429)
         raise
@@ -118,7 +121,7 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
         raise
     res = (j.get("chart", {}).get("result") or [None])[0]
     if not res or not res.get("timestamp"):
-        _sym_fail(symbol)
+        _sym_fail(symbol, tf)
         raise RuntimeError(f"Yahoo: inget resultat för {symbol}")
     q = res["indicators"]["quote"][0]
     try:
@@ -135,7 +138,7 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
             "exchange": m.get("exchangeName"), "itype": m.get("instrumentType"), "tz": m.get("exchangeTimezoneName"),
             "reg_start": reg.get("start"), "reg_end": reg.get("end"), "delay_s": m.get("exchangeDataDelayedBy")}
     HEALTH.ok("yahoo")
-    SYM_FAIL.pop(symbol, None)
+    SYM_FAIL.pop((symbol, tf), None)
     return df, meta
 
 
