@@ -402,3 +402,4 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
   table{font-size:12px}
   .btn,.btn.small,button.small{min-height:40px}
 }
+.msg.wait{color:var(--mut);font-style:italic}

@@ -252,7 +252,6 @@ function setTf(tf) { S.tf = tf; localStorage.setItem('cc.tf', tf); G._key = null
 S.gl = null;
 async function loadGlossary() { try { S.gl = await api('/api/glossary'); } catch (e) { S.gl = { terms: {}, status: {} }; } }
 function term(label, key) { const t = S.gl && S.gl.terms && S.gl.terms[key]; return t ? `<span class="term" data-tip="${esc(t.text)}">${label}</span>` : label; }
-function plainStatus(s) { const x = S.gl && S.gl.status && S.gl.status[s]; return x ? `${x.head}. ${x.text}` : s; }
 const HIST = {};
 function riskLevel(a) {
   const p = a.plan, e = p.entries[0].price, risk = Math.abs((p.stop / e - 1) * 100);
@@ -646,28 +645,6 @@ async function renderRight() {
     if (T === 'stats') await renderStats(el); else await renderPositions(el);
   } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
 }
-async function renderProposals(el) {
-  const ps = await api('/api/proposals?active=true');
-  const names = Object.fromEntries((S.overview?.assets || []).map(a => [a.id, a.name]));
-  if (!ps.length) { el.innerHTML = '<div class="mut">Inga aktiva handelsförslag just nu. Hellre tre bra än tjugo dåliga – AI:n väntar på tydliga lägen.</div>'; return; }
-  el.innerHTML = ps.map(p => { const s = p.snap, pl = s.plan, changed = p.versions.length > 1;
-    return `<div class="card ${p.asset_id === S.assetId ? 'sel' : ''}" data-id="${esc(p.id)}" data-asset="${esc(p.asset_id)}">
-    <h3><span>${esc(names[p.asset_id] || p.asset_id)} <span class="chip ${CLS(s.status)}">${esc(s.status)}</span></span><span class="row">${changed ? '<span class="badge chg" title="Planen har ändrats – se Versioner">ändrad v' + p.current_version + '</span>' : ''}<span class="badge">${esc(p.user_state)}</span></span></h3>
-    <div class="mut small">Kurs ${fmt(s.price)} · ${esc(s.strategy || '')} · styrka ${fmt(s.score, 0)}/100 · ${esc(pl.horizon)}</div>
-    <div class="kv"><div class="e">${term('Entry','entry')}<b>${pl.entries.map(e => fmt(e.price)).join('/')}</b></div><div class="s">${term('Stop','stop')}<b>${fmt(pl.stop)}</b></div><div class="t">${term('Mål 1','mal')}<b>${fmt(pl.t1)}</b></div><div class="t">${term('Mål 2','mal')}<b>${fmt(pl.t2)}</b></div></div>
-    <div class="small">${term('R/R netto','rr')} <b>${fmt(pl.rr_net, 1)}</b> · ${s.model_prob ? 'modell: mål först ' + fmt(s.model_prob.t1_first * 100, 0) + '%' : ''}</div>
-    <div class="small mut" style="margin-top:3px">${esc(s.against[0] || '')}</div>
-    <div class="row"><button class="btn small" data-a="open">Granska i chart</button><button class="btn sec small" data-a="watch">Bevaka</button>
-      <button class="btn sec small" data-a="paper">Paper-affär</button><button class="btn sec small" data-a="real">Registrera verklig</button><button class="btn dng small" data-a="reject">Avvisa</button></div></div>`; }).join('');
-  el.querySelectorAll('.card').forEach(c => {
-    const p = ps.find(x => x.id === c.dataset.id);
-    c.querySelector('[data-a=open]').onclick = () => { selectAsset(p.asset_id); S.detailTab = 'analysis'; syncDetailTabs(); };
-    c.querySelector('[data-a=watch]').onclick = async () => { await api(`/api/proposals/${p.id}/action`, { method: 'POST', body: { action: 'watch' } }); renderRight(); };
-    c.querySelector('[data-a=reject]').onclick = async () => { if (confirm('Avvisa förslaget?')) { await api(`/api/proposals/${p.id}/action`, { method: 'POST', body: { action: 'reject' } }); renderRight(); } };
-    c.querySelector('[data-a=paper]').onclick = () => paperModal(p);
-    c.querySelector('[data-a=real]').onclick = () => realModal({ proposal: p });
-  });
-}
 const ST = { OK: 'OK', MANUELL: 'manuell kurs', GAMMAL: 'gammal kurs', SAKNAS: 'kurs saknas', MODELL: 'modell' };
 function planBlock(p) {
   const L = p.levels, u = p.underlying?.price, e = p.underlying?.entry || L.entry, lev = p.instrument.type !== 'plain' ? p.instrument.leverage : 1;
@@ -896,19 +873,6 @@ async function renderResearch(el) {
   $('#labDeep').onclick = async () => { try { await api('/api/lab/run?deep=true', { method: 'POST' }); } catch (e) { alert(e.message); } setTimeout(renderRight, 6000); };
   $('#rsRun').onclick = async () => { try { await api('/api/research/run', { method: 'POST' }); } catch (e) { alert(e.message); } renderPage(); const t = setInterval(async () => { const s = (await api('/api/research')).state; if (!s.running) { clearInterval(t); pollOverview(); } if (S.page === 'research' && S.home) renderPage(); }, 4000); };
 }
-async function renderJournal(el) {
-  const j = await api('/api/journal'); const sm = j.summary;
-  const posOpts = '<option value="">(ingen position)</option>' + (S.analysis?.positions || []).map(p => `<option value="${p.id}">#${p.id} ${esc(p.instrument.name)}</option>`).join('');
-  el.innerHTML = `<form id="jrForm" class="card"><div class="gridf"><div class="fld"><label>Typ</label><select name="kind"><option value="entry">Entry – varför tog jag affären?</option><option value="exit">Exit – varför sålde jag?</option><option value="note">Notering</option></select></div>
-    <div class="fld"><label>Position</label><select name="position_id">${posOpts}</select></div>
-    <div class="fld"><label>Känsla</label><select name="emotion"><option value="">–</option>${j.emotions.map(e => `<option>${esc(e)}</option>`).join('')}</select></div>
-    <div class="fld"><label>Följde jag planen?</label><select name="plan_followed"><option value="">–</option><option value="1">Ja</option><option value="0">Nej</option></select></div></div>
-    <div class="fld"><label>Anledning</label><input name="reason"></div><div class="fld"><label>Vad hände / lärdom</label><input name="lesson"></div><div class="row"><button class="btn small">Spara i journalen</button><span id="jrMsg" class="small"></span></div></form>
-    ${sm.n_entries ? `<div class="sec-t">Mönster</div><div class="small">${Object.entries(sm.by_plan_followed).map(([k, v]) => `${esc(k)}: n=${v.n}, snitt ${fmt(v.avg_pnl, 0)} kr`).join(' · ') || 'För lite data'}<br>${Object.entries(sm.by_emotion).map(([k, v]) => `${esc(k)}: n=${v.n}, snitt ${fmt(v.avg_pnl, 0)} kr`).join(' · ')}</div><div class="mut small">${esc(sm.note)}</div>` : ''}
-    <div class="sec-t">Senaste</div>${j.entries.map(e => `<div class="hint"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}${e.emotion ? ' · ' + esc(e.emotion) : ''}${e.plan_followed == null ? '' : e.plan_followed ? ' · följde planen' : ' · följde INTE planen'}</span><br>${esc(e.reason || '')} ${e.lesson ? '<br><i>' + esc(e.lesson) + '</i>' : ''}</div>`).join('') || '<div class="mut small">Tom. Skriv varför du tar en affär – det är så du förbättrar dina egna beslut.</div>'}`;
-  $('#jrForm').onsubmit = async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const b = { kind: f.kind, reason: f.reason, lesson: f.lesson, emotion: f.emotion || null, plan_followed: f.plan_followed === '' ? null : f.plan_followed === '1', position_id: f.position_id ? Number(f.position_id) : null, asset_id: S.assetId };
-    try { await api('/api/journal', { method: 'POST', body: b }); renderRight(); } catch (er) { $('#jrMsg').innerHTML = `<span class="no">${esc(er.message)}</span>`; } };
-}
 
 /* ------------------------------------------------------------- modals */
 function modal(title, fields, onOk, okText = 'Spara') {
@@ -929,41 +893,6 @@ function infoModal(title, html, okText = 'Okej', extra = '') {
   const root = $('#modalRoot');
   root.innerHTML = `<div class="back"><div class="modal guide"><h2>${title}</h2>${html}<div class="mfoot">${extra}<button class="btn" id="imOk">${esc(okText)}</button></div></div></div>`;
   $('#imOk').onclick = () => root.innerHTML = '';
-}
-function paperModal(p) {
-  const pl = p.snap.plan, an = (S.overview?.assets || []).find(a => a.id === p.asset_id);
-  if (isSimple()) {
-    const name = an?.name || p.asset_id, e = pl.entries[0].price;
-    const lp = S.analysis && S.analysis.asset_id === p.asset_id ? S.analysis.leverage_plan : null;
-    const levOpts = [['1', 'Ingen hävstång (x1)'], ...(lp ? lp.rows.filter(r => [2, 3, 5, 7, 10, 15].includes(r.lev)).map(r => [String(r.lev), `x${r.lev}${r.lev === lp.recommended ? '  rekommenderad' : ''}${r.ok ? '' : '  över dina regler'}`]) : [])];
-    modal(` Öva: ${name}`, [
-      { name: 'stake', label: 'Hur mycket låtsaspengar?', type: 'select', value: String(S.stake || 10000), options: [1000, 5000, 10000, 25000].map(v => [String(v), fmt(v, 0) + ' kr (låtsas)']) },
-      { name: 'lev', label: 'Hävstång', type: 'select', value: String(lp && lp.recommended > 1 ? lp.recommended : 1), options: levOpts, hint: 'Hävstång förstorar både vinst och förlust. Din gräns (ändras i Avancerat → Risk) stoppar för hög nivå.' }],
-      async v => {
-        const lev = Number(v.lev), inst = lev > 1 ? { type: 'daily_leveraged', leverage: lev, direction: 1, name: `BULL ${name} x${lev}` } : null;
-        await api('/api/paper/positions', { method: 'POST', body: { asset_id: p.asset_id, stake: num(v.stake), proposal_id: p.id, instrument: inst, order_type: 'limit', limit_price: e } });
-        S.stake = num(v.stake); localStorage.setItem('cc.stake', S.stake); S.rightTab = 'pos'; renderRight(); loadAnalysis(true);
-        setTimeout(() => infoModal(' Övningsaffär skapad', `<p>Låtsas – inga riktiga pengar.</p><ol><li>Köps i övningen när priset når <b>${fmt(e)}</b>.</li><li>Följ den under <b>Mina affärer</b>.</li><li>Stop <b>${fmt(pl.stop)}</b> = nödbroms. Mål <b>${fmt(pl.t1)}</b> = ta vinst.</li><li>Stäng själv med <b>Stäng virtuellt</b>.</li>${lev > 1 ? `<li> Med x${lev} blir 1 % i priset ca ${lev} % för dig – åt båda håll.</li>` : ''}</ol>`, 'Okej'), 50);
-      }, 'Starta övningsaffär');
-    return;
-  }
-  modal(`Paper-affär: ${an?.name || p.asset_id}`, [
-    { name: 'stake', label: 'Insats (virtuellt, SEK)', type: 'number', value: 10000, hint: 'Allt är simulerat. Modellen drar spread, slippage och courtage (antaganden, se config.json).' },
-    { name: 'itype', label: 'Instrument', type: 'select', value: 'plain', options: [['plain', 'Underliggande/ETF/aktie (ingen hävstång)'], ['daily_leveraged', 'Daglig hävstångsprodukt (BULL/BEAR xN)'], ['mini', 'Mini-future (finansieringsnivå + knock-out)']] },
-    { name: 'lev', label: 'Hävstång', type: 'number', value: 5, showIf: { itype: ['daily_leveraged', 'mini'] }, hint: 'Daglig produkt: ombalanseras dagligen (kedjad avkastning), inte underliggande × hävstång.' },
-    { name: 'dir', label: 'Riktning', type: 'select', value: '1', options: [['1', 'BULL/Long'], ['-1', 'BEAR/Short']], showIf: { itype: ['daily_leveraged', 'mini'] } },
-    { name: 'fl', label: 'Finansieringsnivå (underliggande)', type: 'number', step: 'any', showIf: { itype: ['mini'] } },
-    { name: 'ko', label: 'Knock-out-nivå (underliggande)', type: 'number', step: 'any', showIf: { itype: ['mini'] } },
-    { name: 'ratio', label: 'Ratio (enheter per certifikat)', type: 'number', value: 1, step: 'any', showIf: { itype: ['mini'] } },
-    { name: 'order', label: 'Ordertyp', type: 'select', value: 'limit', options: [['limit', 'Limit vid planens entry'], ['market', 'Marknad (aktuell kurs)']] },
-    { name: 'limit', label: 'Limitpris (underliggande)', type: 'number', step: 'any', value: pl.entries[0].price.toFixed(2), showIf: { order: ['limit'] } },
-  ], async v => {
-    const inst = v.itype === 'plain' ? null : { type: v.itype, leverage: num(v.lev), direction: Number(v.dir), financing_level: num(v.fl), knockout_level: num(v.ko), ratio: num(v.ratio) || 1,
-      name: `${v.dir === '-1' ? 'BEAR' : 'BULL'} ${an?.name || ''} x${v.lev}` };
-    try { await api('/api/paper/positions', { method: 'POST', body: { asset_id: p.asset_id, stake: num(v.stake), proposal_id: p.id, instrument: inst, order_type: v.order, limit_price: v.order === 'limit' ? num(v.limit) : null } }); }
-    catch (er) { if (/Regelbrott/.test(er.message) && confirm(er.message + '\n\nGenomför ändå? (loggas som regelbrott)')) { await api('/api/paper/positions', { method: 'POST', body: { asset_id: p.asset_id, stake: num(v.stake), proposal_id: p.id, instrument: inst, order_type: v.order, limit_price: v.order === 'limit' ? num(v.limit) : null, override: true } }); } else throw er; }
-    S.rightTab = 'pos'; renderRight(); loadAnalysis(true);
-  }, 'Öppna paper-affär');
 }
 function realModal({ proposal, pos, side }) {
   const asset = proposal?.asset_id || pos?.asset_id || S.assetId;
@@ -1024,11 +953,16 @@ function addMsg(role, text, meta, refs) {
   $('#chatLog').appendChild(d); $('#chatLog').scrollTop = 1e9;
   if (refs && refs.length) highlight(refs);
 }
+let chatBusy = false;
 $('#chatForm').onsubmit = async e => {
-  e.preventDefault(); const q = $('#chatInput').value.trim(); if (!q) return; $('#chatInput').value = ''; if (!$('#chatPanel').classList.contains('open')) { localStorage.setItem('cc.chatopen', '1'); applyChat(); }
+  e.preventDefault(); const q = $('#chatInput').value.trim(); if (!q || chatBusy) return; $('#chatInput').value = ''; if (!$('#chatPanel').classList.contains('open')) { localStorage.setItem('cc.chatopen', '1'); applyChat(); }
   addMsg('user', q);
-  try { const r = await api('/api/chat', { method: 'POST', body: { question: q, asset_id: S.assetId } }); addMsg('ai', r.text, r.note, r.refs); }
-  catch (er) { addMsg('ai', 'Fel: ' + er.message); }
+  chatBusy = true; const btn = $('#chatForm button[type=submit]'); if (btn) btn.disabled = true;
+  addMsg('ai', 'Tänker…'); const wait = $('#chatLog').lastElementChild; wait.classList.add('wait');
+  const a = S.overview && S.overview.assets.find(x => x.id === S.assetId);
+  try { const r = await api('/api/chat', { method: 'POST', body: { question: q, asset_id: S.assetId } }); wait.remove(); addMsg('ai', r.text, [r.note, a ? 'gäller ' + a.name : ''].filter(Boolean).join(' · '), r.refs); }
+  catch (er) { wait.remove(); addMsg('ai', 'Fel: ' + er.message); }
+  finally { chatBusy = false; if (btn) btn.disabled = false; }
 };
 
 /* ------------------------------------------------------------ wiring */
