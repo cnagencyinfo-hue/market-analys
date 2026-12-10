@@ -201,6 +201,7 @@ async function loadBars(force = false, incremental = false) {
   catch (e) { showMsg('Kunde inte läsa data: ' + e.message); return; }
   if (my !== S.reqSeq || r.asset_id !== S.assetId || r.tf !== S.tf) return;   // gammalt svar – kasta
   if (incremental && r.bars.length) {        // liten uppdatering: bara de senaste staplarna
+    showMsg(null);
     for (const b of r.bars) { try { G.candle.update({ time: b.ts, open: b.o, high: b.h, low: b.l, close: b.c }); G.vol.update({ time: b.ts, value: b.v, color: b.c >= b.o ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)' }); } catch (e) { } }
     G.lastBarTime = r.bars[r.bars.length - 1].ts; S.bars = { ...S.bars, freshness: r.freshness, partial_last: r.partial_last }; renderHead(); return;
   }
@@ -235,7 +236,7 @@ async function loadAnalysis(refresh = false) {
 function selectAsset(id) {
   localStorage.setItem('cc.viewed', '1'); showHome(false);
   if (id === S.assetId && S.analysis) return;
-  S.assetId = id; localStorage.setItem('cc.asset', id);
+  S.assetId = id; localStorage.setItem('cc.asset', id); S.stake3 = null;
   clearTimeout(S.pend);
   S.analysis = null; S.bars = null; G._key = null; clearDrawings(); G.candle.setData([]); G.vol.setData([]);   // rensa allt tidigare asset
   const cached = CACHE[id];
@@ -263,8 +264,9 @@ function detailSummary(a, el) {
   const trend = a.uptrend ? 'Trend upp' : a.downtrend ? 'Trend ned' : 'Trend blandad';
   let h = `<div class="d-top"><span class="verdict">${esc(head)}</span><span class="chip2">${trend}</span>${active ? `<span class="rl ${riskLevel(a).cls}">Risk ${riskLevel(a).lvl.toLowerCase()}</span>` : ''}</div>`;
   if (blocked) h += `<div class="blk">${esc(String(a.new_blocked[0]).split('. ')[0])}.</div>`;
-  else if (active) { const p = a.plan, e = p.entries[0].price, dn = (p.stop / e - 1) * 100, up = (p.t1 / e - 1) * 100;
-    h += `<div class="d-plan"><div><span>Köp runt</span><b>${fmt(e)}</b></div><div><span>Stop</span><b class="dn">${fmt(p.stop)}</b><em>${pct(dn)}</em></div><div><span>Mål</span><b class="up">${fmt(p.t1)}</b><em>${pct(up)}</em></div><div><span>Horisont</span><b>${esc(p.horizon)}</b></div></div>`; }
+  else if (active) { const p = a.plan, e = p.entries[0].price, dn = (p.stop / e - 1) * 100, up = (p.t1 / e - 1) * 100, watch = a.status === 'BEVAKA';
+    if (watch) h += `<div class="small mut" style="margin:4px 0">Ingen köpsignal än – gör inget. Nivåerna nedan är bara vad som skulle gälla om signalen kommer.</div>`;
+    h += `<div class="d-plan"><div><span>${watch ? 'Nivå om köp' : 'Köp runt'}</span><b>${fmt(e)}</b></div><div><span>Stop</span><b class="dn">${fmt(p.stop)}</b><em>${pct(dn)}</em></div><div><span>Mål</span><b class="up">${fmt(p.t1)}</b><em>${pct(up)}</em></div><div><span>Horisont</span><b>${esc(p.horizon)}</b></div></div>`; }
   h += `<div class="idea"><div><span>Tanken</span>${esc(a.reasons[0] ? a.reasons[0][2] : 'Inga starka skäl just nu.')}</div><div><span>Risken</span>${esc(a.against[0] || '–')}</div></div>`;
   el.innerHTML = `<div class="dsum">${h}</div>`;
 }
@@ -285,6 +287,8 @@ async function detailPlan(a, el) {
     <div class="d-plan"><div><span>Förlust vid stop</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Vinst vid mål</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
     ${trackBlock(p)}
     ${dayMoves(id)}
+    ${a.status === 'BEVAKA' ? `<div class="blk">Ingen köpsignal än – vänta. Siffrorna visar bara hur det skulle se ut om signalen kommer.</div>` : ''}
+    ${loss > z.risk_kr * 1.01 + 1 ? `<div class="blk">Med ${fmt(stake, 0)} kr förlorar du ${fmt(loss, 0)} kr vid stop – mer än de ${fmt(z.risk_kr, 0)} kr som passar din risknivå.</div>` : ''}
     ${!p.ok_rules ? `<div class="blk">x${p.lev} bryter mot dina riskregler: ${esc((p.reasons || []).join('; '))}</div>` : ''}</div>`;
   el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { S.lev[id] = Number(b.dataset.l); detailPlan(a, el); });
   el.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { S.stake3 = Number(b.dataset.st); detailPlan(a, el); });
@@ -302,9 +306,11 @@ function showHome(on) { document.querySelectorAll('#pages button').forEach(b => 
 
 async function renderBuyBlock() {
   const box = document.getElementById('buyBlock'); if (!box) return;
+  const seq = S.buySeq = (S.buySeq || 0) + 1;
   const allBuys = (S.scan?.items || []).filter(i => i.signal && i.signal.kind === 'buy').slice(0, 12);
   const owned = new Set((await api('/api/positions?mode=real&state=open').catch(() => [])).map(x => x.asset_id));
   let buys = allBuys.filter(i => !owned.has(i.id));
+  if (seq !== S.buySeq) return;
   if (!buys.length) { box.innerHTML = ''; return; }
   const qd = await api('/api/buy/queue?ids=' + buys.map(x => x.id).join(',')).catch(() => []), Q = Object.fromEntries(qd.map(q => [q.asset_id, q])), order = qd.map(q => q.asset_id);
   buys.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
@@ -321,6 +327,7 @@ async function renderBuyBlock() {
       ${v}
       ${Q[i.id] && !Q[i.id].allowed ? `<div class="blk">Köp inte nu: ${esc(Q[i.id].blocks[0])}</div>` : ''}
       <div class="row">${Q[i.id] && !Q[i.id].allowed ? '' : `<button class="btn" data-bought="${esc(i.id)}"> Jag köpte</button>`}<button class="btn sec small" data-open="${esc(i.id)}">Visa hela planen →</button></div></div>`; } catch (e) { return ''; } }));
+  if (seq !== S.buySeq) return;
   box.innerHTML = `<div class="buyblock">${cards.join('')}</div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   box.querySelectorAll('[data-bought]').forEach(b => b.onclick = async () => { const i = buys.find(x => x.id === b.dataset.bought), L = S.lev[i.id]; const p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`); boughtModal(i, p); });
@@ -539,10 +546,10 @@ function renderAssets() {
   const items = (S.scan?.items || []).filter(i => i.cls === S.cls).map(mg), buys = buyItems().map(mg), bid = new Set(buys.map(i => i.id));
   const rest = items.filter(i => !bid.has(i.id)).sort((a, b) => (b.heat || 0) - (a.heat || 0));
   $('#clsName').textContent = `${CLSN[S.cls]} · ${items.length}`;
-  const sig = JSON.stringify([S.cls, S.assetId, buys.map(i => [i.id, i.change_pct]), rest.map(i => [i.id, i.change_pct, i.market_open])]);
+  const sig = JSON.stringify([S.cls, S.assetId, S.bq, buys.map(i => [i.id, i.change_pct]), rest.map(i => [i.id, i.change_pct, i.market_open])]);
   if (sig === S._listSig) return; S._listSig = sig;
   const pend = items.filter(i => i.tier === 'pending').length;
-  $('#assetList').innerHTML = `<div class="hsec buyh"><span>Köpläge nu</span><b>${buys.length}</b></div>` + (buys.map(i => assetRow(i, true)).join('') || '<div class="inact-note">Inga just nu</div>') +
+  $('#assetList').innerHTML = `<div class="hsec buyh"><span>Köpläge nu</span><b>${S.bq ? buys.filter(i => S.bq[i.id] !== false).length : buys.length}${S.bq && buys.some(i => S.bq[i.id] === false) ? ' <small class="mut">+' + buys.filter(i => S.bq[i.id] === false).length + ' väntar</small>' : ''}</b></div>` + (buys.map(i => assetRow(i, true)).join('') || '<div class="inact-note">Inga just nu</div>') +
     `<div class="hsec"><span>${CLSN[S.cls]} – bevakas</span><b>${rest.length}</b></div><div class="inact-note">Går in i köpläge direkt när de uppfyller strategin${pend ? ` · ${pend} analyseras` : ''}</div>` + rest.map(i => assetRow(i, false)).join('');
   bindAssetClicks();
 }
@@ -575,20 +582,38 @@ function assetRow(i, big) {
     <div class="pr">${spark(i.spark, up)}<div class="${(i.change_pct ?? 0) >= 0 ? 'up' : 'dn'} small">${pct(i.change_pct)}</div></div>
     </div>`;
 }
+window.addEventListener('unhandledrejection', ev => {
+  const b = $('#netBanner'); if (!b) return; ev.preventDefault();
+  b.hidden = false; b.textContent = 'Något gick fel: ' + String((ev.reason && ev.reason.message) || ev.reason || 'okänt fel') + ' – försök igen.';
+  clearTimeout(window._ubT); window._ubT = setTimeout(() => { if (!netFail.scan && !netFail.ov) b.hidden = true; }, 8000);
+});
+const netFail = { scan: 0, ov: 0, at: { scan: 0, ov: 0 } };
+function netMark(k, ok) {
+  netFail[k] = ok ? 0 : netFail[k] + 1; if (ok) netFail.at[k] = Date.now();
+  const b = $('#netBanner'); if (!b) return;
+  const bad = netFail.scan >= 2 || netFail.ov >= 2;
+  if (bad) { const t = Math.max(netFail.at.scan, netFail.at.ov); b.hidden = false; b.textContent = `Ingen kontakt med servern${t ? ' sedan ' + new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' }) : ''} – kurserna du ser kan vara gamla. Försöker igen automatiskt.`; }
+  else if (!netFail.scan && !netFail.ov) b.hidden = true;
+}
 async function pollScanner() {
   if (document.hidden) return;
   try {
     S.scan = await api('/api/scanner');
-    const n = buyItems().length, el = $('#buyNow');
-    el.style.display = n ? '' : 'none'; el.textContent = `${n} köpläge${n > 1 ? 'n' : ''} nu`; el.title = buyItems().map(i => i.name).join(', ');
+    const all = buyItems(); S.bq = {};
+    if (all.length) { try { (await api('/api/buy/queue?ids=' + all.map(x => x.id).join(','))).forEach(q => S.bq[q.asset_id] = q.allowed); } catch (e) { S.bq = null; } }
+    const ok = all.filter(i => !S.bq || S.bq[i.id] !== false), held = all.length - ok.length, el = $('#buyNow');
+    el.style.display = all.length ? '' : 'none';
+    el.textContent = ok.length ? `${ok.length} köpläge${ok.length > 1 ? 'n' : ''} nu` : `${held} köpläge${held > 1 ? 'n' : ''} väntar (riskregler)`;
+    el.title = ok.map(i => i.name).join(', ') + (held ? ` · väntar: ${all.filter(i => S.bq && S.bq[i.id] === false).map(i => i.name).join(', ')}` : '');
     el.onclick = () => { S.q = ''; $('#assetSearch').value = ''; gotoPage('home'); };
+    netMark('scan', true);
     renderAssets(); if (S.home && S.page === 'home') renderBuyBlock();
     if (S.scan.items.some(i => i.tier === 'pending')) { clearTimeout(S.scanT); S.scanT = setTimeout(pollScanner, 5000); }
-  } catch (e) { }
+  } catch (e) { netMark('scan', false); }
 }
 async function pollOverview() {
   if (document.hidden) return;
-  try { S.overview = await api('/api/overview'); if (!S.assetId) S.assetId = S.overview.assets[0]?.id; renderTicker(); renderAssets(); renderHead(); } catch (e) { }
+  try { S.overview = await api('/api/overview'); if (!S.assetId) S.assetId = S.overview.assets[0]?.id; renderTicker(); renderAssets(); renderHead(); netMark('ov', true); } catch (e) { netMark('ov', false); }
 }
 
 /* detail tabs under chart */
@@ -732,7 +757,7 @@ async function renderReplay() {
   const kp = (lab, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="kl">${lab}</div><div class="kv2">${val}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
   const rows = r.trades.map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">BULL X${x.lev} · ${esc(x.strategy_name)}</div></td><td class="r">${fmt(x.stake, 0)}</td>
     <td>${REASON(x.reason)}${x.state === 'öppen' ? '' : ' · ' + x.bars + ' d'}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b></td></tr>`).join('');
-  box.innerHTML = `<div class="card"><h3><span>Köpkorten uppspelade i kronor</span><span class="badge">${esc(r.profile === 'jamn' ? 'profil Jämn' : 'profil Standard')}</span></h3>
+  box.innerHTML = `<div class="card"><h3><span>Köpkorten uppspelade i kronor</span><span class="badge">${esc('profil ' + ({ standard: 'Standard', stabil: 'Stabil', jamn: 'Jämn' }[r.profile] || r.profile || 'Standard'))}</span></h3>
     <div class="seg small">${opts.map(([v, t]) => `<button data-fs="${v}" class="${S.fwdSince === v ? 'on' : ''}">${t}</button>`).join('')}</div>
     <div class="small mut" style="margin:6px 0">Kapital ${fmt(r.capital, 0)} kr, risk ${fmt(r.risk_kr, 0)} kr per affär, högst ${r.max_positions} samtidiga positioner och ${fmt(r.max_open_risk, 0)} kr öppen risk, hävstång enligt köpkorten. Före teststart (${esc(r.start)}) är det in-sample: strategierna valdes på den historiken, så det visar beteende och inget löfte.</div>
     ${r.before_start ? '<div class="warnbox">Bakåtblick, inte test: strategierna är valda på den här datan.</div>' : ''}
@@ -882,7 +907,9 @@ function modal(title, fields, onOk, okText = 'Spara') {
   const upd = () => { const v = vals(); form.querySelectorAll('[data-showif]').forEach(d => { const c = JSON.parse(d.dataset.showif); d.style.display = Object.entries(c).every(([k, a]) => a.includes(v[k])) ? '' : 'none'; }); };
   form.addEventListener('input', upd); upd();
   $('#mCancel').onclick = () => root.innerHTML = '';
-  form.onsubmit = async e => { e.preventDefault(); try { await onOk(vals()); root.innerHTML = ''; } catch (er) { $('#mErr').innerHTML = `<div class="errbox">${esc(er.message)}</div>`; } };
+  let busy = false;
+  form.onsubmit = async e => { e.preventDefault(); if (busy) return; busy = true; const sb = form.querySelector('.mfoot .btn:not(.sec)'); if (sb) { sb.disabled = true; sb.dataset.t = sb.textContent; sb.textContent = 'Sparar…'; }
+    try { await onOk(vals()); root.innerHTML = ''; } catch (er) { busy = false; if (sb) { sb.disabled = false; sb.textContent = sb.dataset.t; } $('#mErr').innerHTML = `<div class="errbox">${esc(er.message)}</div>`; } };
 }
 const num = v => v === '' || v == null ? null : Number(String(v).replace(',', '.'));
 function infoModal(title, html, okText = 'Okej', extra = '') {

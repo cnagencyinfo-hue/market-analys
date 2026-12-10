@@ -512,8 +512,11 @@ def test_explain_what_i_see_and_what_should_i_do():
     assert "Så läser du charten" in t and "STOP-LOSS" in t and "Intressant" in t
     t, refs = chat.rule_based("Vad ska jag göra nu?", ctx, "gold")
     assert "Intressant" in t and "inte bevisade" in t.lower().replace("ännu ", "") or "EJ bevisade" in t
-    assert set(chat.REF.findall(t)) <= valid and "Inte finansiell rådgivning" in t
-    assert not re.search(r"\d\.\d", t.split("Om du ändå vill")[1])           # svensk decimalkomma i hela svaret
+    assert "Inte finansiell rådgivning" in t and "[[entry_zone]]" not in t and "Om du handlar" not in t   # BEVAKA visar ingen köpplan
+    ctxe, valide = _ctx("MÖJLIG ENTRY", evidence={"verdict": "EJ_BEVISAD", "text": "x"})
+    te, _ = chat.rule_based("Vad ska jag göra nu?", ctxe, "gold")
+    assert set(chat.REF.findall(te)) <= valide and "Om du handlar" in te
+    assert not re.search(r"\d\.\d", te.split("Om du handlar")[1])           # svensk decimalkomma i hela svaret
     ctx2, _ = _ctx("AVVAKTA", evidence={"verdict": "PRELIMINÄRT_OK", "text": "x"})
     t2, refs2 = chat.rule_based("ska jag köpa?", ctx2, "gold")
     assert "Gör inget" in t2 and refs2 == [] and "EJ bevisade" not in t2
