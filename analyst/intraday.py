@@ -16,14 +16,14 @@ TARGETS = (1.0, 2.0)      # mål i multiplar av risken R (R = avstånd till stop
 _C: dict = {}
 
 
-def sessions(df: pd.DataFrame) -> list[dict]:
+def sessions(df: pd.DataFrame, min_bars: int = 70, hourly: bool = False) -> list[dict]:
     """Delar upp i ordinarie handelsdagar 09:30–16:00 New York-tid."""
     t = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert("America/New_York")
     d = df.assign(date=t.dt.date, hm=t.dt.hour * 60 + t.dt.minute)
-    d = d[(d.hm >= 9 * 60 + 30) & (d.hm < 16 * 60)]
+    d = d[(d.hm >= 9 * 60) & (d.hm < 16 * 60)] if hourly else d[(d.hm >= 9 * 60 + 30) & (d.hm < 16 * 60)]
     out = []
     for day, g in d.groupby("date"):
-        if len(g) < 70:                                          # ofullständig dag
+        if len(g) < min_bars:                                    # ofullständig dag
             continue
         g = g.sort_values("ts")
         out.append({"date": str(day), **{k: g[k].values.astype(float) for k in ("o", "h", "l", "c", "v")}})
@@ -50,13 +50,13 @@ def trade(s: dict, i: int, side: int, stop_dist: float, tgt_r: float, cost: floa
     return (side * (x - e) - cost) / stop_dist
 
 
-def signal_orb(s: dict):
+def signal_orb(s: dict, ob: int = OR_BARS, lag: int = 6):
     """Första stängning efter öppningsintervallet utanför intervallet. Stop = andra sidan (cap 2xATR-liknande ej: intervallet självt)."""
-    hi, lo = s["h"][:OR_BARS].max(), s["l"][:OR_BARS].min()
+    hi, lo = s["h"][:ob].max(), s["l"][:ob].min()
     rng = hi - lo
     if rng <= 0:
         return None
-    for i in range(OR_BARS, len(s["c"]) - 2):
+    for i in range(ob, len(s["c"]) - 2):
         if s["c"][i] > hi:
             return i, 1, rng
         if s["c"][i] < lo:
@@ -64,14 +64,14 @@ def signal_orb(s: dict):
     return None
 
 
-def signal_vwap(s: dict):
+def signal_vwap(s: dict, ob: int = OR_BARS, lag: int = 6):
     """Trendföljande VWAP-pullback: pris över (under) VWAP och VWAP stigande (fallande); köp när priset återtar VWAP efter att ha stängt under."""
-    vw = _vwap(s); rng = s["h"][:OR_BARS].max() - s["l"][:OR_BARS].min()
+    vw = _vwap(s); rng = s["h"][:ob].max() - s["l"][:ob].min()
     if rng <= 0:
         return None
-    for i in range(OR_BARS + 6, len(s["c"]) - 2):
-        up = vw[i] > vw[i - 6] and s["c"][i] > vw[i] and s["c"][i - 1] <= vw[i - 1]
-        dn = vw[i] < vw[i - 6] and s["c"][i] < vw[i] and s["c"][i - 1] >= vw[i - 1]
+    for i in range(ob + lag, len(s["c"]) - 2):
+        up = vw[i] > vw[i - lag] and s["c"][i] > vw[i] and s["c"][i - 1] <= vw[i - 1]
+        dn = vw[i] < vw[i - lag] and s["c"][i] < vw[i] and s["c"][i - 1] >= vw[i - 1]
         if up:
             return i, 1, rng
         if dn:
@@ -82,15 +82,15 @@ def signal_vwap(s: dict):
 STRATS = {"ORB 30 min": signal_orb, "VWAP-trend": signal_vwap}
 
 
-def _control(s: dict, side: int | None, stop_dist: float, tgt: float, rng_: np.random.Generator, k: int = 60) -> float:
+def _control(s: dict, side: int | None, stop_dist: float, tgt: float, rng_: np.random.Generator, k: int = 60, lo: int = OR_BARS, cost: float = COST_PTS) -> float:
     n = len(s["c"]); vals = []
     for _ in range(k):
-        i = int(rng_.integers(OR_BARS, n - 2)); sd = side if side is not None else int(rng_.choice([-1, 1]))
-        vals.append(trade(s, i, sd, stop_dist, tgt))
+        i = int(rng_.integers(lo, n - 2)); sd = side if side is not None else int(rng_.choice([-1, 1]))
+        vals.append(trade(s, i, sd, stop_dist, tgt, cost))
     return float(np.mean(vals))
 
 
-def evaluate(days: list[dict], seed: int = 3) -> dict:
+def evaluate(days: list[dict], seed: int = 3, ob: int = OR_BARS, lag: int = 6, cost: float = COST_PTS) -> dict:
     rng = np.random.default_rng(seed)
     out = {}
     for name, fn in STRATS.items():
@@ -98,14 +98,14 @@ def evaluate(days: list[dict], seed: int = 3) -> dict:
             for dirn in ("båda", "lång", "kort"):
                 rows = []
                 for k, s in enumerate(days):
-                    sg = fn(s)
+                    sg = fn(s, ob, lag)
                     if not sg:
                         continue
                     i, side, rg = sg
                     if dirn == "lång" and side < 0 or dirn == "kort" and side > 0:
                         continue
-                    r = trade(s, i, side, rg, tgt)
-                    ctl = _control(s, side if dirn != "båda" else None, rg, tgt, rng)
+                    r = trade(s, i, side, rg, tgt, cost)
+                    ctl = _control(s, side if dirn != "båda" else None, rg, tgt, rng, 60, ob, cost)
                     rows.append((k, r, ctl))
                 if len(rows) < 5:
                     continue
@@ -207,3 +207,13 @@ def evaluate_stored(sym: str = "NQ=F") -> dict | None:
            "note": f"{len(d)} sparade handelsdagar. {'Tillräckligt för en preliminär bild.' if len(d) >= TARGET_DAYS['preliminärt'] else 'Fortfarande för få dagar för slutsatser.'} R = risk per affär, efter {COST_PTS} punkters kostnad."}
     _EVAL[sym] = res
     return res
+
+
+def run_hourly(symbol: str = "NQ=F") -> dict:
+    """Timstaplar ger ca 2 år (≈ 590 handelsdagar) från gratiskällan. Grövre upplösning: 'första timmen' (09–10 NY) som öppningsintervall."""
+    from . import marketdata
+    df, _ = marketdata.fetch_yahoo(symbol, "1h", "730d")
+    days = sessions(df, min_bars=6, hourly=True)
+    res = evaluate(days, ob=1, lag=2)
+    return {"symbol": symbol, "days": len(days), "from": days[0]["date"], "to": days[-1]["date"], "cost_pts": COST_PTS, "results": res,
+            "note": f"Timstaplar, {len(days)} handelsdagar (≈2 år). 'Öppningsintervall' = första timmens stapel. Grövre än 5-minutersdata men över {len(days)//48}x fler dagar än pilotens 48."}
