@@ -195,7 +195,12 @@ def import_seed() -> int:
 
 def export_seed() -> int:
     rows = db.q("SELECT sym,ts,o,h,l,c,v FROM intraday ORDER BY sym,ts")
-    pd.DataFrame(rows).to_csv(SEED, index=False, compression="gzip")
+    import gzip
+    import io
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as g:         # mtime=0: samma innehåll ger samma bytes (ingen tom commit varje kväll)
+        g.write(pd.DataFrame(rows).to_csv(index=False).encode())
+    SEED.write_bytes(buf.getvalue())
     return len(rows)
 
 
