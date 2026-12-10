@@ -158,6 +158,7 @@ def collect(symbols=None) -> dict:
     """Hämtar senaste 5-minutersdata och sparar nya staplar (idempotent). Första gången / efter lucka: 60 dagar bakåt, annars 5 dagar."""
     from . import marketdata
     out = {}
+    import_seed()
     for sym in (symbols or SYMS):
         last = db.one("SELECT MAX(ts) AS t, COUNT(*) AS n FROM intraday WHERE sym=?", (sym,))
         gap = (not last or not last["t"]) or time.time() - last["t"] > 4 * 86400
@@ -177,6 +178,27 @@ def collect(symbols=None) -> dict:
     return out
 
 
+SEED = Path(__file__).parent / "static_data" / "intraday_seed.csv.gz"
+
+
+def import_seed() -> int:
+    """Läser in den incheckade datahistoriken (idempotent). Gör att insamlingen överlever omstarter även utan persistent disk."""
+    if not SEED.exists():
+        return 0
+    df = pd.read_csv(SEED)
+    rows = [(r.sym, int(r.ts), float(r.o), float(r.h), float(r.l), float(r.c), float(r.v)) for r in df.itertuples()]
+    before = db.one("SELECT COUNT(*) AS n FROM intraday")["n"]
+    with db.tx() as c:
+        c.executemany("INSERT OR IGNORE INTO intraday(sym,ts,o,h,l,c,v) VALUES(?,?,?,?,?,?,?)", rows)
+    return db.one("SELECT COUNT(*) AS n FROM intraday")["n"] - before
+
+
+def export_seed() -> int:
+    rows = db.q("SELECT sym,ts,o,h,l,c,v FROM intraday ORDER BY sym,ts")
+    pd.DataFrame(rows).to_csv(SEED, index=False, compression="gzip")
+    return len(rows)
+
+
 def stored_days(sym: str) -> list[dict]:
     rows = db.q("SELECT ts,o,h,l,c,v FROM intraday WHERE sym=? ORDER BY ts", (sym,))
     if not rows:
@@ -193,7 +215,7 @@ def status() -> dict:
         items.append({"sym": sym, "name": name, "days": n, "from": d[0]["date"] if d else None, "to": d[-1]["date"] if d else None,
                       "next_goal": {"label": nxt[0], "days": nxt[1], "left": nxt[1] - n} if nxt else None})
     return {"items": items, "persistent": not config.STORAGE_WARNING, "warning": config.STORAGE_WARNING,
-            "goals": TARGET_DAYS, "note": "Gratiskällan lämnar ca 60 dagar bakåt; allt som sparas utöver det bygger på att tjänsten har en persistent disk."}
+            "goals": TARGET_DAYS, "note": "Gratiskällan lämnar ca 60 dagar bakåt. Historiken ligger incheckad i repot och fylls på dagligen av ett GitHub-jobb, så den växer även utan persistent disk."}
 
 
 def evaluate_stored(sym: str = "NQ=F") -> dict | None:

@@ -92,3 +92,11 @@ def test_intraday_collect_is_idempotent_and_skips_partial_bars(tdb, monkeypatch)
     assert out["NQ=F"] == 10
     assert I.collect(["NQ=F"])["NQ=F"] == 0                               # inga dubbletter
     assert I.status()["items"][0]["sym"] == "NQ=F"
+
+
+def test_intraday_seed_roundtrip(tdb):
+    from analyst import intraday
+    n = intraday.import_seed()
+    assert n > 1000
+    assert intraday.import_seed() == 0          # idempotent
+    assert len(intraday.stored_days("NQ=F")) >= 40
