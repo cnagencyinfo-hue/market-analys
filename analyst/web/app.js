@@ -22,9 +22,18 @@ const G = { chart: null, candle: null, vol: null, lines: new Map(), series: [], 
 
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u26A0\u26D4\u2705\u2714\u2B50\u2696\u23F1\u23F3\u26AA\u2699\uFE0F]/gu;
 async function api(path, opt = {}) {
-  const r = await fetch(path, { method: opt.method || 'GET', headers: { 'X-Requested-With': 'cc', 'Content-Type': 'application/json' },
-    body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
-  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch (e) { } throw new Error(typeof m === 'string' ? m : JSON.stringify(m)); }
+  let r;
+  try {
+    r = await fetch(path, { method: opt.method || 'GET', headers: { 'X-Requested-With': 'cc', 'Content-Type': 'application/json' },
+      body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
+  } catch (e) { throw new Error('Kunde inte nå servern. Kontrollera uppkopplingen och försök igen.'); }
+  if (!r.ok) {
+    let m = r.statusText;
+    try { m = (await r.json()).detail || m; } catch (e) { }
+    if (Array.isArray(m)) m = 'Ogiltig inmatning: ' + m.map(x => (x.loc || []).slice(1).join('.') || x.msg).join(', ');
+    if (r.status === 401) m = 'Du är inte inloggad. Öppna adressen med ?token=… igen.';
+    throw new Error(typeof m === 'string' ? m : JSON.stringify(m));
+  }
   return JSON.parse((await r.text()).replace(EMOJI, ''));
 }
 
@@ -646,6 +655,7 @@ function posCard(p) {
   <div class="small mut">Realiserat hittills ${fmt(p.realized)} · avgifter ${fmt(p.fees_total)}</div>`}
   ${(p.warnings || []).map(w => w.startsWith('Ingen tillförlitlig kurs') ? '<div class="small mut">Ange produktkursen för exakt värde.</div>' : `<div class="warnbox">${esc(w)}</div>`).join('')}
   ${p.levels ? planBlock(p) : ''}
+  ${real && (p.trades || []).length ? `<details class="more"><summary>Registrerade affärer (${p.trades.length})</summary><table>${p.trades.map(t => `<tr><td>${t.side === 'buy' ? 'Köp' : 'Sälj'}</td><td class="r">${fmt(t.qty, 4)} st</td><td class="r">@ ${fmt(t.price, 4)}</td><td class="mut small">${dt(t.ts)}</td><td class="r"><button class="btn sec small" data-deltrade="${t.id}" title="Ta bort felregistrerad affär ur appens logg (påverkar inte mäklaren)">Ta bort</button></td></tr>`).join('')}</table></details>` : ''}
   ${(p.hints || []).filter(h => ['critical', 'high'].includes(h.sev)).slice(0, 2).map(h => `<div class="hint ${h.sev}">${esc(h.text)}</div>`).join('')}
   ${p.pending_version ? `<div class="warnbox">AI föreslår ändrad plan (v${p.pending_version}). Din plan är oförändrad tills du godkänner.<div class="row"><button class="btn small" data-a="accept">Godkänn ändring</button><button class="btn sec small" data-a="dismiss">Behåll min plan</button><button class="btn sec small" data-a="why">Visa orsak</button></div></div>` : ''}
   ${p.state === 'open' || p.state === 'PENDING' ? `<div class="row">${real ? '<button class="btn small" data-a="sell">Registrera försäljning</button><button class="btn sec small" data-a="buy">Registrera köp</button><button class="btn sec small" data-a="quote">Ange produktkurs</button>' : '<button class="btn small" data-a="close">Stäng virtuellt</button>'}<button class="btn sec small" data-a="chart">Visa i chart</button></div>` : ''}</div>`;
@@ -663,6 +673,12 @@ async function renderPositions(el) {
   el.querySelectorAll('.card').forEach(c => {
     const p = all.find(x => String(x.id) === c.dataset.id); if (!p) return;
     const on = (a, f) => { const b = c.querySelector(`[data-a=${a}]`); if (b) b.onclick = f; };
+    c.querySelectorAll('[data-deltrade]').forEach(b => b.onclick = async () => {
+      if (!confirm('Ta bort den här affären ur appens logg? Det påverkar inte din verkliga handel hos mäklaren, bara loggen här.')) return;
+      b.disabled = true;
+      try { await api('/api/real/trades/' + b.dataset.deltrade, { method: 'DELETE' }); } catch (e) { alert(e.message); }
+      renderRight();
+    });
     on('chart', () => selectAsset(p.asset_id));
     on('close', async () => { if (confirm('Stäng den simulerade positionen mot aktuell kurs?')) { try { await api(`/api/paper/positions/${p.id}/close`, { method: 'POST', body: {} }); } catch (e) { alert(e.message); } renderRight(); } });
     on('sell', () => realModal({ pos: p, side: 'sell' })); on('buy', () => realModal({ pos: p, side: 'buy' }));

@@ -373,3 +373,32 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 .prof .pf-big{font-size:14px;opacity:1}
 .infobox{background:#0f1c33;border:1px solid #1f3560;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px}
 .badge.ok{background:#0f3321;color:#5ee0a0}
+
+/* ---- Granskningsfix: mobil/surfplatta (tidigare överskrevs mobilregeln av senare desktopregler) och klippt detaljpanel ---- */
+#detail{overflow-y:auto!important;max-height:46vh}
+#detailBody{overflow:visible}
+.dsum .idea>div{-webkit-line-clamp:unset;display:block}
+@media(max-width:1000px){
+  html{font-size:14px}
+  html,body{height:auto!important}
+  body{overflow:auto!important}
+  #top{flex-wrap:wrap;height:auto!important;padding:8px 10px;gap:8px}
+  #pages,.pages{order:3;flex:0 0 100%!important;width:100%;overflow-x:auto;flex-wrap:nowrap;justify-content:flex-start!important;-webkit-overflow-scrolling:touch}
+  .brand{flex:1}
+  .pages button{flex:0 0 auto;min-height:40px}
+  #main{display:flex!important;flex-direction:column;height:auto!important;overflow:visible!important;grid-template-columns:none!important}
+  #center{order:1;min-width:0;width:100%;overflow:visible!important;min-height:60vh}
+  #right{order:2;width:100%;min-height:0!important;max-height:none!important;overflow:visible}
+  #left{order:3;width:100%;max-height:60vh!important}
+  #chartWrap{min-height:260px;height:300px;flex:0 0 auto!important}
+  #detail{max-height:none!important;overflow:visible!important}
+  #chartHead{padding:10px 12px}
+  .asset,.asset.heat,.asset.compact{padding:12px 14px}
+  #chatPanel,#chatPanel.wide{right:0;left:0;bottom:0;width:100%;height:80vh;border-radius:14px 14px 0 0}
+  .buycard{padding:14px 14px}
+  .bc-nums{grid-template-columns:1fr 1fr!important}
+  .kpis{grid-template-columns:repeat(2,1fr)!important}
+  .profrow{grid-template-columns:1fr!important}
+  table{font-size:12px}
+  .btn,.btn.small,button.small{min-height:40px}
+}
