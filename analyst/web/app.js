@@ -815,7 +815,7 @@ async function renderIntraday(el) {
   el.insertAdjacentHTML('beforeend', `<div class="panel"><div class="ptitle">⏱ Intradag – Nasdaq 5-minuters</div>${res}${col}</div>`);
 }
 async function renderResearch(el) {
-  const [r, lb] = await Promise.all([api('/api/research'), api('/api/leverlab')]);
+  const [r, lb] = await Promise.all([api('/api/research'), api('/api/lab')]);
   const LB = lb.latest;
   const labHtml = `<div class="row"><button class="btn sec small" id="labRun" ${lb.state.running ? 'disabled' : ''}>${lb.state.running ? 'Kör…' : 'Kör strategilabb'}</button><button class="btn sec small" id="labDeep" ${lb.state.running ? 'disabled' : ''} title="Guld, silver, Nasdaq 100, S&P 500 med all tillgänglig dagshistorik (Yahoo)">Kör djup historik (index/råvaror)</button></div>${lb.state.error ? `<div class="errbox">${esc(lb.state.error)}</div>` : ''}` + (LB ? `<div class="mut small">${esc(LB.rules)} (${LB.assets.length} tillgångar${LB.deep ? ', djup historik' : ''}, ${dt(LB.ts)})</div>
     <table><tr><th>Strategi</th><th class="r">n</th><th class="r">R (OOS)</th><th class="r">Slump</th><th class="r">p (korr.)</th><th>Utlåtande</th></tr>${LB.strategies.map(x => x.avg_R_oos == null ? `<tr><td>${esc(x.name)}</td><td colspan="5">otillräckligt</td></tr>` : `<tr title="${esc(x.desc)}"><td>${esc(x.name)}</td><td class="r">${x.n_oos}</td><td class="r ${x.avg_R_oos >= 0 ? 'up' : 'dn'}">${fmt(x.avg_R_oos)}</td><td class="r">${fmt(x.baseline_R)}</td><td class="r">${fmt(x.p_bonf)}</td><td class="small ${x.verdict.startsWith('FÖRDEL') ? 'ok' : 'no'}">${esc(x.verdict)}</td></tr>`).join('')}</table>
@@ -1056,7 +1056,7 @@ function renderPage() {
   if (p === 'hist') return renderHistory();
   if (p === 'lab') return renderLab();
   if (CLASSP.includes(p)) return renderClassPage(p);
-  const m = { fwd: ['🧪 Framåttest', renderForward], events: ['🔔 Notiser', renderEvents], research: ['🔬 Bevis', async b => { await renderResearch(b); await renderCalib(b); await renderIntraday(b); }], learn: ['🎓 Lär dig', renderLearn] }[p];
+  const m = { fwd: ['🧪 Framåttest', renderForward], events: ['🔔 Notiser', renderEvents], research: ['🔬 Bevis', async b => { for (const f of [renderResearch, renderCalib, renderIntraday]) { try { await f(b); } catch (e) { b.insertAdjacentHTML('beforeend', `<div class="errbox">${esc(e.message)}</div>`); } } }], learn: ['🎓 Lär dig', renderLearn] }[p];
   if (!m) return renderHome();
   const b = wrap(m[0]); Promise.resolve(m[1](b)).catch(e => { b.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; });
 }
