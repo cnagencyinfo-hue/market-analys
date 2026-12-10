@@ -66,3 +66,14 @@ def test_regime_labels_use_only_past_and_blocking_rules():
     ned = {"trend": "ned", "vol": "lugn", "text": "nedåtrend, lugn marknad"}
     assert regime.blocked("aktier", "bb_studs", ned) and regime.blocked("index", "bb_studs", {**ned, "trend": "upp", "vol": "orolig"})
     assert regime.blocked("aktier", "bb_studs", {**ned, "trend": "upp"}) is None and regime.blocked("index", "manadsskifte", ned) is None
+
+
+def test_intraday_trade_exact_and_sessions():
+    from analyst import intraday as I
+    n = 80
+    s = {"o": np.full(n, 100.0), "h": np.full(n, 100.0), "l": np.full(n, 100.0), "c": np.full(n, 100.0), "v": np.ones(n)}
+    s["h"][10] = 103.0                                                     # mål (2R om R=1,5 => 3) nås
+    assert abs(I.trade(s, 5, 1, 1.5, 2.0, cost=0.0) - 2.0) < 1e-9
+    s2 = {k: v.copy() for k, v in s.items()}; s2["l"][8] = 98.0; s2["h"][8] = 103.0   # stop och mål samma bar: stop vinner
+    assert abs(I.trade(s2, 5, 1, 1.5, 2.0, cost=0.0) + 1.0) < 1e-9
+    assert I.trade(s, 5, 1, 1.5, 2.0, cost=0.3) < I.trade(s, 5, 1, 1.5, 2.0, cost=0.0)

@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 import threading
 
-from . import calib, montecarlo, chat, config, forward, history, lab, leverlab, playbook, scanner, strategies, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from . import calib, intraday, montecarlo, chat, config, forward, history, lab, leverlab, playbook, scanner, strategies, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
 from .marketdata import HEALTH, TF, MarketData
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -583,6 +583,14 @@ def get_forward():
     r = forward.report()
     r["trades"] = [{k: v for k, v in x.items() if k in ("name", "cls", "strategy_name", "signal_ts", "state", "reason", "bars", "ret", "entry", "stop", "target", "hold", "asset_id")} for x in r["trades"][-80:]]
     return r
+
+
+@app.get("/api/intraday")
+def api_intraday():
+    t = intraday.table()
+    if not t:
+        raise HTTPException(404, "Intradagspiloten är inte beräknad än")
+    return t
 
 
 @app.get("/api/montecarlo")

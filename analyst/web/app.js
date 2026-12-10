@@ -801,6 +801,13 @@ async function renderCalib(el) {
     <tr><td><b>Svängningar (volatilitet), korrelation mot utfall</b></td><td class="r up"><b>${fmt(v.garch.korr, 2)}</b> <span class="mut small">(konstant: ${fmt(v.konstant.korr, 2)})</span></td></tr></table>
     <div class="small" style="margin-top:8px"><b>Så läser du det:</b> noll eller negativ skill = simuleringen vet inte mer än den enkla grundfrekvensen. Riktningen går inte att förutsäga bättre än så. <b>Svängningarna går däremot</b> – och det är där maskinen faktiskt tillför något (riskstorlek, stop-avstånd, hävstång).</div></div>`);
 }
+async function renderIntraday(el) {
+  let t; try { t = await api('/api/intraday'); } catch (e) { return; }
+  const rows = Object.entries(t.results).filter(([k]) => k.endsWith('|båda')).map(([k, v]) => { const [n, tg] = k.split('|'); return `<tr><td>${esc(n)} (mål ${tg} R)</td><td class="r">${v.n}</td><td class="r ${v.mean_r >= 0 ? 'up' : 'dn'}">${v.mean_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.mean_r), 2)} R</td><td class="r ${v.excess_r >= 0 ? 'up' : 'dn'}">${v.excess_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.excess_r), 2)} R</td><td class="r">${v.t_excess == null ? '–' : fmt(v.t_excess, 1)}</td></tr>`; }).join('');
+  el.insertAdjacentHTML('beforeend', `<div class="panel"><div class="ptitle">⏱ Intradag-pilot – ${esc(t.symbol)}, ${t.days} dagar (${esc(t.from)} → ${esc(t.to)})</div><div class="warnbox">⚠ ${esc(t.note)}</div>
+    <table><tr><th>Strategi</th><th class="r">Affärer</th><th class="r">Snitt per affär</th><th class="r">Mot slump</th><th class="r">t</th></tr>${rows}</table>
+    <div class="small mut" style="margin-top:6px">R = risken per affär (avståndet till stop). Mot slump = jämfört med slumpad entry i slumpad riktning med samma stop/mål. |t| &lt; 2 = ingen påvisbar skillnad.</div></div>`);
+}
 async function renderResearch(el) {
   const [r, lb] = await Promise.all([api('/api/research'), api('/api/leverlab')]);
   const LB = lb.latest;
@@ -1043,7 +1050,7 @@ function renderPage() {
   if (p === 'hist') return renderHistory();
   if (p === 'lab') return renderLab();
   if (CLASSP.includes(p)) return renderClassPage(p);
-  const m = { fwd: ['🧪 Framåttest', renderForward], events: ['🔔 Notiser', renderEvents], research: ['🔬 Bevis', async b => { await renderResearch(b); await renderCalib(b); }], learn: ['🎓 Lär dig', renderLearn] }[p];
+  const m = { fwd: ['🧪 Framåttest', renderForward], events: ['🔔 Notiser', renderEvents], research: ['🔬 Bevis', async b => { await renderResearch(b); await renderCalib(b); await renderIntraday(b); }], learn: ['🎓 Lär dig', renderLearn] }[p];
   if (!m) return renderHome();
   const b = wrap(m[0]); Promise.resolve(m[1](b)).catch(e => { b.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; });
 }

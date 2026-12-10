@@ -382,6 +382,32 @@ def _own(a: dict, cfg: dict, key: str, stop: float, tgt: float, hold: int) -> di
     return {"n": int(len(E)), "mean": float(ret.mean()), "win": float((ret > 0).mean())}
 
 
+CUSUM_K, CUSUM_H = 0.5, 4.0
+
+
+def cusum(d: "pd.Series") -> dict:
+    """Ensidig CUSUM för NEDGÅNG i strategins månadsvisa överskott mot slump.
+    Referens (medel, spridning) tas från första halvan av serien; larm räknas bara i andra halvan (ingen framtidsläcka).
+    Kontrollerar också om larm faktiskt föregått sämre månader (annars är larmet värdelöst)."""
+    x = d.values.astype(float); n = len(x); h0 = n // 2
+    if n < 40 or x[:h0].std(ddof=1) <= 0:
+        return {"ok": False}
+    mu, sd = float(x[:h0].mean()), float(x[:h0].std(ddof=1))
+    S = np.zeros(n); alarm = np.zeros(n, bool)
+    for i in range(h0, n):
+        S[i] = max(0.0, (S[i - 1] if i > h0 else 0.0) + (mu - x[i]) / sd - CUSUM_K)
+        alarm[i] = S[i] > CUSUM_H
+        if alarm[i]:
+            S[i] = 0.0                                                    # återställ efter larm
+    nxt = lambda i: x[i + 1:i + 7].mean() if i + 1 < n else np.nan
+    after = [nxt(i) for i in range(h0, n - 1) if alarm[i]]
+    base = [nxt(i) for i in range(h0, n - 1) if not alarm[i]]
+    after = [v for v in after if np.isfinite(v)]; base = [v for v in base if np.isfinite(v)]
+    return {"ok": True, "mu": mu, "sd": sd, "alarms": int(alarm.sum()), "months_tested": int(n - h0), "last": float(S[-1]),
+            "alarm_now": bool(alarm[-3:].any()), "after_alarm_6m": float(np.mean(after)) if after else None, "other_6m": float(np.mean(base)) if base else None,
+            "alarm_months": [int(1960 + d.index[i] // 12) * 100 + int(d.index[i] % 12 + 1) for i in np.where(alarm)[0]][-8:]}
+
+
 def class_evidence(rows: list[dict], cfg: dict) -> dict:
     """Månadsvis tidsserie-test per klass: strategins snittavkastning minus slumpkontrollens, medelvärde över tillgångar per månad
     (så att marknadsövergripande månader inte räknas som många oberoende observationer)."""
@@ -417,11 +443,13 @@ def class_evidence(rows: list[dict], cfg: dict) -> dict:
         for w in (12, 24):
             x = d[d.index > d.index.max() - w]
             rec[str(w)] = {"months": int(len(x)), "excess": float(x.mean()) if len(x) else None, "t": tt(x) if len(x) > 3 else None}
+        cu = cusum(d)
         e12, e24, t12 = rec["12"]["excess"], rec["24"]["excess"], rec["12"]["t"]
         status = "OK"
         if e12 is not None and e12 < 0:
             status = "AV" if (t12 is not None and t12 < -2 and e24 is not None and e24 < 0) else "SVAG"
-        out.setdefault(cls, {})[key] = {"health": {**rec, "status": status, "until": int(1960 + d.index.max() // 12), "until_month": int(d.index.max() % 12 + 1)},
+        # CUSUM (cu) visas som information men styr INTE status: larmen har inte förutsagt sämre månader (se RESEARCH.md §11)
+        out.setdefault(cls, {})[key] = {"health": {**rec, "cusum": cu, "status": status, "until": int(1960 + d.index.max() // 12), "until_month": int(d.index.max() % 12 + 1)},
                                         "months": int(len(d)), "excess": float(d.mean()), "t": tt(d), "first_half": float(d.iloc[:h].mean()), "t1": tt(d.iloc[:h]),
                                         "second_half": float(d.iloc[h:].mean()), "t2": tt(d.iloc[h:]), "avg_trade": float(pd.concat(v)["r"].mean()),
                                         "from": int(1960 + d.index.min() // 12), "to": int(1960 + d.index.max() // 12)}
