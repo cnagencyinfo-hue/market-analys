@@ -68,14 +68,50 @@ def _simulate(a: dict, e: int, stop_atr: float, tgt_atr: float, hold: int, cfg: 
             "next_open_slip": (float(nxt / c[e] - 1) if nxt else None)}
 
 
-def trades(since_ts: int | None = None, until_ts: int | None = None, profile: str | None = None) -> list[dict]:
-    """Alla affärer som tillgångarnas strategier skulle ha utlöst i fönstret."""
+def _class_alts(cls: str, profile: str | None) -> list[dict]:
+    """Klassens strategier (inte tillgångens efterhandsval) med profilens utgångar."""
+    ov = strategies.PROFILES.get(profile or strategies.profile_name()) or {}
+    out = []
+    for key, stop, tgt, hold in strategies.CLASS_STRATS.get(cls, []):
+        o = ov.get(key)
+        out.append({"strategy": key, "stop_atr": o[0] if o else stop, "target_atr": o[1] if o else tgt, "hold": o[2] if o else hold})
+    return out
+
+
+QUAL_MIN_N = 15
+
+
+def _qualified(a: dict, keep: list[int], alt: dict, cfg: dict) -> np.ndarray:
+    """Utan framtidsläcka: en tillgång får handlas med strategin först när dess egna tidigare AVSLUTADE affärer (utgång före signaldagen)
+    har positivt snitt (minst QUAL_MIN_N affärer) – samma krav som den levande 'validerad'-stämpeln, men bara med historik fram till signalen."""
+    n = len(a["c"])
+    K = np.array(keep, dtype=int)
+    q = np.zeros(len(K), bool)
+    full = K[K + alt["hold"] < n - 1]
+    if len(full) < QUAL_MIN_N or not len(K):
+        return q
+    kx, px = playbook.exits(a, full, alt["stop_atr"], alt["target_atr"], alt["hold"])
+    ret = np.asarray(playbook.product_returns(a, playbook.lev_tables(a)[1], 1, full, kx, px, cfg), float)
+    xi = full + np.asarray(kx, int)
+    o = np.argsort(xi, kind="stable")
+    xs, cs = xi[o], np.cumsum(ret[o])
+    for j, e in enumerate(K):
+        m = int(np.searchsorted(xs, e, side="left"))        # affärer som avslutats före signalstapeln
+        q[j] = m >= QUAL_MIN_N and cs[m - 1] / m > 0
+    return q
+
+
+def trades(since_ts: int | None = None, until_ts: int | None = None, profile: str | None = None, selection: str = "expanding") -> list[dict]:
+    """Alla affärer som tillgångarnas strategier skulle ha utlöst i fönstret.
+    selection='expanding' (standard): tillgången kvalificerar sig först när dess *tidigare* affärer är lönsamma (ingen framtidsinformation).
+    selection='hindsight': bara tillgångar som är lönsamma över HELA historiken (så som 'validerad' ser ut idag) – ger ett för snällt resultat."""
     since = since_ts if since_ts is not None else window()["start_ts"]
     cfg = load_config()["paper"]
     t = strategies.table() or {}
     out = []
     for aid, pk in (t.get("per_asset") or {}).items():
-        if not pk.get("validated"):
+        hind = selection == "hindsight"
+        if hind and not pk.get("validated"):
             continue
         rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts", (aid,))
         rows, _ = consistent_suffix(rows, "1d")
@@ -84,7 +120,7 @@ def trades(since_ts: int | None = None, until_ts: int | None = None, profile: st
         a = strategies.arrays(rows)
         p = strategies._prep(a)
         n = len(a["c"])
-        for alt in strategies._alts(pk, profile):
+        for alt in (strategies._alts(pk, profile) if hind else _class_alts(pk.get("cls"), profile)):
             with np.errstate(all="ignore"):
                 sig = np.asarray(strategies.STRATS[alt["strategy"]]["fn"](a, p), bool)
             ok = sig.copy()
@@ -96,8 +132,9 @@ def trades(since_ts: int | None = None, until_ts: int | None = None, profile: st
                 if e - last >= strategies.GAP:
                     keep.append(e)
                     last = e
-            for e in keep:
-                if a["ts"][e] < since or (until_ts and a["ts"][e] > until_ts):
+            qual = np.ones(len(keep), bool) if hind else _qualified(a, keep, alt, cfg)
+            for e, qok in zip(keep, qual):
+                if not qok or a["ts"][e] < since or (until_ts and a["ts"][e] > until_ts):
                     continue
                 sim = _simulate(a, e, alt["stop_atr"], alt["target_atr"], alt["hold"], cfg)
                 if sim.get("state") == "ny":
@@ -135,7 +172,7 @@ KNOWN_ISSUES = [
 
 def report() -> dict:
     w = window()
-    ts = trades(w["start_ts"]) if w["started"] else []
+    ts = trades(w["start_ts"], selection="hindsight") if w["started"] else []   # live: bara tillgångar som är validerade just nu
     eco = (strategies.table() or {}).get("economics") or {}
     by_cls, by_strat = {}, {}
     for cls in sorted({x["cls"] for x in ts}):
@@ -170,13 +207,13 @@ def report() -> dict:
 _HCACHE: dict = {}
 
 
-def _trades_cached(days: int, profile: str | None = None) -> list:
+def _trades_cached(days: int, profile: str | None = None, selection: str = "expanding") -> list:
     profile = profile or strategies.profile_name()
-    key = (days, int(time.time() // 3600), profile)
+    key = (days, int(time.time() // 3600), profile, selection)
     if key not in _HCACHE:
         if len(_HCACHE) > 12:
             _HCACHE.clear()
-        _HCACHE[key] = trades(int(time.time()) - days * 86400, profile=profile)
+        _HCACHE[key] = trades(int(time.time()) - days * 86400, profile=profile, selection=selection)
     return _HCACHE[key]
 
 
@@ -285,8 +322,9 @@ def weekly_stats(closed: list[dict], first_ts, now: float | None = None, capital
     if not closed or not first_ts:
         return None
     now = now or time.time()
-    wk = lambda t: int(t // (7 * 86400))
-    w0, w1 = wk(first_ts), wk(now)
+    wk = lambda t: int((t + 3 * 86400) // (7 * 86400))      # måndag–söndag (epok 1970-01-01 var en torsdag)
+    w0, w1 = wk(first_ts), wk(now) - 1                       # den pågående veckan är inte klar och räknas inte
+    w1 = max(w1, w0)
     pnl = np.zeros(max(1, w1 - w0 + 1))
     n = np.zeros(len(pnl))
     for x in closed:
@@ -310,7 +348,7 @@ def by_year(closed: list[dict]) -> list[dict]:
     return [{**v, "year": y} for y, v in sorted(out.items())]
 
 
-def replay(since_ts: int, max_positions: int | None = None, profile: str | None = None, days: int = 1095, ranked: bool = True) -> dict:
+def replay(since_ts: int, max_positions: int | None = None, profile: str | None = None, days: int = 1095, ranked: bool = True, selection: str = "expanding", _cmp: bool = True) -> dict:
     """Köpkorten uppspelade sedan `since_ts`: samma strategier/profil, samma hävstångstak (risk.LEV_CAP), insats så att förlust vid stop ≈ din risk per affär,
     och samma platsregler som köpnotiserna (max samtidiga positioner och total öppen risk, först till kvarn i tid). Allt i kronor på ditt kapital."""
     from . import risk
@@ -319,7 +357,10 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     risk_kr = cap * rpct / 100
     maxp = max_positions or int(prof["max_positions"])
     max_risk = float(prof["max_open_risk"])
-    ts_all = [x for x in _trades_cached(days, profile) if x["signal_ts"] >= since_ts and x["state"] in ("stängd", "öppen")]
+    ts_all = [x for x in _trades_cached(days, profile, selection) if x["signal_ts"] >= since_ts and x["state"] in ("stängd", "öppen")]
+    cfgp = load_config()["paper"]
+    fee_pct, min_fee = float(cfgp.get("fee_pct", 0.069)), float(cfgp.get("min_fee", 1.0))
+    fee_of = lambda stake: max(stake * fee_pct / 100, min_fee)             # courtage per sida på köpbeloppet
     taken, skipped, live = [], {"platser": 0, "risk": 0, "exponering": 0}, []
     max_exp = float(prof.get("max_leveraged_exposure") or 0)
     if ranked:                                                          # samma dag: mest volatila först (samma prioritet som köpnotiserna)
@@ -339,7 +380,8 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
             skipped["exponering"] += 1
             continue
         live.append((x.get("exit_ts") or (x["signal_ts"] + max(1, int(x["hold"])) * 86400 * 1.5), risk_kr, stake * L))
-        taken.append({**x, "lev_used": L, "stake": stake, "pnl": stake * x["ret"][L]})
+        fee = 2 * fee_of(stake)                                                 # köp + sälj
+        taken.append({**x, "lev_used": L, "stake": stake, "fee": fee, "pnl": stake * x["ret"][L] - fee})
     closed = [x for x in taken if x["state"] == "stängd"]
     curve, cum, peak, mdd = [], 0.0, 0.0, 0.0
     for x in sorted(closed, key=lambda x: x["exit_ts"]):
@@ -353,7 +395,20 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     years = by_year(closed)
     first = min((x["signal_ts"] for x in taken), default=None)
     wstat = weekly_stats(closed, first, capital=cap)
-    return {"since_ts": since_ts, "first_ts": first, "years": years, "weekly": wstat, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
+    sens = None
+    if closed:                                                          # hur känsligt är resultatet för dyrare handel? (samma affärer, extra kostnad per affär)
+        tot = float(sum(x["pnl"] for x in closed))
+        scen = [("Courtage 0,25 % per sida", lambda x: 2 * max(x["stake"] * 0.0025, 1.0) - x["fee"]), ("Courtage minst 39 kr per sida", lambda x: 2 * max(x["stake"] * 0.0025, 39.0) - x["fee"]),
+                ("Extra spread 0,5 % per affär", lambda x: x["stake"] * 0.005), ("Extra spread 1 % per affär", lambda x: x["stake"] * 0.01)]
+        sens = [{"label": lab, "pnl": tot - float(sum(f(x) for x in closed))} for lab, f in scen]
+        sens.append({"label": "Brytpunkt: extra kostnad per affär som tar bort all vinst", "per_trade": tot / len(closed)})
+    hind = None
+    if _cmp and selection == "expanding":
+        try:
+            hind = replay(since_ts, max_positions, profile, days, ranked, "hindsight", _cmp=False)["kpi"]["pnl"]
+        except Exception:                                               # noqa: BLE001 – jämförelsen är bara en kontroll
+            hind = None
+    return {"since_ts": since_ts, "selection": selection, "hindsight_pnl": hind, "cost_sensitivity": sens, "fees_total": float(sum(x["fee"] for x in closed)), "first_ts": first, "years": years, "weekly": wstat, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
             "kpi": {"signals": len(ts_all), "taken": len(taken), "closed": len(closed), "open": len(open_), "pnl": float(sum(w) + sum(l)), "pnl_pct": float((sum(w) + sum(l)) / cap * 100) if cap else None,
                     "open_pnl": float(sum(x["pnl"] for x in open_)), "win": float(len(w) / len(closed)) if closed else None, "avg_win": float(np.mean(w)) if w else None, "avg_loss": float(np.mean(l)) if l else None,
                     "max_drawdown": float(mdd), "stops": sum(1 for x in closed if str(x["reason"]).startswith("stop")), "targets": sum(1 for x in closed if str(x["reason"]).startswith("mål")),
