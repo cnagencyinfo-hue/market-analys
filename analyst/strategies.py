@@ -31,7 +31,7 @@ IS_T_MIN = 2.0
 CLASS_STRATS = {
     "index": [("bb_studs", 2.0, 3.0, 10), ("manadsskifte", 2.0, 3.0, 3)],
     "aktier": [("bb_studs", 3.0, 6.0, 20)],
-    "råvaror": [],
+    "råvaror": [("djup_dipp", 1.0, 3.0, 3)],      # svag indikation (test t≈2,2 på andra halvan, valt av 4 strategier × 45 inställningar); 2× hävstångstak
 }
 STATIC = Path(__file__).resolve().parent / "static_data" / "strategies.json.gz"
 

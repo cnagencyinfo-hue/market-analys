@@ -119,7 +119,7 @@ def test_shipped_table_has_all_strategies_and_honest_selection_test(monkeypatch)
     t = strategies.table()
     assert t and t["assets"] >= 150 and set(t["strategies"]) == set(strategies.STRATS) and t["selection_test"]["n"] >= 150
     assert all(("validated" in v) for v in t["per_asset"].values())
-    # bara klassens strategi styr signaler; råvaror saknar bevisad strategi => aldrig köpsignal från strategier
-    assert not any(v["validated"] for v in t["per_asset"].values() if v["cls"] == "råvaror")
+    # bara klassens strategi styr signaler; råvaror har bara en svag indikation (djup dipp), aldrig annan strategi
+    assert {v["strategy"] for v in t["per_asset"].values() if v["cls"] == "råvaror" and v["validated"]} <= {"djup_dipp"}
     assert t["class_evidence"]["index"]["bb_studs"]["t"] > 3 and t["economics"]["index|bb_studs|5"]["n"] > 1000
     strategies._CACHE["v"] = None

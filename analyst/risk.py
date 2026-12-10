@@ -267,7 +267,7 @@ def pick_buys(cands: list[dict], mode: str = "real", now: float | None = None) -
 
 
 # ------------------------------------------------ volatilitetsstyrd storlek/hävstång
-LEV_CAP = {"index": 3, "aktier": 3, "råvaror": 2}      # Lärlabbet: tillväxten är negativ från ca x4; råvaror saknar bevisad strategi
+LEV_CAP = {"index": 3, "aktier": 3, "råvaror": 2}      # Lärlabbet: tillväxten är negativ från ca x4; råvaror har bara en svag indikation
 
 
 def vol_state(asset_id: str) -> dict | None:

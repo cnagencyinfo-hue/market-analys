@@ -129,7 +129,7 @@ KNOWN_ISSUES = [
     "Kursdata från Yahoo kan vara fördröjd/saknas för vissa marknader; dagsstapeln för 'idag' kan ändras före stängning.",
     "Hävstångsprodukter räknas som dagligen ombalanserade med uppskattade kostnader; verkliga certifikat har egen spread/finansiering.",
     "Affärer på samma dag korrelerar (marknaden rör sig tillsammans) – antalet affärer är inte antalet oberoende observationer.",
-    "Råvaror saknar bevisad strategi och ger inga signaler; inriktningen blir därför index/aktier.",
+    "Råvaror har bara en svag indikation (Djup dipp på fem dagar, t ≈ 2,2 på testhalvan, vald bland 4 strategier × 45 inställningar): få signaler och osäkert värde.",
 ]
 
 
@@ -289,7 +289,7 @@ def by_year(closed: list[dict]) -> list[dict]:
     return [{**v, "year": y} for y, v in sorted(out.items())]
 
 
-def replay(since_ts: int, max_positions: int | None = None, profile: str | None = None, days: int = 1095) -> dict:
+def replay(since_ts: int, max_positions: int | None = None, profile: str | None = None, days: int = 1095, ranked: bool = True) -> dict:
     """Köpkorten uppspelade sedan `since_ts`: samma strategier/profil, samma hävstångstak (risk.LEV_CAP), insats så att förlust vid stop ≈ din risk per affär,
     och samma platsregler som köpnotiserna (max samtidiga positioner och total öppen risk, först till kvarn i tid). Allt i kronor på ditt kapital."""
     from . import risk
@@ -300,6 +300,8 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     max_risk = float(prof["max_open_risk"])
     ts_all = [x for x in _trades_cached(days, profile) if x["signal_ts"] >= since_ts and x["state"] in ("stängd", "öppen")]
     taken, skipped, live = [], {"platser": 0, "risk": 0}, []
+    if ranked:                                                          # samma dag: mest volatila först (samma prioritet som köpnotiserna)
+        ts_all.sort(key=lambda x: (x["signal_ts"] // 86400, -x["atr_pct"]))
     for x in ts_all:
         live = [(e, r) for e, r in live if e > x["signal_ts"]]
         L = min(LEVS, key=lambda v: abs(v - min(risk.LEV_CAP.get(x["cls"], 2), int(prof["max_leverage"]))))

@@ -643,15 +643,16 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
 
 @app.get("/api/buy/queue")
 def buy_queue(ids: str):
-    """Vilka av köplägena får du köpa nu enligt dina riskregler (ackumulerat, bästa historik först)? Samma urval som köpnotiserna."""
+    """Vilka av köplägena får du köpa nu enligt dina riskregler (ackumulerat, mest volatila först)? Samma urval som köpnotiserna."""
     cands = []
     for aid in [x for x in ids.split(",") if x][:12]:
         try:
             p = asset_playbook(aid)
         except HTTPException:
             continue
-        pk = strategies.for_asset(aid) or {}
-        cands.append({"asset_id": aid, "stake": p["sizing"]["stake"], "lev": p["lev"], "loss_pct": p["stop_product_pct"], "risk_kr": p["sizing"]["risk_kr"], "prio": (pk.get("oos") or {}).get("mean") or 0.0})
+        sf = strategies.signal_for(aid) or {}
+        prio = sf["atr"] / sf["entry"] * 100 if sf.get("fires") else 0.0
+        cands.append({"asset_id": aid, "stake": p["sizing"]["stake"], "lev": p["lev"], "loss_pct": p["stop_product_pct"], "risk_kr": p["sizing"]["risk_kr"], "prio": prio})
     cands.sort(key=lambda c: -c["prio"])
     return [{"asset_id": c["asset_id"], "allowed": c["allowed"], "blocks": c["blocks"]} for c in risk.pick_buys(cands)]
 

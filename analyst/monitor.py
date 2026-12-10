@@ -128,7 +128,7 @@ def check_hot(md) -> int:
 
 def check_strategy_signals(md) -> int:
     """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, insats, stop och mål (dedupe per stapel).
-    Bara de lägen som klarar dina riskregler skickas, i prioritetsordning (bäst historik först) och med ackumulerad risk –
+    Bara de lägen som klarar dina riskregler skickas, i prioritetsordning (mest volatila först: ger bäst riskjusterat utfall i alla delar av historiken) och med ackumulerad risk –
     annars kunde 10 korrelerade aktier ge 10 köpnotiser samma dag."""
     from . import config, db, events_cal, forward, playbook, risk, strategies
     n = 0
@@ -151,7 +151,7 @@ def check_strategy_signals(md) -> int:
         z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cap_, rpct_)
         row = next(r for r in lp["rows"] if r["lev"] == z["lev"])
         cands.append({"asset_id": aid, "pk": pk, "sf": sf, "z": z, "row": row, "grp": grp, "stake": z["stake"], "lev": z["lev"],
-                      "loss_pct": row["loss_at_stop_pct"], "risk_kr": z["risk_kr"], "prio": (pk.get("oos") or {}).get("mean") or 0.0})
+                      "loss_pct": row["loss_at_stop_pct"], "risk_kr": z["risk_kr"], "prio": sf["atr"] / sf["entry"] * 100})
     cands.sort(key=lambda c: -c["prio"])
     sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")
     kr = lambda x: f"{x:,.0f}".replace(",", " ")
