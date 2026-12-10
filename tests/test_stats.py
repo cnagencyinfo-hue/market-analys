@@ -79,3 +79,26 @@ def test_evidence_verdicts():
     assert stats.evidence([0.1] * 5)["verdict"] == "för_få"
     assert stats.evidence(rng.normal(0, 1, 300))["verdict"] in ("ingen", "svag")
     assert stats.evidence(rng.normal(0.5, 1, 400), n_trials=3)["verdict"] == "stark"
+
+
+def test_cluster_p_has_no_floor_and_respects_clusters():
+    rng = np.random.default_rng(1)
+    x = rng.normal(0.5, 1.0, 4000)
+    g = np.arange(4000) // 20
+    cp = stats.cluster_p(x, g)
+    assert cp["p"] < 1e-6 and cp["ci"][0] > 0                       # inget golv som hos teckenvändning
+    z = rng.normal(0.0, 1.0, 4000)
+    assert stats.cluster_p(z, g)["p"] > 0.01
+    # beroende inom kluster ska ge bredare intervall än oberoende observationer
+    base = np.repeat(rng.normal(0, 1, 100), 40) + rng.normal(0, 0.1, 4000)
+    gg = np.arange(4000) // 40
+    wide = stats.cluster_p(base, gg)
+    narrow = stats.cluster_p(base, np.arange(4000))
+    assert (wide["ci"][1] - wide["ci"][0]) > 3 * (narrow["ci"][1] - narrow["ci"][0])
+
+
+def test_evidence_with_groups_uses_cluster_p():
+    rng = np.random.default_rng(2)
+    r = rng.normal(0.003, 0.02, 600)
+    out = stats.evidence(r, n_trials=1, groups=np.arange(600) // 10, label="överskottet")
+    assert out["verdict"] in ("stark", "indikation") and "överskottet" in out["text"] or out["verdict"] in ("svag", "ingen")

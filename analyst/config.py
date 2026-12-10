@@ -29,6 +29,19 @@ else:  # t.ex. Render utan monterad disk: starta ändå, men säg tydligt att da
                        "Montera en persistent disk (betald plan) och sätt ANALYST_DATA_DIR till dess sökväg.")
     print("VARNING:", STORAGE_WARNING, flush=True)
 DB_PATH = Path(os.environ.get("ANALYST_DB") or DATA_DIR / "command_center.db")
+if STORAGE_WARNING is None and os.environ.get("RENDER"):      # Render: skrivbar mapp betyder inte persistent – bara en monterad disk överlever omstart
+    def _mounted(p: Path) -> bool:
+        p = p.resolve()
+        while True:
+            if os.path.ismount(p) and str(p) != "/":
+                return True
+            if p.parent == p:
+                return False
+            p = p.parent
+    if not _mounted(DATA_DIR):
+        STORAGE_WARNING = (f"Lagringsmappen {DATA_DIR} ligger inte på en monterad disk – dina registrerade affärer försvinner vid omstart/ny version. "
+                           "Lägg till en persistent disk i Render och sätt ANALYST_DATA_DIR till dess sökväg, eller ladda ner säkerhetskopia (Händelser) efter varje affär.")
+        print("VARNING:", STORAGE_WARNING, flush=True)
 CONFIG_PATH = Path(os.environ.get("ANALYST_CONFIG", ROOT / "config.json"))
 HOST = "127.0.0.1"  # lokalt läge binder aldrig mot något annat. Publikt läge (Render) styrs av is_public() i main()
 FRIENDLY_HOST = "trading.localhost"  # Chrome/Firefox/Safari löser *.localhost till din egen dator – ingen domän behövs

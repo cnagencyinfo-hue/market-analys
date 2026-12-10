@@ -63,6 +63,31 @@ def t_stat(x) -> float | None:
     return float(x.mean() / (x.std(ddof=1) / math.sqrt(len(x))))
 
 
+def cluster_p(x, groups) -> dict | None:
+    """Ensidigt p-värde och 95 %-intervall för 'snittet är över noll' med klusterrobust standardfel (observationer i samma grupp, t.ex. månad,
+    är beroende av varandra). Normalapproximation: har inget golv som permutationstest (golv 1/(n_perm+1) hindrar Holm-korrigering över många tester)."""
+    x = np.asarray(x, float)
+    g = np.asarray(groups)
+    ok = np.isfinite(x)
+    x, g = x[ok], g[ok]
+    n = len(x)
+    if n < 5:
+        return None
+    m = float(x.mean())
+    u = x - m
+    cl = {}
+    for gi, ui in zip(g.tolist(), u.tolist()):
+        cl[gi] = cl.get(gi, 0.0) + ui
+    k = len(cl)
+    if k < 3:
+        return None
+    se = math.sqrt(sum(v * v for v in cl.values()) * k / (k - 1)) / n
+    if se <= 0:
+        return None
+    z = m / se
+    return {"mean": m, "se": se, "z": z, "p": float(1 - norm_cdf(z)), "ci": (m - 1.96 * se, m + 1.96 * se), "clusters": k}
+
+
 def perm_pvalue(x, n_perm: int = 20000, seed: int = 7) -> float | None:
     """Ensidigt p-värde för 'snittet är över noll' med teckenvändning: lite antaganden, tål skeva fördelningar.
     Litet p = osannolikt att ett så högt snitt uppstår om verklig förväntan är noll."""
@@ -251,7 +276,7 @@ def classify_serie(r) -> dict | None:
 
 
 # ----------------------------------------------------------------- bevisdom
-def evidence(r, n_trials: int = 1, block: int = 1) -> dict:
+def evidence(r, n_trials: int = 1, block: int = 1, groups=None, label: str = "snittet") -> dict:
     """Samlad dom för en lista affärsutfall. Svenska etiketter som UI kan visa rakt av."""
     r = _clean(r)
     N = len(r)
@@ -263,14 +288,18 @@ def evidence(r, n_trials: int = 1, block: int = 1) -> dict:
     k = int((r > 0).sum())
     out.update({"mean": float(r.mean()), "median": float(np.median(r)), "win": k / N, "win_ci": wilson(k, N), "t": t_stat(r),
                 "mean_ci": bootstrap_ci(r, block=block), "p": perm_pvalue(r), "dsr": deflated_sharpe(r, n_trials)})
+    if groups is not None and len(groups) == N:
+        cp = cluster_p(r, groups)
+        if cp:
+            out["p"], out["mean_ci"] = cp["p"], cp["ci"]
     p, lo = out["p"], (out["mean_ci"] or (None, None))[0]
     dsr = (out["dsr"] or {}).get("prob")
     if p is not None and p < 0.01 and lo is not None and lo > 0 and (dsr is None or dsr > 0.9):
         out["verdict"] = "stark"
-        out["text"] = "Starkt stöd: snittet är över noll även med osäkerhetsmarginal och efter justering för antal provade varianter."
+        out["text"] = f"Starkt stöd: {label} är över noll även med osäkerhetsmarginal och efter justering för antal provade varianter."
     elif p is not None and p < 0.05 and lo is not None and lo > 0:
         out["verdict"] = "indikation"
-        out["text"] = "Indikation: snittet är över noll, men håller inte säkert efter justering för att vi provat många varianter."
+        out["text"] = f"Indikation: {label} är över noll, men håller inte säkert efter justering för att vi provat många varianter."
     elif p is not None and p < 0.2:
         out["verdict"] = "svag"
         out["text"] = "Svag signal: kan lika gärna vara slump."

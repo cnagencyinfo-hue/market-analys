@@ -152,8 +152,30 @@ def now() -> int:
     return int(time.time())
 
 
+def _finite(o):
+    """NaN/Infinity är inte giltig JSON (webbläsarens JSON.parse kastar fel) – ersätts med null."""
+    if isinstance(o, float):
+        return o if o == o and o not in (float("inf"), float("-inf")) else None
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple, set)):
+        return [_finite(v) for v in o]
+    try:
+        import numpy as np
+        if isinstance(o, np.ndarray):
+            return _finite(o.tolist())
+        if isinstance(o, np.floating):
+            return _finite(float(o))
+    except Exception:  # noqa: BLE001
+        pass
+    return o
+
+
 def dumps(o) -> str:
-    return json.dumps(o, ensure_ascii=False, default=_default)
+    try:
+        return json.dumps(o, ensure_ascii=False, default=_default, allow_nan=False)
+    except ValueError:
+        return json.dumps(_finite(o), ensure_ascii=False, default=_default, allow_nan=False)
 
 
 def _default(o):
@@ -168,6 +190,8 @@ def _default(o):
             return bool(o)
         if isinstance(o, pd.Timestamp):
             return int(o.timestamp())
+        if isinstance(o, np.ndarray):
+            return _finite(o.tolist())
     except ImportError:
         pass
     raise TypeError(f"ej serialiserbar: {type(o)}")

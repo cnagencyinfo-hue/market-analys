@@ -593,6 +593,7 @@ function netMark(k, ok) {
   const b = $('#netBanner'); if (!b) return;
   const bad = netFail.scan >= 2 || netFail.ov >= 2;
   if (bad) { const t = Math.max(netFail.at.scan, netFail.at.ov); b.hidden = false; b.textContent = `Ingen kontakt med servern${t ? ' sedan ' + new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' }) : ''} – kurserna du ser kan vara gamla. Försöker igen automatiskt.`; }
+  else if (netFail.stale && netFail.stale.length) { b.hidden = false; b.textContent = `Bakgrundsjobb har stannat (${netFail.stale.join(', ')}) – larm och köpsignaler kan utebli. Servern bör startas om.`; }
   else if (!netFail.scan && !netFail.ov) b.hidden = true;
 }
 async function pollScanner() {
@@ -613,7 +614,7 @@ async function pollScanner() {
 }
 async function pollOverview() {
   if (document.hidden) return;
-  try { S.overview = await api('/api/overview'); if (!S.assetId) S.assetId = S.overview.assets[0]?.id; renderTicker(); renderAssets(); renderHead(); netMark('ov', true); } catch (e) { netMark('ov', false); }
+  try { S.overview = await api('/api/overview'); netFail.stale = S.overview.stale_jobs || []; if (!S.assetId) S.assetId = S.overview.assets[0]?.id; renderTicker(); renderAssets(); renderHead(); netMark('ov', true); } catch (e) { netMark('ov', false); }
 }
 
 /* detail tabs under chart */
@@ -779,14 +780,14 @@ async function renderEvidence() {
   if (!$('#fwdEv')) return;
   const d = r.day_level, pa = r.per_asset;
   const pct = (v, dd = 2) => v == null ? '–' : (v >= 0 ? '+' : '−') + fmt(Math.abs(v) * 100, dd) + ' %';
-  const rows = r.rows.map(x => `<tr><td>${esc(CLSN[x.cls] || x.cls)} · ${esc(x.name)}</td><td class="r">${x.n}</td><td class="r ${x.mean >= 0 ? 'up' : 'dn'}">${pct(x.mean)}<div class="mut small">${x.mean_ci ? pct(x.mean_ci[0]) + ' till ' + pct(x.mean_ci[1]) : ''}</div></td><td class="r">${fmt(x.win * 100, 0)} %</td><td class="r"><span class="badge ${x.holm ? 'ok' : ''}">${esc(x.verdict)}</span></td></tr>`).join('');
+  const rows = r.rows.map(x => `<tr><td>${esc(CLSN[x.cls] || x.cls)} · ${esc(x.name)}</td><td class="r">${x.n}</td><td class="r">${pct(x.mean)}<div class="mut small">slumpköp ${pct(x.control)}</div></td><td class="r ${x.excess >= 0 ? 'up' : 'dn'}"><b>${pct(x.excess)}</b><div class="mut small">${x.excess_ci ? pct(x.excess_ci[0]) + ' till ' + pct(x.excess_ci[1]) : ''}</div></td><td class="r"><span class="badge ${x.holm ? 'ok' : ''}">${esc(x.verdict)}</span></td></tr>`).join('');
   box.innerHTML = `<div class="card"><h3>Är det bevisat? (matematiken)</h3>
-    <div class="small mut">${r.n_trades} avslutade affärer på ${r.signal_days} olika signaldagar, utan hävstång och efter kostnader. Affärer samma dag räknas som en observation, eftersom marknader rör sig ihop.</div>
-    ${d ? `<div class="kpis"><div class="kpi"><div class="kl">Snitt per signaldag</div><div class="kv2 ${d.mean >= 0 ? 'up' : 'dn'}">${pct(d.mean)}</div><div class="ks">${d.mean_ci ? pct(d.mean_ci[0]) + ' till ' + pct(d.mean_ci[1]) + ' (95 %)' : ''}</div></div>
+    <div class="small mut">${r.n_trades} avslutade affärer på ${r.signal_days} olika signaldagar, utan hävstång och efter kostnader. Affärer samma dag räknas som en observation, eftersom marknader rör sig ihop. Det som mäts är hur mycket BÄTTRE strategin är än att köpa på måfå i samma tillgång, med samma stop/mål/tid och samma år – annars räknas bara marknadens uppgång som "bevis".</div>
+    ${d ? `<div class="kpis"><div class="kpi"><div class="kl">Överskott mot slumpköp per signaldag</div><div class="kv2 ${d.mean >= 0 ? 'up' : 'dn'}">${pct(d.mean)}</div><div class="ks">${d.mean_ci ? pct(d.mean_ci[0]) + ' till ' + pct(d.mean_ci[1]) + ' (95 %)' : ''}</div></div>
       <div class="kpi"><div class="kl">Dagar med plus</div><div class="kv2">${fmt(d.win * 10, 1)} av 10</div><div class="ks">${d.win_ci ? fmt(d.win_ci[0] * 10, 1) + ' till ' + fmt(d.win_ci[1] * 10, 1) : ''}</div></div>
-      <div class="kpi"><div class="kl">Chans för slump</div><div class="kv2">${d.p == null ? '–' : d.p < 0.001 ? 'under 0,1 %' : fmt(d.p * 100, 1) + ' %'}</div><div class="ks">${d.dsr ? 'Hållbart efter ca 1000 provade varianter: ' + fmt(d.dsr.prob * 100, 1) + ' %' : ''}</div></div></div>
+      <div class="kpi"><div class="kl">Chans att det bara är slump</div><div class="kv2">${d.p == null ? '–' : d.p < 0.001 ? 'under 0,1 %' : fmt(d.p * 100, 1) + ' %'}</div><div class="ks">Låg siffra = bättre. Räknat på överskottet, inte på snittet.</div></div></div>
       <div class="infobox">${esc(d.text)}</div>` : ''}
-    <table><tr><th>Grupp</th><th class="r">Affärer</th><th class="r">Snitt per affär</th><th class="r">Vinst</th><th class="r">Dom</th></tr>${rows}</table>
+    <table><tr><th>Grupp</th><th class="r">Affärer</th><th class="r">Snitt per affär</th><th class="r">Överskott mot slump</th><th class="r">Dom</th></tr>${rows}</table>
     <div class="warnbox">Per tillgång: ${pa.groups} kombinationer testade, ${pa.p05} ser bra ut, men ${fmt(pa.expected_by_chance, 0)} väntas av ren tur och ${pa.holm} klarar korrigering för många tester. Slutsats: tilliten ligger i grupperna ovan (klass + strategi), inte i enskilda aktiers egna "bästa strategi".</div>
     <div class="small mut">${esc(r.note)} Starkt stöd på historik är inte en garanti: marknaden kan ändras och vi har sett resultatet innan vi valde strategi.</div></div>`;
 }
@@ -801,7 +802,7 @@ async function renderEvents(el) {
       <div class="row"><button class="btn" id="ntGen">Skapa min kanal</button></div></div>`;
   const sub = nt.topic ? `<div class="small" style="margin-top:6px">I ntfy-appen: prenumerera på <code>${esc(nt.topic)}</code> (server ${esc(nt.server.replace('https://', ''))}). Håll namnet hemligt – den som känner till det kan läsa dina notiser.</div>` : '';
   const host = nt.public ? `<div class="warnbox"> <b>Så här får du notiser på riktigt (Render):</b><br>1) Gratis Render sover efter 15 min utan besök – då skickas inga notiser. Lägg en gratis pingtjänst (t.ex. UptimeRobot) som öppnar <code>${esc(location.origin)}/healthz</code> var 5:e minut.<br>2) Appen glömmer inställningar vid ny version. ${nt.env_topic ? 'Kanalnamnet ligger redan som NTFY_TOPIC i Render ✓' : (nt.topic ? `Lägg kanalnamnet <code>${esc(nt.topic)}</code> i Render → Environment som <b>NTFY_TOPIC</b>.` : 'Skapa kanalen och lägg den sedan i Render → Environment som <b>NTFY_TOPIC</b>.')}</div>` : '';
-  el.innerHTML = setup + sub + host + `<div class="row" style="margin:10px 0 8px"><button class="btn sec small" id="ack">Markera som lästa</button></div>` + (ev.length ? ev.map(e => `<div class="hint ${e.severity}"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}</span><br>${esc(e.message)}</div>`).join('') : '<div class="mut">Inga händelser ännu.</div>');
+  el.innerHTML = setup + sub + host + `<div class="row" style="margin:10px 0 8px"><button class="btn sec small" id="ack">Markera som lästa</button><a class="btn sec small" href="/api/export" download>Ladda ner säkerhetskopia (affärer, inställningar)</a></div>` + (ev.length ? ev.map(e => `<div class="hint ${e.severity}"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}</span><br>${esc(e.message)}</div>`).join('') : '<div class="mut">Inga händelser ännu.</div>');
   $('#ack').onclick = async () => { await api('/api/events/ack', { method: 'POST' }); pollOverview(); renderPage(); };
   const g = $('#ntGen'); if (g) g.onclick = async () => { if (on && !confirm('Byta kanalnamn? Du måste prenumerera på det nya i ntfy-appen.')) return; await api('/api/notify/generate', { method: 'POST' }); renderPage(); };
   const t = $('#ntTest'); if (t) t.onclick = async () => { try { await api('/api/notify/test', { method: 'POST' }); toast('Testnotis skickad – kolla mobilen.'); } catch (e) { toast(e.message); } };

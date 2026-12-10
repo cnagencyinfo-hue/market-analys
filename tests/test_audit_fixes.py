@@ -108,3 +108,64 @@ def test_real_trades_atomic_validated_and_deletable(tdb):
     assert positions._calc(pid)["open_qty"] == 10
     r = positions.delete_real_trade(md, t[0]["id"])
     assert r["position_removed"] and db.one("SELECT 1 x FROM positions WHERE id=?", (pid,)) is None
+
+
+def test_expanding_qualification_has_no_lookahead():
+    """En tillgång kvalificerar sig på dag e bara med affärer som avslutats före e: ändrar vi framtiden får historiken inte ändras."""
+    import numpy as np
+    from analyst import forward, strategies
+    from test_strategies import series
+    a = series(900, 5, jump=True)
+    cfg = {"spread_pct": 0.05, "slippage_pct": 0.03, "lev_spread_pct": 0.3, "financing_rate_pct": 4.0, "product_fee_pct": 0.5}
+    alt = {"strategy": "brytning20", "stop_atr": 1.5, "target_atr": 2.0, "hold": 10}
+    keep = list(range(300, 880, 6))
+    arr = strategies.arrays([{"ts": int(a["ts"][i]), "o": a["o"][i], "h": a["h"][i], "l": a["l"][i], "c": a["c"][i]} for i in range(len(a["c"]))])
+    q_full = forward._qualified(arr, keep, alt, cfg)
+    cut = 700
+    arr2 = strategies.arrays([{"ts": int(a["ts"][i]), "o": a["o"][i], "h": a["h"][i], "l": a["l"][i], "c": a["c"][i] * (0.5 if i > cut else 1.0)} for i in range(len(a["c"]))])
+    q_alt = forward._qualified(arr2, keep, alt, cfg)
+    ok = [j for j, e in enumerate(keep) if e <= cut - 1]
+    assert [bool(q_full[j]) for j in ok] == [bool(q_alt[j]) for j in ok]
+    assert q_full.dtype == bool and not q_full[:2].any()                      # för få tidigare affärer i början ⇒ inte kvalificerad
+
+
+def test_dumps_never_emits_invalid_json():
+    import json
+    import numpy as np
+    from analyst import db
+    for o in ({"a": float("nan")}, {"a": np.float64("nan"), "b": [float("inf"), np.float64(1.5)]}, {"x": {"y": (np.nan, 1)}}, np.array([1.0, np.nan])):
+        t = db.dumps(o)
+        assert "NaN" not in t and "Infinity" not in t
+        json.loads(t)                                                           # strikt parsning (null i stället för NaN)
+    assert json.loads(db.dumps({"a": 1.25}))["a"] == 1.25
+
+
+def test_stale_jobs_detected():
+    import time
+    from analyst import server
+    now = time.time()
+    server.JOB_EVERY.clear(); server.STATE["workers"].clear(); server.STATE["running"] = {}
+    server.JOB_EVERY.update({"monitor": 30, "forward": 3300})
+    server.STATE["workers"]["monitor"] = {"ok": True, "at": int(now - 60)}
+    server.STATE["workers"]["forward"] = {"ok": True, "at": int(now - 3600)}
+    assert server.stale_jobs(now) == []
+    server.STATE["workers"]["monitor"]["at"] = int(now - 3000)                       # 50 min utan körning
+    assert server.stale_jobs(now) == ["monitor"]
+    server.STATE["workers"]["monitor"]["at"] = int(now)
+    server.STATE["running"]["forward"] = now - 1500                                  # hänger i 25 min
+    assert server.stale_jobs(now) == ["forward"]
+    server.JOB_EVERY.clear(); server.STATE["workers"].clear(); server.STATE["running"] = {}
+
+
+def test_export_backup_contains_user_data_and_is_valid_json(tmp_path, monkeypatch):
+    from test_improvements import _client
+    from analyst import positions, db
+    from test_command_center import FakeMD
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        db.init() if hasattr(db, "init") else None
+        positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 5, "price": 100, "instrument_name": "BULL GULD X3"})
+        r = c.get("/api/export", cookies={"cc_token": server.token()}, headers={"X-Requested-With": "cc"})
+        assert r.status_code == 200, r.text[:200]
+        j = r.json()
+        assert j["tables"]["trades"] and "attachment" in r.headers["content-disposition"]

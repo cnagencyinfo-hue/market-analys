@@ -421,50 +421,95 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
 _ECACHE: dict = {}
 
 
+def _control_returns(aid: str, alt: dict, cfg: dict):
+    """Slumpköp-kontroll för samma tillgång och samma utgång: köp var 5:e dag (utan signal), x1, efter samma kostnader. Ger (tidsstämplar, avkastning)."""
+    rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts", (aid,))
+    rows, _ = consistent_suffix(rows, "1d")
+    if len(rows) < 300:
+        return None
+    a = strategies.arrays(rows)
+    n = len(a["c"])
+    E = np.arange(252, n - alt["hold"] - 1, strategies.GAP)
+    E = E[np.isfinite(a["atr"][E])]
+    if len(E) < 20:
+        return None
+    kx, px = playbook.exits(a, E, alt["stop_atr"], alt["target_atr"], alt["hold"])
+    ret = np.asarray(playbook.product_returns(a, playbook.lev_tables(a)[1], 1, E, kx, px, cfg), float)
+    return a["ts"][E].astype(np.int64), ret
+
+
 def evidence_report(days: int = 4000) -> dict:
     """Matematisk bevisprövning av systemets historiska affärer (underliggande avkastning, x1, efter kostnader).
-    - Per klass+strategi: snitt, 95 %-intervall, p-värde (teckenvändning), vinstandel med intervall; Holm-korrigering över ALLA grupper.
-    - Per tillgång+strategi visas bara hur många som klarar korrigering (urval per tillgång är mest brus).
-    - Dagsnivå: affärer samma dag medelvärdesbildas, eftersom de är korrelerade (annars överdrivs säkerheten).
+    Viktigt: ett test mot noll säger ingenting när marknaden driver uppåt (även slumpmässiga köp har snitt över noll i aktier).
+    Därför mäts ÖVERSKOTTET mot slumpköp: samma tillgång, samma utgång (stop/mål/tid), samma kalenderår, köp var 5:e dag utan signal.
+    - Per klass+strategi: snitt, överskott mot slump, 95 %-intervall och p-värde (klusterrobust per månad, inget golv), Holm över ALLA grupper.
+    - Per tillgång+strategi: bara hur många som klarar korrigering (urval per tillgång är mest brus).
+    - Dagsnivå: affärer samma dag medelvärdesbildas, eftersom de är korrelerade.
     Allt är in-sample (strategierna valdes på samma data) – visar styrkan i indikationen, inte en framtida vinst."""
     from . import stats
     key = (days, int(time.time() // 3600), strategies.profile_name())
     if key in _ECACHE:
         return _ECACHE[key]
+    cfg = load_config()["paper"]
     tr = [x for x in _trades_cached(days) if x["state"] == "stängd"]
+    # kontroll per (tillgång, strategi): årsmedel av slumpköp
+    ctrl: dict = {}
+    alts = {(c, a["strategy"]): a for c in strategies.CLASS_STRATS for a in _class_alts(c, None)}
+    for x in tr:
+        k = (x["asset_id"], x["strategy"])
+        if k in ctrl:
+            continue
+        al = alts.get((x["cls"], x["strategy"]))
+        cr = _control_returns(x["asset_id"], {**al, "stop_atr": x["stop_atr"], "target_atr": x["target_atr"], "hold": x["hold"]}, cfg) if al else None
+        if cr is None:
+            ctrl[k] = None
+            continue
+        yrs = (cr[0] // 31556952).astype(int)
+        ctrl[k] = ({int(y): float(cr[1][yrs == y].mean()) for y in np.unique(yrs) if (yrs == y).sum() >= 5}, float(cr[1].mean()))
     by_c: dict = {}
     by_a: dict = {}
     by_day: dict = {}
     for x in tr:
-        r = x["ret"][1]
-        by_c.setdefault((x["cls"], x["strategy"]), []).append(r)
-        by_a.setdefault((x["asset_id"], x["strategy"]), []).append(r)
-        by_day.setdefault(x["signal_ts"] // 86400, []).append(r)
+        c = ctrl.get((x["asset_id"], x["strategy"]))
+        if not c:
+            continue
+        yr = int(x["signal_ts"] // 31556952)
+        ex = x["ret"][1] - c[0].get(yr, c[1])
+        mon = int(x["signal_ts"] // (30 * 86400))
+        rec = (x["ret"][1], ex, mon, c[0].get(yr, c[1]))
+        by_c.setdefault((x["cls"], x["strategy"]), []).append(rec)
+        by_a.setdefault((x["asset_id"], x["strategy"]), []).append(rec)
+        by_day.setdefault(x["signal_ts"] // 86400, []).append(rec)
     rows = []
     for (cls, k), v in by_c.items():
         if len(v) < 15:
             continue
-        a = np.array(v)
-        ci = stats.bootstrap_ci(a, n_boot=1500, block=5)
-        win = int((a > 0).sum())
-        rows.append({"cls": cls, "strategy": k, "name": strategies.STRATS[k]["name"], "n": len(a), "mean": float(a.mean()), "mean_ci": ci, "win": win / len(a),
-                     "win_ci": stats.wilson(win, len(a)), "p": stats.perm_pvalue(a, n_perm=6000)})
-    per_asset_p = []
+        r = np.array([t[0] for t in v]); ex = np.array([t[1] for t in v]); mo = [t[2] for t in v]
+        cp = stats.cluster_p(ex, mo)
+        if not cp:
+            continue
+        win = int((r > 0).sum())
+        rows.append({"cls": cls, "strategy": k, "name": strategies.STRATS[k]["name"], "n": len(r), "mean": float(r.mean()), "mean_ci": stats.bootstrap_ci(r, n_boot=1500, block=5),
+                     "win": win / len(r), "win_ci": stats.wilson(win, len(r)), "control": float(np.mean([t[3] for t in v])), "excess": cp["mean"], "excess_ci": cp["ci"], "p": cp["p"]})
+    pa = []
     for k, v in by_a.items():
         if len(v) >= 15:
-            per_asset_p.append(stats.perm_pvalue(v, n_perm=2000))
-    pa = [p for p in per_asset_p if p is not None]
+            cp = stats.cluster_p([t[1] for t in v], [t[2] for t in v])
+            if cp:
+                pa.append(cp["p"])
     allp = [r["p"] for r in rows] + pa
     hh = stats.holm(allp) if allp else []
     for i, r in enumerate(rows):
         r["holm"] = bool(hh[i])
         r["verdict"] = "klarar korrigering" if r["holm"] else ("indikation" if (r["p"] or 1) < 0.05 else "inget bevisat")
     n_pa = len(pa)
-    dm = [float(np.mean(v)) for v in by_day.values()]
-    ev_day = stats.evidence(dm, n_trials=len(strategies.STRATS) * 45, block=5) if len(dm) >= 10 else None
-    out = {"rows": sorted(rows, key=lambda r: r["p"] if r["p"] is not None else 1), "n_trades": len(tr), "signal_days": len(by_day), "day_level": ev_day,
+    dm = [float(np.mean([t[1] for t in v])) for v in by_day.values()]
+    dg = [int(next(iter(v))[2]) for v in by_day.values()]
+    ev_day = stats.evidence(dm, n_trials=len(strategies.STRATS) * 45, block=5, groups=dg, label="överskottet mot slumpköp") if len(dm) >= 10 else None
+    n_tr = sum(len(v) for v in by_c.values())
+    out = {"rows": sorted(rows, key=lambda r: r["p"] if r["p"] is not None else 1), "n_trades": n_tr, "signal_days": len(by_day), "day_level": ev_day, "measure": "excess_vs_random",
            "per_asset": {"groups": n_pa, "p05": sum(1 for p in pa if p < 0.05), "expected_by_chance": round(n_pa * 0.05, 1), "holm": int(sum(hh[len(rows):])) if hh else 0},
-           "note": "In-sample: strategierna valdes på samma historik. Överlevnadsbias i aktier. Räkna med sämre framåt."}
+           "note": "Överskott = affärens avkastning minus snittet av slumpköp (samma tillgång, samma utgång, samma år). In-sample: strategierna valdes på samma historik. Överlevnadsbias i aktier. Räkna med sämre framåt."}
     if len(_ECACHE) > 6:
         _ECACHE.clear()
     _ECACHE[key] = out

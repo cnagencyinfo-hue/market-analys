@@ -258,10 +258,21 @@ def s_deep(a, p):
 
 
 def _cal(a):
+    """Kalenderfält på BÖRSENS dag. Yahoo stämplar dagsstaplar vid sessionens start: ASX/NZX hamnar på föregående UTC-dag (kl 21–23 UTC),
+    därför flyttas staplar stämplade efter 20:00 UTC fram till nästa dag. Månadsskifte = sista stapeln före en stapel i en annan månad
+    (klarar helgdagar); för den allra sista (levande) stapeln används nästa vardag."""
     if "_cal" not in a:
-        d = pd.to_datetime(a["ts"], unit="s")
-        nxt = d + pd.offsets.BDay(1)
-        a["_cal"] = {"dom": np.asarray(d.day), "wd": np.asarray(d.weekday), "month": np.asarray(d.month), "tom": np.asarray(nxt.month != d.month)}
+        ts = np.asarray(a["ts"], dtype=np.int64)
+        hr = (ts % 86400) // 3600
+        ts = np.where(hr >= 20, ts + 4 * 3600, ts)
+        d = pd.to_datetime(ts, unit="s")
+        nxt = np.asarray((d + pd.offsets.BDay(1)).month != d.month)
+        month = np.asarray(d.month)
+        gap_days = np.diff(ts) / 86400
+        tom = nxt.copy()
+        if len(ts) > 1:
+            tom[:-1] = (month[1:] != month[:-1]) & (gap_days <= 5)
+        a["_cal"] = {"dom": np.asarray(d.day), "wd": np.asarray(d.weekday), "month": month, "tom": tom}
     return a["_cal"]
 
 
@@ -449,7 +460,9 @@ def class_evidence(rows: list[dict], cfg: dict) -> dict:
         if e12 is not None and e12 < 0:
             status = "AV" if (t12 is not None and t12 < -2 and e24 is not None and e24 < 0) else "SVAG"
         # CUSUM (cu) visas som information men styr INTE status: larmen har inte förutsagt sämre månader (se RESEARCH.md §11)
-        out.setdefault(cls, {})[key] = {"health": {**rec, "cusum": cu, "status": status, "until": int(1960 + d.index.max() // 12), "until_month": int(d.index.max() % 12 + 1)},
+        sp, cp_ = pd.concat(v)["r"], pd.concat(bucket[(cls, key, "c")])["r"]
+        out.setdefault(cls, {})[key] = {"pooled": {"strategy": float(sp.mean()), "control": float(cp_.mean()), "excess": float(sp.mean() - cp_.mean()), "n": int(len(sp))},
+                                        "health": {**rec, "cusum": cu, "status": status, "until": int(1960 + d.index.max() // 12), "until_month": int(d.index.max() % 12 + 1)},
                                         "months": int(len(d)), "excess": float(d.mean()), "t": tt(d), "first_half": float(d.iloc[:h].mean()), "t1": tt(d.iloc[:h]),
                                         "second_half": float(d.iloc[h:].mean()), "t2": tt(d.iloc[h:]), "avg_trade": float(pd.concat(v)["r"].mean()),
                                         "from": int(1960 + d.index.min() // 12), "to": int(1960 + d.index.max() // 12)}
@@ -718,7 +731,9 @@ def evidence_text(pk: dict, key: str | None = None) -> str:
     own = pk.get("oos") or {}
     mine = f"På {pk.get('name', 'den här tillgången')} har den gett snitt {sv(own['mean'] * 100)} % per affär, vinst i {(own.get('win') or 0) * 100:.0f} % ({own.get('n', 0)} affärer). " if own.get("n") and own.get("mean") is not None else ""
     if ce and ce.get("t") is not None:
-        cl = f"För {cls} som helhet slog strategin slumpmässiga köp med {sv(ce['excess'] * 100)} % per affär (t = {ce['t']:.1f}, positivt i båda halvorna av {ce['from']}–{ce['to']}: {sv(ce['first_half'] * 100)} % / {sv(ce['second_half'] * 100)} %). "
+        pl = ce.get("pooled")
+        po = f" Räknat per affär (alla affärer lika mycket) är överskottet {sv(pl['excess'] * 100)} % ({pl['n']} affärer)." if pl else ""
+        cl = f"För {cls} som helhet låg strategin {sv(ce['excess'] * 100)} % per affär över slumpmässiga köp i månadsmedel (t = {ce['t']:.1f}; {ce['from']}–{ce['to']}: {sv(ce['first_half'] * 100)} % första halvan, {sv(ce['second_half'] * 100)} % andra).{po} Siffran är osäker och ska inte läsas som en prognos. "
     else:
         cl = ""
     warn = "Ärligt: valdes efter att vi sett resultatet bland 22 strategier (indikation, inte bevis)" + (", och aktieurvalet är dagens storbolag (överlevnadsbias)" if cls == "aktier" else "") + ". Följ upp med övningsaffärer."

@@ -53,15 +53,35 @@ def seed_assets() -> None:
 
 
 # ---------------------------------------------------------------- bakgrundsjobb
+JOB_EVERY: dict = {}
+
+
+def stale_jobs(now: float | None = None) -> list[str]:
+    """Jobb som inte körts på 5 × intervallet (minst 10 min) eller som hänger i mer än 20 min – t.ex. blockerad databas eller hängande nätverksanrop."""
+    now = now or time.time()
+    out = []
+    for name, every in JOB_EVERY.items():
+        w = STATE["workers"].get(name)
+        run = STATE.get("running", {}).get(name)
+        if run and now - run > 1200:
+            out.append(name)
+        elif w and now - w["at"] > max(600, 5 * every + 300):
+            out.append(name)
+    return out
+
+
 async def _loop(name, fn, every, start_delay=0):
+    JOB_EVERY[name] = every
     await asyncio.sleep(start_delay)
     while True:
         t = time.time()
+        STATE.setdefault("running", {})[name] = t
         try:
             res = await asyncio.to_thread(fn)
             STATE["workers"][name] = {"ok": True, "at": int(time.time()), "took": round(time.time() - t, 1), "result": res}
         except Exception as e:  # noqa: BLE001 - jobb får aldrig dö
             STATE["workers"][name] = {"ok": False, "at": int(time.time()), "error": f"{type(e).__name__}: {e}"}
+        STATE["running"].pop(name, None)
         await asyncio.sleep(every)
 
 
@@ -196,6 +216,8 @@ app.add_middleware(GZipMiddleware, minimum_size=800)
 async def guard(request: Request, call_next):
     path = request.url.path
     if path == "/healthz":                                   # Renders hälsokontroll: avslöjar ingenting
+        if time.time() - STATE["started"] > 1800 and "monitor" in stale_jobs():      # bevakningen hänger ⇒ be Render starta om (larmen är hela poängen)
+            return Response("monitor stalled", status_code=503, media_type="text/plain")
         return Response("ok", media_type="text/plain")
     host = (request.headers.get("host") or "").split(":")[0]
     if not _local_host(host):
@@ -264,7 +286,7 @@ def overview():
                       "proposal": prop})
     ev = db.one("SELECT COUNT(*) n FROM events WHERE ack=0 AND severity IN ('critical','high')")["n"]
     rs = research.latest()
-    return {"evidence": {"verdict": rs["verdict"], "text": rs["verdict_text"], "ts": rs["ts"]} if rs else None, "assets": items, "providers": HEALTH.snapshot(), "workers": STATE["workers"], "now": int(time.time()), "version": (os.environ.get("RENDER_GIT_COMMIT") or "lokal")[:7], "alerts_unack": ev, "storage_warning": config.STORAGE_WARNING,
+    return {"evidence": {"verdict": rs["verdict"], "text": rs["verdict_text"], "ts": rs["ts"]} if rs else None, "assets": items, "providers": HEALTH.snapshot(), "workers": STATE["workers"], "stale_jobs": stale_jobs(), "now": int(time.time()), "version": (os.environ.get("RENDER_GIT_COMMIT") or "lokal")[:7], "alerts_unack": ev, "storage_warning": config.STORAGE_WARNING,
             "ai_mode": "LLM" if config.env("ANTHROPIC_API_KEY") else "regelbaserad"}
 
 
@@ -584,10 +606,22 @@ def chat_hist(asset_id: str | None = None):
     return rows[::-1]
 
 
+@app.get("/api/export")
+def export_backup():
+    """Säkerhetskopia av ALLT du själv skapat (affärer, positioner, förslag, inställningar, journal). Marknadsdata ingår inte (hämtas om).
+    Gratis Render glömmer filer vid omstart – spara en kopia efter varje registrerad affär."""
+    tabs = ("positions", "trades", "instruments", "paper_account", "proposals", "plan_versions", "settings", "journal", "events")
+    out = {"app": "trading-command-center", "exported_at": int(time.time()), "storage_warning": config.STORAGE_WARNING, "tables": {}}
+    for t in tabs:
+        rows = db.q(f"SELECT * FROM {t}" + (" ORDER BY id DESC LIMIT 2000" if t == "events" else ""))
+        out["tables"][t] = rows
+    return J(out, headers={"Content-Disposition": f'attachment; filename="command-center-backup-{time.strftime("%Y%m%d-%H%M", time.gmtime())}.json"'})
+
+
 @app.get("/api/health")
 def health():
-    return {"providers": HEALTH.snapshot(), "workers": STATE["workers"], "uptime_s": int(time.time() - STATE["started"]),
-            "db": str(config.DB_PATH), "trading": "ingen orderläggning finns – bara analys, bevakning och manuell registrering"}
+    return {"providers": HEALTH.snapshot(), "workers": STATE["workers"], "stale_jobs": stale_jobs(), "uptime_s": int(time.time() - STATE["started"]),
+            "db": config.DB_PATH.name, "trading": "ingen orderläggning finns – bara analys, bevakning och manuell registrering"}
 
 
 # ----------------------------------------------------------- risk / storlek
