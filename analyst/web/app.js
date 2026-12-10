@@ -428,7 +428,7 @@ function renderTicker() {
   $('#providers').textContent = 'Källor ' + (parts.join(' · ') || '–'); $('#providers').className = 'pill ' + (bad ? 'bad' : 'ok');
   $('#providers').title = Object.entries(pv).map(([k, v]) => `${k}: ${v.err || 'ok'}`).join('\n');
   $('#aimode').textContent = 'AI: ' + o.ai_mode; $('#chatMode').textContent = o.ai_mode;
-  $('#bellCount').textContent = o.alerts_unack;
+  $('#bellCount').textContent = o.alerts_unack; const fv = $('#foot'); if (fv && o.version && !fv.dataset.v) { fv.dataset.v = 1; fv.insertAdjacentHTML('beforeend', ` · version ${esc(o.version)}`); }
   const st = $('#stor'); if (o.storage_warning) { st.style.display = ''; st.textContent = ' Data sparas inte permanent'; st.title = o.storage_warning; } else st.style.display = 'none';
   const ev = o.evidence, pe = $('#evid');
   if (!ev) { pe.textContent = 'Strategi: ej testad ⓘ'; pe.className = 'pill evidwarn'; pe.title = 'Systemets regler har inte testats mot slump än. Behandla förslagen som övningsmaterial. (Kör testet i avancerat läge → fliken Bevis.)'; }

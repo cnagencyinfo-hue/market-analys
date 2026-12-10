@@ -221,7 +221,7 @@ def overview():
                       "proposal": prop})
     ev = db.one("SELECT COUNT(*) n FROM events WHERE ack=0 AND severity IN ('critical','high')")["n"]
     rs = research.latest()
-    return {"evidence": {"verdict": rs["verdict"], "text": rs["verdict_text"], "ts": rs["ts"]} if rs else None, "assets": items, "providers": HEALTH.snapshot(), "workers": STATE["workers"], "now": int(time.time()), "alerts_unack": ev, "storage_warning": config.STORAGE_WARNING,
+    return {"evidence": {"verdict": rs["verdict"], "text": rs["verdict_text"], "ts": rs["ts"]} if rs else None, "assets": items, "providers": HEALTH.snapshot(), "workers": STATE["workers"], "now": int(time.time()), "version": (os.environ.get("RENDER_GIT_COMMIT") or "lokal")[:7], "alerts_unack": ev, "storage_warning": config.STORAGE_WARNING,
             "ai_mode": "LLM" if config.env("ANTHROPIC_API_KEY") else "regelbaserad"}
 
 
