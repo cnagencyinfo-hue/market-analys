@@ -309,7 +309,7 @@ class MarketData:
             elif tf not in ("1d", "1wk"):
                 partial = time.time() < rows[-1]["ts"] + TF[tf][2]
             elif fr["market_open"] is None:
-                partial = time.time() - rows[-1]["ts"] < 86400 and pd.Timestamp(rows[-1]["ts"], unit="s").date() >= pd.Timestamp.utcnow().date()
+                partial = time.time() - rows[-1]["ts"] < 86400 and pd.Timestamp(rows[-1]["ts"], unit="s").date() >= pd.Timestamp.now("UTC").date()
         return {"asset_id": asset_id, "tf": tf, "bars": rows, "partial_last": partial, "meta": meta, "freshness": fr}
 
     def quote(self, asset_id: str, force: bool = False, cache_only: bool = False) -> dict:

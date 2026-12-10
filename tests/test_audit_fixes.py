@@ -200,3 +200,16 @@ def test_bad_symbol_is_paused_without_blocking_provider(monkeypatch):
     assert calls["n"] == 1                                       # pausad efter första felet – inga fler anrop
     assert not m.HEALTH.blocked("yahoo")                         # och hela leverantören blockeras inte
     m.SYM_FAIL.clear()
+
+
+def test_query_params_reject_nan_and_zero(tmp_path, monkeypatch):
+    from test_improvements import _client
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        h = {"X-Requested-With": "cc"}
+        ck = {"cc_token": server.token()}
+        for url in ("/api/risk/gate?mode=paper&asset_id=gold&stake=nan", "/api/risk/gate?mode=paper&asset_id=gold&stake=0", "/api/asset/gold/playbook?stake=0",
+                    "/api/asset/gold/playbook?stake=inf", "/api/history?lev=0"):
+            r = c.get(url, cookies=ck, headers=h)
+            assert r.status_code == 422, (url, r.status_code)
+        assert c.post("/api/logout", cookies=ck, headers=h).status_code == 204

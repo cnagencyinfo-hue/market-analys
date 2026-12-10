@@ -14,7 +14,7 @@ import numpy as np
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -41,8 +41,9 @@ def token() -> str:
     p = config.DATA_DIR / ".token"
     if not p.exists():
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        p.write_text(secrets.token_urlsafe(32))
-        p.chmod(0o600)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)        # skapas som 0600 direkt (ingen tid då andra kan läsa den)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(32))
     return p.read_text().strip()
 
 
@@ -594,8 +595,17 @@ class ChatIn(BaseModel):
     asset_id: str | None = None
 
 
+CHAT_TIMES: list[float] = []
+
+
 @app.post("/api/chat")
 def chat_ep(c: ChatIn):
+    """Max 20 frågor per minut (ett anrop kan gå till en betald LLM-tjänst)."""
+    now_ = time.time()
+    CHAT_TIMES[:] = [t for t in CHAT_TIMES if now_ - t < 60]
+    if len(CHAT_TIMES) >= 20:
+        raise HTTPException(429, "För många frågor på kort tid – vänta en minut.")
+    CHAT_TIMES.append(now_)
     return chat.answer(md, c.question, c.asset_id)
 
 
@@ -609,6 +619,14 @@ def glossary():
 def chat_hist(asset_id: str | None = None):
     rows = db.q("SELECT ts,asset_id,role,content,refs,mode FROM chat ORDER BY id DESC LIMIT 60")
     return rows[::-1]
+
+
+@app.post("/api/logout")
+def logout():
+    """Rensar inloggningskakan i den här webbläsaren (token byts genom att ändra ANALYST_ACCESS_TOKEN i Render)."""
+    r = Response(status_code=204)
+    r.delete_cookie("cc_token", path="/")
+    return r
 
 
 @app.get("/api/export")
@@ -651,7 +669,7 @@ def set_capital(body: dict):
 
 
 @app.get("/api/risk/gate")
-def risk_gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, loss_pct: float | None = None):
+def risk_gate(mode: str, asset_id: str, stake: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False), lev: float = Query(1, ge=1, le=50, allow_inf_nan=False), loss_pct: float | None = Query(None, ge=0, le=100, allow_inf_nan=False)):
     return risk.gate(mode, asset_id, stake, lev, loss_pct)
 
 
@@ -670,7 +688,7 @@ STRATEGY_TEXT = {"Utbrott": "Köp när priset stänger över motståndet. Stop s
 
 
 @app.get("/api/asset/{aid}/playbook")
-def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: float | None = None):
+def asset_playbook(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: float = Query(5000, gt=0, le=1e9, allow_inf_nan=False), goal: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False)):
     """Konkret plan i produktens termer + vad liknande affärer historiskt gett (spelboken). Tillgångens egen strategi går före motorns plan."""
     a = md and engine.stored(md, aid)
     if not a or not a.get("ok"):
@@ -788,7 +806,7 @@ def api_intraday():
 
 
 @app.get("/api/montecarlo")
-def api_montecarlo(key: str = "aktier|bb_studs", lev: int = 3, frac: float = 0.2, n: int = 30):
+def api_montecarlo(key: str = "aktier|bb_studs", lev: int = Query(3, ge=1, le=50), frac: float = Query(0.2, gt=0, le=1, allow_inf_nan=False), n: int = Query(30, ge=1, le=500)):
     t = montecarlo.table()
     if not t:
         raise HTTPException(404, "Monte Carlo-underlaget är inte beräknat än")
@@ -819,7 +837,7 @@ def api_lab():
 
 
 @app.get("/api/history")
-def get_history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 5):
+def get_history(days: int = Query(365, ge=1, le=4000), lev: int = Query(5, ge=1, le=50), stake: float = Query(5000, gt=0, le=1e9, allow_inf_nan=False), max_open: int = Query(5, ge=1, le=50)):
     """Historik: uppspelade köplägen med vinster/förluster i kronor (in-sample, se note)."""
     return forward.history(days, lev, max(100.0, stake), max(1, min(int(max_open), 50)))
 
@@ -842,7 +860,7 @@ def get_playbook():
 
 
 @app.get("/api/asset/{aid}/leverage")
-def leverage(aid: str, max_loss: float | None = None, lev: float | None = None):
+def leverage(aid: str, max_loss: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False), lev: float | None = Query(None, ge=1, le=50, allow_inf_nan=False)):
     a = engine.enrich(engine.analyze_asset(md, aid))
     if not a.get("ok") or "leverage_plan" not in a:
         raise HTTPException(400, "ingen aktiv plan att räkna hävstång på")
