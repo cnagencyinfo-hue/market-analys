@@ -418,3 +418,21 @@ def test_real_trade_from_buy_card_carries_plan(tdb):
     assert v["strategy"] == "bb_studs" and v["plan"]["plan"]["t1"] == 110 and v["plan"]["plan"]["horizon_bars"] == 10
     with pytest.raises(ValueError):
         positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 1, "price": 1, "instrument_name": "Z", "plan": {"entry": 100, "stop": 105, "t1": 110}})
+
+
+def test_target_and_stop_push_events_for_real_positions(tdb):
+    from analyst import monitor
+    md = FakeMD(price=100.0)
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "BULL GOLD X3", "instrument_type": "daily_leveraged", "leverage": 3,
+                                 "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": int(time.time()) - 60})
+    monitor.check_positions(md)
+    assert not db.q("SELECT 1 FROM events WHERE kind IN ('target_hit','stop_hit')")
+    md.price = 111.0
+    monitor.check_positions(md)
+    ev = db.one("SELECT * FROM events WHERE kind='target_hit'")
+    assert ev and ev["severity"] == "high" and "MÅL NÅTT" in ev["message"] and "Sälj nu" in ev["message"]
+    md.price = 94.0
+    monitor.check_positions(md)
+    assert db.one("SELECT * FROM events WHERE kind='stop_hit'")["severity"] == "critical"
+    monitor.check_positions(md)
+    assert len(db.q("SELECT 1 FROM events WHERE kind='stop_hit'")) == 1          # en gång per affär

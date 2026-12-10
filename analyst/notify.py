@@ -85,7 +85,8 @@ def dispatch(transport=None, now: float | None = None) -> dict:
             continue                                         # väntar tills tysta timmar slutat (inom 6 h-fönstret)
         if sent_h + sent >= MAX_PER_HOUR:
             break
-        res = send(("KRITISK: " if e["severity"] == "critical" else "") + (e["kind"] or "händelse"), e["message"], e["severity"], transport)
+        title = {"buy_signal": "KÖP", "target_hit": "MÅL NÅTT", "stop_hit": "STOP NÅDD", "time_out": "TID UT"}.get(e["kind"]) or (e["kind"] or "händelse")
+        res = send(title, e["message"], e["severity"], transport)
         for r in res:
             db.x("INSERT INTO notify_log(ts,event_id,channel,ok,info) VALUES(?,?,?,?,?)", (int(now), e["id"], r["channel"], 1 if r["ok"] else 0, r.get("info")))
         if any(r["ok"] for r in res):

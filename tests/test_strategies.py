@@ -86,8 +86,8 @@ def test_live_signal_plan_and_push_with_product_name(tdb):
     assert sf["stop"] == pytest.approx(sf["entry"] - 1.5 * sf["atr"]) and sf["target"] == pytest.approx(sf["entry"] + 2.0 * sf["atr"])
     n = monitor.check_strategy_signals(None)
     ev = db.one("SELECT * FROM events WHERE kind='buy_signal'")
-    assert n == 1 and ev["severity"] == "high" and "KÖP NU" in ev["message"] and "BULL TESTGULD X" in ev["message"] and "Brytning över 20-dagarshögsta" in ev["message"]
-    assert "stop" in ev["message"] and "mål" in ev["message"] and " kr" not in ev["message"]          # instruktion men inga belopp
+    assert n == 1 and ev["severity"] == "high" and ev["message"].startswith("KÖP Testguld") and "Testguld" in ev["message"] and "Insats ca" in ev["message"]
+    assert "stop" in ev["message"] and "mål" in ev["message"] and "Ingång" in ev["message"] and " kr" in ev["message"]   # ingång, mål, stop, insats i kronor
     assert monitor.check_strategy_signals(None) == 0                                                     # ingen dubblett för samma stapel
     plan = strategies.plan_of(sf)
     assert plan["entries"][0]["price"] == sf["entry"] and plan["horizon_bars"] == 10

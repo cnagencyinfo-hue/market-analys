@@ -346,3 +346,9 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 .cd{display:flex;flex-direction:column;justify-content:space-between;min-height:46px;padding:4px 5px;border-radius:7px;background:rgba(255,255,255,.04);font-weight:400}
 .cd u{text-decoration:none;font-size:10px;opacity:.6}.cd span{font-size:10.5px;font-weight:600;text-align:right}
 .cd.cg{background:rgba(38,166,154,var(--a))}.cd.cr{background:rgba(239,83,80,var(--a))}
+
+.modal .grid2{grid-template-columns:1fr!important}
+.modal .fld.info{grid-column:1/-1}
+.regplan{display:flex;flex-direction:column;gap:6px;background:rgba(255,255,255,.05);border-radius:12px;padding:12px 14px}
+.regplan .rp-t{font-size:11px;text-transform:uppercase;letter-spacing:.05em;opacity:.65;margin-bottom:2px}
+.regplan>div:not(.rp-t){display:flex;justify-content:space-between;font-size:14px}.regplan span{opacity:.7}

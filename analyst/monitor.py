@@ -50,6 +50,15 @@ def check_positions(md) -> int:
             if db.event("position_hint", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: {h['text']}", SEV[h["sev"]], v["asset_id"],
                         v["proposal_id"], v["id"], dedupe=f"hint:{v['id']}:{key}:{_day()}"):
                 n += 1
+        if v["mode"] == "real" and v.get("levels") and v.get("underlying", {}).get("price"):
+            L, u, nm = v["levels"], v["underlying"]["price"], v["instrument"]["name"]
+            if u >= L["t1"]:
+                n += bool(db.event("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}. Sälj nu och ta ut vinsten.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
+            elif u <= L["stop"]:
+                n += bool(db.event("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}. Sälj nu.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}"))
+            hold = ((v.get("plan") or {}).get("plan") or {}).get("horizon_bars")
+            if hold and time.time() - v["opened_at"] > hold * 86400 * 7 / 5 + 86400:
+                n += bool(db.event("time_out", f"TID UT: {nm}. Planerad hålltid på {hold} dagar är slut. Sälj.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
         if v["mode"] == "real" and v.get("price", {}).get("status") in ("SAKNAS", "GAMMAL"):
             db.event("price_missing", f"Verklig position #{v['id']} {v['instrument']['name']}: produktkurs {v['price']['status'].lower()} – ingen avkastning kan visas",
                      "medium", v["asset_id"], None, v["id"], dedupe=f"pm:{v['id']}:{_day()}")
@@ -119,7 +128,7 @@ def check_hot(md) -> int:
 
 def check_strategy_signals(md) -> int:
     """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, stop och mål (dedupe per stapel). Inga belopp."""
-    from . import db, events_cal, risk, strategies
+    from . import config, db, events_cal, playbook, risk, strategies
     n = 0
     t = strategies.table()
     if not t:
@@ -135,11 +144,16 @@ def check_strategy_signals(md) -> int:
         if not (sf and sf.get("fires")):
             continue
         lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
-        L = lp["recommended"] if lp["recommended"] > 1 else 1
+        grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
+        cr = config.load_config()["risk"]
+        z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cr["capital"], cr["risk_pct"])
+        L = z["lev"]
         row = next(r for r in lp["rows"] if r["lev"] == L)
-        prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (ingen hävstång)"
-        msg = (f" KÖP NU: {pk['name']} – strategi: {sf['name']}. Produkt: {prod}. Köp runt {sv(sf['entry'])}, stop {sv(sf['stop'])} (−{row['loss_at_stop_pct']:.0f} % i produkten), "
-               f"mål {sv(sf['target'])} (+{row['gain_t1_pct']:.0f} %), håll max {sf['hold']} dagar. Ej bevisad fördel – risk inte mer än du har råd att förlora.")
+        prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (utan hävstång)"
+        gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
+        kr = lambda x: f"{x:,.0f}".replace(",", " ")
+        msg = (f"KÖP {pk['name']}. Produkt: {prod}. Insats ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
+               f"stop {sv(sf['stop'])} (−{kr(loss)} kr). Håll högst {sf['hold']} dagar. Registrera köpet i appen när du handlat.")
         if db.event("buy_signal", msg, "high", asset_id=aid, dedupe=f"strat:{aid}:{sf['bar_ts']}"):
             n += 1
     return n

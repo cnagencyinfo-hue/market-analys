@@ -330,7 +330,13 @@ async function chartBuy() {
 $('#chBuy').onclick = chartBuy;
 function boughtModal(i, p) {
   const z = p.sizing, name = localStorage.getItem('cc.prod.' + i.id) || `BULL ${i.name.split(' ')[0].toUpperCase()} X${p.lev}`;
-  modal(' Registrera köpet du gjorde hos Avanza', [
+  const gain = z.stake * p.t1_product_pct / 100, loss = z.stake * p.stop_product_pct / 100;
+  const info = `<div class="regplan"><div class="rp-t">Planen att lägga in</div>
+    <div><span>Köp</span><b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b></div><div><span>Insats</span><b>${fmt(z.stake, 0)} kr</b></div>
+    <div><span>Ingång</span><b>${fmt(p.entry)}</b></div><div><span>Mål</span><b class="up">${fmt(p.t1)} (+${fmt(gain, 0)} kr)</b></div>
+    <div><span>Stop</span><b class="dn">${fmt(p.stop)} (−${fmt(loss, 0)} kr)</b></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div></div>`;
+  modal('Registrera köp', [
+    { type: 'info', html: info },
     { name: 'iname', label: 'Produkt exakt som på Avanza (t.ex. BULL COSTCO X12 VT2)', value: name }, { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any', hint: `Förslag: insats ca ${fmt(z.stake, 0)} kr` },
     { name: 'price', label: 'Pris per styck (SEK)', type: 'number', step: 'any' }, { name: 'fees', label: 'Courtage (SEK)', type: 'number', step: 'any', value: 0 }],
   async v => {
@@ -772,7 +778,7 @@ async function renderJournal(el) {
 /* ------------------------------------------------------------- modals */
 function modal(title, fields, onOk, okText = 'Spara') {
   const root = $('#modalRoot');
-  const html = fields.map(f => `<div class="fld" data-f="${f.name}" ${f.showIf ? 'data-showif="' + esc(JSON.stringify(f.showIf)) + '"' : ''}><label>${esc(f.label)}</label>${f.type === 'select' ? `<select name="${f.name}">${f.options.map(o => `<option value="${esc(o[0])}" ${String(o[0]) === String(f.value) ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.step ? 'step="' + f.step + '"' : ''}>`}${f.hint ? `<div class="hint2">${esc(f.hint)}</div>` : ''}</div>`).join('');
+  const html = fields.map(f => f.type === 'info' ? `<div class="fld info">${f.html}</div>` : `<div class="fld" data-f="${f.name}" ${f.showIf ? 'data-showif="' + esc(JSON.stringify(f.showIf)) + '"' : ''}><label>${esc(f.label)}</label>${f.type === 'select' ? `<select name="${f.name}">${f.options.map(o => `<option value="${esc(o[0])}" ${String(o[0]) === String(f.value) ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.step ? 'step="' + f.step + '"' : ''}>`}${f.hint ? `<div class="hint2">${esc(f.hint)}</div>` : ''}</div>`).join('');
   root.innerHTML = `<div class="back"><form class="modal"><h2>${esc(title)}</h2><div class="grid2">${html}</div><div id="mErr"></div><div class="mfoot"><button type="button" class="btn sec" id="mCancel">Avbryt</button><button class="btn">${okText}</button></div></form></div>`;
   const form = $('.modal', root);
   const vals = () => Object.fromEntries([...new FormData(form).entries()]);
