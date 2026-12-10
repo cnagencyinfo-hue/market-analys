@@ -119,6 +119,7 @@ def job_forward():
     forward.history()                                   # värm Historik-sidans standardvy
     forward.profile_compare()
     forward.replay(int(time.time()) - 90 * 86400)
+    forward.replay(0, days=4000)
     return True
 
 
@@ -674,8 +675,11 @@ def set_profile(body: dict):
 def forward_replay(since: str = "start"):
     """Alla köplägen sedan teststart (eller N dagar bakåt) uppspelade i kronor på ditt kapital."""
     w = forward.window()
-    ts = w["start_ts"] if since == "start" else int(time.time()) - int(max(7, min(int(since), 1100))) * 86400
-    out = forward.replay(ts)
+    if since == "all":
+        ts, days = 0, 4000
+    else:
+        ts, days = (w["start_ts"] if since == "start" else int(time.time()) - int(max(7, min(int(since), 1100))) * 86400), 1095
+    out = forward.replay(ts, days=days)
     out["before_start"] = ts < w["start_ts"]
     out["start"] = w["start"]
     return out

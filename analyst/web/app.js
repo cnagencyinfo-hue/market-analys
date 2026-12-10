@@ -711,7 +711,7 @@ async function renderReplay() {
   box.innerHTML = '<div class="skel"></div>';
   let r; try { r = await api('/api/forward/replay?since=' + S.fwdSince); } catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
   if (!$('#fwdRep')) return;
-  const k = r.kpi, opts = [['start', 'Sedan teststart'], ['90', '3 mån bakåt'], ['180', '6 mån bakåt'], ['365', '1 år bakåt']];
+  const k = r.kpi, opts = [['start', 'Sedan teststart'], ['90', '3 mån bakåt'], ['180', '6 mån bakåt'], ['365', '1 år bakåt'], ['all', 'Allt (2018→)']];
   const kp = (lab, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="kl">${lab}</div><div class="kv2">${val}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
   const rows = r.trades.map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">BULL X${x.lev} · ${esc(x.strategy_name)}</div></td><td class="r">${fmt(x.stake, 0)}</td>
     <td>${REASON(x.reason)}${x.state === 'öppen' ? '' : ' · ' + x.bars + ' d'}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b></td></tr>`).join('');
@@ -722,6 +722,7 @@ async function renderReplay() {
     <div class="kpis">${kp('Resultat', kr(k.pnl), k.pnl >= 0 ? 'up' : 'dn', r.kpi.pnl_pct == null ? '' : (k.pnl_pct >= 0 ? '+' : '−') + fmt(Math.abs(k.pnl_pct), 1) + ' % av kapitalet')}${kp('Avslutade', k.closed, '', `${k.open} öppna`)}${kp('Vinst i', k.win == null ? '–' : fmt(k.win * 10, 0) + ' av 10')}${kp('Mål / stop / tid', `${k.targets} / ${k.stops} / ${k.timeouts}`)}${kp('Största nedgång', kr(k.max_drawdown), 'dn')}${kp('Öppet nu', kr(k.open_pnl), k.open_pnl >= 0 ? 'up' : 'dn')}</div>
     <div class="small mut">${k.signals} köpsignaler, ${k.taken} fick plats. ${r.skipped.platser} hoppades över för att alla ${r.max_positions} platser var upptagna, ${r.skipped.risk} för total risk. Med dina regler och långa hållningstider blir det få affärer: platserna är flaskhalsen.</div>
     ${equitySvg(r.curve)}
+    ${r.years && r.years.length > 1 ? `<div class="yrs">${r.years.map(y => `<span class="${y.pnl >= 0 ? 'up' : 'dn'}">${y.year}: ${kr(y.pnl)}</span>`).join('')}</div><div class="small mut">Resultatet varierar kraftigt mellan åren. Titta på hela perioden, inte på de senaste månaderna.</div>` : ''}
     ${rows ? `<table><tr><th>Signal</th><th>Marknad</th><th class="r">Insats</th><th>Utfall</th><th class="r">Resultat</th></tr>${rows}</table>` : '<div class="mut small" style="padding:10px">Inga köpsignaler i perioden än.</div>'}</div>`;
   box.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { S.fwdSince = b.dataset.fs; localStorage.setItem('cc.fwd.since', S.fwdSince); renderReplay(); });
 }

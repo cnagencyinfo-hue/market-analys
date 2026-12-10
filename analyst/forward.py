@@ -280,7 +280,16 @@ def profile_compare(days: int = 1095) -> dict:
     return {"current": strategies.profile_name(), "profiles": out}
 
 
-def replay(since_ts: int, max_positions: int | None = None, profile: str | None = None) -> dict:
+def by_year(closed: list[dict]) -> list[dict]:
+    out: dict = {}
+    for x in closed:
+        d = out.setdefault(datetime.fromtimestamp(int(x["exit_ts"]), timezone.utc).year, {"year": 0, "n": 0, "pnl": 0.0})
+        d["n"] += 1
+        d["pnl"] += x["pnl"]
+    return [{**v, "year": y} for y, v in sorted(out.items())]
+
+
+def replay(since_ts: int, max_positions: int | None = None, profile: str | None = None, days: int = 1095) -> dict:
     """Köpkorten uppspelade sedan `since_ts`: samma strategier/profil, samma hävstångstak (risk.LEV_CAP), insats så att förlust vid stop ≈ din risk per affär,
     och samma platsregler som köpnotiserna (max samtidiga positioner och total öppen risk, först till kvarn i tid). Allt i kronor på ditt kapital."""
     from . import risk
@@ -289,7 +298,7 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     risk_kr = cap * rpct / 100
     maxp = max_positions or int(prof["max_positions"])
     max_risk = float(prof["max_open_risk"])
-    ts_all = [x for x in _trades_cached(1095, profile) if x["signal_ts"] >= since_ts and x["state"] in ("stängd", "öppen")]
+    ts_all = [x for x in _trades_cached(days, profile) if x["signal_ts"] >= since_ts and x["state"] in ("stängd", "öppen")]
     taken, skipped, live = [], {"platser": 0, "risk": 0}, []
     for x in ts_all:
         live = [(e, r) for e, r in live if e > x["signal_ts"]]
@@ -314,7 +323,8 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     w = [x["pnl"] for x in closed if x["pnl"] > 0]
     l = [x["pnl"] for x in closed if x["pnl"] <= 0]
     open_ = [x for x in taken if x["state"] == "öppen"]
-    return {"since_ts": since_ts, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
+    years = by_year(closed)
+    return {"since_ts": since_ts, "years": years, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
             "kpi": {"signals": len(ts_all), "taken": len(taken), "closed": len(closed), "open": len(open_), "pnl": float(sum(w) + sum(l)), "pnl_pct": float((sum(w) + sum(l)) / cap * 100) if cap else None,
                     "open_pnl": float(sum(x["pnl"] for x in open_)), "win": float(len(w) / len(closed)) if closed else None, "avg_win": float(np.mean(w)) if w else None, "avg_loss": float(np.mean(l)) if l else None,
                     "max_drawdown": float(mdd), "stops": sum(1 for x in closed if str(x["reason"]).startswith("stop")), "targets": sum(1 for x in closed if str(x["reason"]).startswith("mål")),
