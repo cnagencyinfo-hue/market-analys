@@ -170,18 +170,23 @@ def report() -> dict:
 _HCACHE: dict = {}
 
 
+def _trades_cached(days: int) -> list:
+    key = (days, int(time.time() // 3600))
+    if key not in _HCACHE:
+        if len(_HCACHE) > 3:
+            _HCACHE.clear()
+        _HCACHE[key] = trades(int(time.time()) - days * 86400)
+    return _HCACHE[key]
+
+
 def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 5) -> dict:
     """Uppspelad historik: alla köplägen de senaste `days` dagarna med vinster/förluster i kronor.
     Du kan inte ta 47 affärer samtidigt – därför tas högst `max_open` öppna åt gången (först till kvarn). OBS: strategierna valdes på den här datan
     (in-sample) – detta visar hur systemet beter sig, inte vad som kommer hända."""
     lev = min(LEVS, key=lambda x: abs(x - lev))
     days = int(max(7, min(days, 3650)))
-    key = (days, int(time.time() // 3600))
-    if key not in _HCACHE:
-        _HCACHE.clear()
-        now = int(time.time())
-        _HCACHE[key] = trades(now - days * 86400)
-    allt = [x for x in _HCACHE[key] if x["state"] in ("stängd", "öppen")]
+    allt0 = _trades_cached(days)
+    allt = [x for x in allt0 if x["state"] in ("stängd", "öppen")]
     taken, skipped, openx = [], 0, []
     for x in allt:                                                       # kapitalbegränsning: högst max_open samtidiga
         openx = [e for e in openx if e > x["signal_ts"]]
@@ -226,3 +231,12 @@ def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 
             "by_class": grp(lambda x: x["cls"]), "by_strategy": grp(lambda x: x["strategy_name"]),
             "trades": [{"name": x["name"], "cls": x["cls"], "strategy_name": x["strategy_name"], "signal_ts": x["signal_ts"], "exit_ts": x.get("exit_ts"), "state": x["state"], "reason": x["reason"],
                         "bars": x["bars"], "entry": x["entry"], "exit_px": x.get("exit_px"), "pnl": pnl(x), "ret": x["ret"][lev]} for x in taken[::-1][:300]]}
+
+
+def time_to_target(cls: str, strategy_name: str, days: int = 1095) -> dict | None:
+    """Hur många handelsdagar det brukat ta att nå målet (bara affärer som nådde målet) för just den här klassen/strategin."""
+    closed = [x for x in _trades_cached(days) if x["state"] == "stängd" and x["cls"] == cls and x["strategy_name"] == strategy_name]
+    hits = sorted(x["bars"] for x in closed if str(x["reason"]).startswith("mål") and x.get("bars"))
+    if len(hits) < 5:
+        return None
+    return {"median": float(np.median(hits)), "p75": float(np.quantile(hits, 0.75)), "n": len(hits), "of": len(closed), "hit_share": len(hits) / max(1, len(closed))}

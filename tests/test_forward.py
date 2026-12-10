@@ -118,3 +118,13 @@ def test_history_pnl_cap_and_drawdown(monkeypatch):
     assert sum(m["n"] for m in h["months"]) == 3
     forward._HCACHE.clear()
     assert forward.history(365, 5, 1000, 5)["kpi"]["trades"] == 4
+
+
+def test_time_to_target_uses_only_target_hits(monkeypatch):
+    from analyst import forward
+    mk = lambda reason, bars: {"state": "stängd", "cls": "aktier", "strategy_name": "S", "reason": reason, "bars": bars}
+    fake = [mk("mål", b) for b in (4, 6, 8, 10, 12)] + [mk("stop", 2)] * 5 + [mk("tid", 20)] * 10
+    monkeypatch.setattr(forward, "_trades_cached", lambda days: fake)
+    t = forward.time_to_target("aktier", "S")
+    assert t["median"] == 8 and t["n"] == 5 and t["of"] == 20 and abs(t["hit_share"] - 0.25) < 1e-9
+    assert forward.time_to_target("index", "S") is None

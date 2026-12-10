@@ -58,7 +58,7 @@ def check_positions(md) -> int:
                 n += bool(db.event("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}. Sälj nu.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}"))
             hold = ((v.get("plan") or {}).get("plan") or {}).get("horizon_bars")
             if hold and time.time() - v["opened_at"] > hold * 86400 * 7 / 5 + 86400:
-                n += bool(db.event("time_out", f"TID UT: {nm}. Planerad hålltid på {hold} dagar är slut. Sälj.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
+                n += bool(db.event("time_out", f"TID UT: {nm}. Målet nåddes inte inom {hold} dagar. Sälj oavsett resultat.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
         if v["mode"] == "real" and v.get("price", {}).get("status") in ("SAKNAS", "GAMMAL"):
             db.event("price_missing", f"Verklig position #{v['id']} {v['instrument']['name']}: produktkurs {v['price']['status'].lower()} – ingen avkastning kan visas",
                      "medium", v["asset_id"], None, v["id"], dedupe=f"pm:{v['id']}:{_day()}")
@@ -152,8 +152,11 @@ def check_strategy_signals(md) -> int:
         prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (utan hävstång)"
         gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
         kr = lambda x: f"{x:,.0f}".replace(",", " ")
+        from . import forward
+        tm = forward.time_to_target(playbook.asset_class(grp), sf["name"])
+        tt = f"Förväntad tid till mål ca {tm['median']:.0f} dagar (nås i ca {tm['hit_share'] * 100:.0f} % av fallen). " if tm else ""
         msg = (f"KÖP {pk['name']}. Produkt: {prod}. Insats ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
-               f"stop {sv(sf['stop'])} (−{kr(loss)} kr). Håll högst {sf['hold']} dagar. Registrera köpet i appen när du handlat.")
+               f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Ge upp efter {sf['hold']} dagar oavsett resultat. Registrera köpet i appen när du handlat.")
         if db.event("buy_signal", msg, "high", asset_id=aid, dedupe=f"strat:{aid}:{sf['bar_ts']}"):
             n += 1
     return n

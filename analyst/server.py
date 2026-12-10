@@ -616,6 +616,7 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
            "loss_kr": stake * row["loss_at_stop_pct"] / 100, "gain_kr": stake * row["gain_t1_pct"] / 100,
            "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "regime": (sf or {}).get("regime"), "strategy_blocked": (sf or {}).get("blocked"), "strategy_health": ((sf or {}).get("health") if sfire else None), "strategy_evidence": strategies.evidence_text(pk, sf["strategy"]) if (pk and sfire) else None,
            "expectation": strategies.expectation(cls, sf["strategy"], L) if sfire else None,
+           "timing": forward.time_to_target(cls, strat_name),
            "history": plan_stat, "cls": cls, "regime": regime, "playbook_available": bool(pbk)}
     if goal and goal > 0:
         need_prod = goal / stake * 100                              # % som krävs i produkten

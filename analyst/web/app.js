@@ -273,7 +273,7 @@ async function detailPlan(a, el) {
   el.innerHTML = `<div class="dsum"><div class="d-top"><b>BULL ${esc(nm.split(' ')[0].toUpperCase())} X${p.lev}</b><span class="mut">${esc(p.strategy)}</span></div>
     <div class="tc-row"><span class="lbl">Hävstång</span>${p.levs.filter(r => [1, 2, 3, 5, 10].includes(r.lev)).map(r => `<button class="levbtn ${r.lev === p.lev ? 'on' : ''} ${r.ok ? '' : 'off'}" data-l="${r.lev}">x${r.lev}</button>`).join('')}
       <span class="lbl" style="margin-left:14px">Insats</span>${[1000, 2500, 5000, 10000].map(v => `<button class="levbtn ${v === stake ? 'on' : ''}" data-st="${v}">${fmt(v, 0)}</button>`).join('')}${S.stake3 ? '' : `<span class="mut small">förslag ${fmt(z.stake, 0)} kr</span>`}</div>
-    <div class="d-plan"><div><span>Förlust vid stop</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Vinst vid mål</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div>${p.expectation ? `<div><span>Snitt per affär</span><b class="${p.expectation.mean >= 0 ? 'up' : 'dn'}">${p.expectation.mean >= 0 ? '+' : ''}${fmt(p.expectation.mean * 100, 1)} %</b><em>${p.expectation.n} affärer</em></div>` : ''}</div>
+    <div class="d-plan"><div><span>Förlust vid stop</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Vinst vid mål</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div>${p.expectation ? `<div><span>Snitt per affär</span><b class="${p.expectation.mean >= 0 ? 'up' : 'dn'}">${p.expectation.mean >= 0 ? '+' : ''}${fmt(p.expectation.mean * 100, 1)} %</b><em>${p.expectation.n} affärer</em></div>` : ''}</div>
     ${dayMoves(id)}
     ${!p.ok_rules ? `<div class="blk">x${p.lev} bryter mot dina riskregler: ${esc((p.reasons || []).join('; '))}</div>` : ''}</div>`;
   el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { S.lev[id] = Number(b.dataset.l); detailPlan(a, el); });
@@ -302,13 +302,15 @@ async function renderBuyBlock() {
     return `<div class="buycard"><div class="bc-top"><span class="bc-tag">KÖP NU</span><b>${esc(i.name)}</b><span class="mut small">${esc(p.strategy)}</span></div>
       <div class="bc-prod">Köp <b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b> för <b>${fmt(stake, 0)} kr</b></div>
       <div class="small mut">Förlust vid stop ca ${fmt(z.risk_kr, 0)} kr (${fmt(z.risk_pct, 1)} % av kapitalet)</div>
-      <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div></div>
+      <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
+      <div class="small mut">${esc(timingLine(p))}</div>
       ${v}
       <div class="row"><button class="btn" data-bought="${esc(i.id)}"> Jag köpte</button><button class="btn sec small" data-open="${esc(i.id)}">Visa hela planen →</button></div></div>`; } catch (e) { return ''; } }));
   box.innerHTML = `<div class="buyblock">${cards.join('')}</div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   box.querySelectorAll('[data-bought]').forEach(b => b.onclick = async () => { const i = buys.find(x => x.id === b.dataset.bought), L = S.lev[i.id]; const p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`); boughtModal(i, p); });
 }
+const timingLine = p => p.timing ? `Förväntad tid till mål ca ${fmt(p.timing.median, 0)} dagar när det händer. Målet nås i ca ${fmt(p.timing.hit_share * 100, 0)} % av affärerna, annars avslutas de av stop eller tid.` : '';
 function manualBuyModal(id) {
   const as = S.overview?.assets.find(x => x.id === id) || { name: id }, a = S.analysis, pl = a && a.ok && a.plan && ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status) ? a.plan : null;
   modal('Registrera köp hos Avanza', [
@@ -334,7 +336,9 @@ function boughtModal(i, p) {
   const info = `<div class="regplan"><div class="rp-t">Planen att lägga in</div>
     <div><span>Köp</span><b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b></div><div><span>Insats</span><b>${fmt(z.stake, 0)} kr</b></div>
     <div><span>Ingång</span><b>${fmt(p.entry)}</b></div><div><span>Mål</span><b class="up">${fmt(p.t1)} (+${fmt(gain, 0)} kr)</b></div>
-    <div><span>Stop</span><b class="dn">${fmt(p.stop)} (−${fmt(loss, 0)} kr)</b></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div></div>`;
+    <div><span>Stop</span><b class="dn">${fmt(p.stop)} (−${fmt(loss, 0)} kr)</b></div><div><span>Förväntad tid till mål</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div>
+    <div><span>Ge upp efter</span><b>${p.hold_days} dagar, oavsett resultat</b></div>
+    ${p.timing ? `<div class="rp-note">Målet nås i ca ${fmt(p.timing.hit_share * 100, 0)} % av affärerna. Resten avslutas av stop eller tidsgränsen.</div>` : ''}</div>`;
   modal('Registrera köp', [
     { type: 'info', html: info },
     { name: 'iname', label: 'Produkt exakt som på Avanza (t.ex. BULL COSTCO X12 VT2)', value: name }, { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any', hint: `Förslag: insats ca ${fmt(z.stake, 0)} kr` },
@@ -592,7 +596,7 @@ function planBlock(p) {
   const est = u != null && e ? (u / e - 1) * 100 * lev : null, chg = S.overview?.assets.find(x => x.id === p.asset_id)?.change_pct;
   return `<div class="planbox"><div class="plan-row"><span class="dn">Stop ${fmt(L.stop)}</span><span class="mut">Entry ${fmt(e)}</span><span class="up">Mål ${fmt(L.t1)}</span></div>
     ${frac != null ? `<div class="plan-bar"><i style="width:${(frac * 100).toFixed(0)}%"></i></div>` : ''}
-    <div class="small mut">${hold ? `Dag ${days} av max ${hold}` : ''}</div>
+    <div class="small mut">${hold ? `Dag ${days}. Ge upp efter dag ${hold} oavsett resultat${days >= hold ? ' – tiden är slut, sälj' : ''}` : ''}</div>
     ${chg != null && lev > 1 ? `<div class="small mut">Idag beräknat <b class="${chg >= 0 ? 'up' : 'dn'}">${pct(chg * lev)}</b> (underliggande ${pct(chg)} × ${lev}). Visar Avanza 0,00 % har produkten inte uppdaterats.</div>` : ''}
     ${est != null && lev > 1 ? `<div class="small mut">Produkten ca <b class="${est >= 0 ? 'up' : 'dn'}">${est >= 0 ? '+' : ''}${fmt(est, 1)} %</b> (uppskattning, x${lev}).</div>` : ''}</div>`;
 }
