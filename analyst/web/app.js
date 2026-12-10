@@ -329,12 +329,13 @@ async function chartBuy() {
 }
 $('#chBuy').onclick = chartBuy;
 function boughtModal(i, p) {
-  const z = p.sizing, name = `BULL ${i.name.split(' ')[0].toUpperCase()} X${p.lev}`;
+  const z = p.sizing, name = localStorage.getItem('cc.prod.' + i.id) || `BULL ${i.name.split(' ')[0].toUpperCase()} X${p.lev}`;
   modal(' Registrera köpet du gjorde hos Avanza', [
     { name: 'iname', label: 'Produkt exakt som på Avanza (t.ex. BULL COSTCO X12 VT2)', value: name }, { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any', hint: `Förslag: insats ca ${fmt(z.stake, 0)} kr` },
     { name: 'price', label: 'Pris per styck (SEK)', type: 'number', step: 'any' }, { name: 'fees', label: 'Courtage (SEK)', type: 'number', step: 'any', value: 0 }],
   async v => {
     if (!num(v.qty) || !num(v.price)) { alert('Fyll i antal och pris.'); return; }
+    localStorage.setItem('cc.prod.' + i.id, v.iname);
     const xm = /\bX(\d+)\b/i.exec(v.iname), lv = xm ? Number(xm[1]) : p.lev;
     const body = { side: 'buy', asset_id: i.id, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: 'Avanza', instrument_name: v.iname, instrument_type: 'daily_leveraged', direction: 1, leverage: lv,
       strategy: p.strategy, plan: { entry: p.entry, stop: p.stop, t1: p.t1, t2: p.t2, hold_days: p.hold_days }, note: 'Registrerad från KÖP NU' };
@@ -370,6 +371,27 @@ function equitySvg(curve) {
     <polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"/></svg>
     <div class="eqlab"><span>${new Date(x0 * 1000).toLocaleDateString('sv-SE')}</span><span class="${up ? 'up' : 'dn'}"><b>${kr(last)}</b></span><span>${new Date(x1 * 1000).toLocaleDateString('sv-SE')}</span></div>`;
 }
+const ymd = t => new Date(t * 1000).toLocaleDateString('sv-SE');
+async function calendarPanel(r) {
+  let closed = []; try { closed = await api('/api/positions?mode=real&state=closed'); } catch (e) { }
+  const src = S.h.src || (closed.length ? 'mine' : 'sys'), daily = {};
+  if (src === 'mine') closed.forEach(p => { if (p.closed_at) daily[ymd(p.closed_at)] = (daily[ymd(p.closed_at)] || 0) + p.realized; });
+  else r.trades.filter(x => x.exit_ts && x.state === 'stängd').forEach(x => { daily[ymd(x.exit_ts)] = (daily[ymd(x.exit_ts)] || 0) + x.pnl; });
+  const now = new Date(), nm = S.h.days <= 90 ? 3 : 6, mx = Math.max(1, ...Object.values(daily).map(Math.abs));
+  const months = [...Array(nm)].map((_, k) => new Date(now.getFullYear(), now.getMonth() - k, 1));
+  const mhtml = months.map(m => {
+    const y = m.getFullYear(), mo = m.getMonth(), nd = new Date(y, mo + 1, 0).getDate(), off = (new Date(y, mo, 1).getDay() + 6) % 7;
+    let tot = 0, g = 0, rd = 0, cells = '<i></i>'.repeat(off);
+    for (let d = 1; d <= nd; d++) {
+      const key = `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`, v = daily[key];
+      if (v != null) { tot += v; v >= 0 ? g++ : rd++; }
+      cells += v == null ? `<b class="cd"><u>${d}</u></b>` : `<b class="cd ${v >= 0 ? 'cg' : 'cr'}" style="--a:${(0.18 + 0.5 * Math.abs(v) / mx).toFixed(2)}"><u>${d}</u><span>${kr(v)}</span></b>`;
+    }
+    return `<div class="calm"><div class="calh"><b>${m.toLocaleDateString('sv-SE', { month: 'long', year: 'numeric' })}</b><span class="${tot >= 0 ? 'up' : 'dn'}">${kr(tot)}</span><span class="mut small">${g} gröna · ${rd} röda dagar</span></div><div class="calg"><em>mån</em><em>tis</em><em>ons</em><em>tors</em><em>fre</em><em>lör</em><em>sön</em>${cells}</div></div>`;
+  }).join('');
+  return `<div class="panel"><div class="ptitle">Dag för dag <span class="seg small"><button data-src="mine" class="${src === 'mine' ? 'on' : ''}">Mina affärer</button><button data-src="sys" class="${src === 'sys' ? 'on' : ''}">Systemets uppspelning</button></span></div>
+    ${Object.keys(daily).length ? '' : '<div class="mut small">Inga avslutade affärer att visa.</div>'}<div class="calwrap">${mhtml}</div></div>`;
+}
 async function myTradesPanel() {
   try {
     const [st, closed, open] = await Promise.all([api('/api/stats?mode=real'), api('/api/positions?mode=real&state=closed'), api('/api/positions?mode=real&state=open')]);
@@ -391,9 +413,10 @@ async function renderHistory() {
   const kpi = (lab, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="kl">${lab}</div><div class="kv2">${val}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
   const tab = (obj, nm) => Object.entries(obj).sort((a, b) => b[1].pnl - a[1].pnl).map(([n, v]) => `<tr><td>${esc(nm[n] || n)}</td><td class="r">${v.n}</td><td class="r">${fmt(v.wins / v.n * 100, 0)} %</td><td class="r ${v.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(v.pnl)}</b></td></tr>`).join('');
   const maxm = Math.max(1, ...r.months.map(m => Math.abs(m.pnl)));
-  const mine = await myTradesPanel();
+  const mine = await myTradesPanel(), cal = await calendarPanel(r);
   el.innerHTML = `<div class="hist-head"><div><h2> Historik</h2><div class="sub">Vad systemets köplägen hade gett – vinster och förluster i kronor.</div></div>
     <div class="hist-ctl"><label>Period</label>${seg('days', [90, 365, 1095], v => v === 90 ? '3 mån' : v === 365 ? '1 år' : '3 år')}<label>Hävstång</label>${seg('lev', [1, 2, 3, 5, 10, 20], v => 'x' + v)}<label>Insats/affär</label>${seg('stake', [1000, 5000, 10000], v => fmt(v, 0))}<label>Max samtidiga</label>${seg('max_open', [1, 3, 5, 10], v => v)}</div></div>
+    ${cal}
     ${mine}
     <div class="warnbox"> ${esc(r.note)}</div>
     <div class="kpis">${kpi('Resultat', kr(k.pnl), k.pnl >= 0 ? 'good' : 'bad', `${k.trades} avslutade affärer${k.open ? ' · ' + k.open + ' öppen' : ''}`)}${kpi('Vinstandel', k.win_rate == null ? '–' : fmt(k.win_rate * 100, 0) + ' %', '', `${k.stops} stop · ${k.targets} mål · ${k.timeouts} tid`)}${kpi('Snitt vinst / förlust', `<span class="up">${kr(k.avg_win)}</span><br><span class="dn">${kr(k.avg_loss)}</span>`, 'two')}${kpi('Vinstfaktor', k.profit_factor == null ? '–' : fmt(k.profit_factor, 2), '', 'vinster ÷ förluster')}${kpi('Största nedgång', kr(k.max_drawdown), 'bad', `sämsta affär ${kr(k.worst)}`)}</div>
@@ -403,6 +426,7 @@ async function renderHistory() {
     <div class="panel"><div class="ptitle">Strategi</div><table><tr><th></th><th class="r">Affärer</th><th class="r">Vinst</th><th class="r">Resultat</th></tr>${tab(r.by_strategy, {})}</table></div></div>
     <div class="panel"><div class="ptitle">Affärer – in och ut</div><table><tr><th>Marknad</th><th>In</th><th>Ut</th><th>Hur</th><th class="r">Resultat</th></tr>${r.trades.slice(0, 40).map(x => { const d = t => new Date(t * 1000).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }); return `<tr><td>${esc(x.name)}<div class="mut small">${esc(x.strategy_name)}</div></td><td>${d(x.signal_ts)}<div class="mut small">${fmt(x.entry)}</div></td><td>${x.exit_ts ? d(x.exit_ts) : 'pågår'}<div class="mut small">${fmt(x.exit_px)}</div></td><td>${esc(x.reason)}${x.bars ? '<div class="mut small">' + x.bars + ' dagar</div>' : ''}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b><div class="mut small">${pct(x.ret * 100)}</div></td></tr>`; }).join('')}</table></div>
     <div class="safety">Förra utfallet är ingen prognos. Strategierna är valda på denna historik och har ingen bevisad fördel mot slump totalt sett. Följ utvecklingen i fliken Framåttest.</div>`;
+  el.querySelectorAll('[data-src]').forEach(b => b.onclick = () => { S.h.src = b.dataset.src; renderHistory(); });
   el.querySelectorAll('[data-hk]').forEach(b => b.onclick = () => { const key = b.dataset.hk; H[key] = Number(b.dataset.v); localStorage.setItem('cc.h.' + (key === 'max_open' ? 'mo' : key), H[key]); renderHistory(); });
 }
 const LESSONS = [

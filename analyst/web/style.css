@@ -336,3 +336,13 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 
 .daymv{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}
 .daymv .dm{background:rgba(255,255,255,.05);border-radius:6px;padding:3px 8px}
+
+.calwrap{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:18px}
+.calh{display:flex;gap:10px;align-items:baseline;margin-bottom:8px;flex-wrap:wrap}.calh b{text-transform:capitalize}
+.calh span.mut{margin-left:auto;text-transform:none}
+.calg{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.calg em{font-style:normal;font-size:10px;color:#8b98a9;text-align:center;text-transform:uppercase}
+.calg i{display:block}
+.cd{display:flex;flex-direction:column;justify-content:space-between;min-height:46px;padding:4px 5px;border-radius:7px;background:rgba(255,255,255,.04);font-weight:400}
+.cd u{text-decoration:none;font-size:10px;opacity:.6}.cd span{font-size:10.5px;font-weight:600;text-align:right}
+.cd.cg{background:rgba(38,166,154,var(--a))}.cd.cr{background:rgba(239,83,80,var(--a))}
