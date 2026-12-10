@@ -367,3 +367,5 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 .prof.on{border-color:#6c7cff;background:rgba(108,124,255,.1)}
 .buycard.held{opacity:.75;border-color:#3a4050}
 .buycard.held .bc-tag{background:#5a5f6e}
+.capline{margin:10px 0;padding:8px 12px;border:1px solid var(--line,#2a3140);border-radius:8px;font-size:13px}
+.capline .btn{margin-left:10px}

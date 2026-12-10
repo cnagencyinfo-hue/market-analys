@@ -555,6 +555,16 @@ def set_risk(body: dict):
     return _wrap(risk.save_profile, body)
 
 
+@app.post("/api/capital")
+def set_capital(body: dict):
+    try:
+        prof = risk.set_capital(body.get("capital"))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    strategies._SIG_CACHE.clear()
+    return prof
+
+
 @app.get("/api/risk/gate")
 def risk_gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, loss_pct: float | None = None):
     return risk.gate(mode, asset_id, stake, lev, loss_pct)
@@ -599,8 +609,8 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
     if blocked:
         raise HTTPException(400, "ingen aktiv plan just nu")
     grp0 = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
-    cfgr = config.load_config()["risk"]
-    szg = risk.sizing(aid, playbook.asset_class(grp0), lp, stake, cfgr["capital"], cfgr["risk_pct"])
+    cap_, rpct_ = risk.sizing_inputs()
+    szg = risk.sizing(aid, playbook.asset_class(grp0), lp, stake, cap_, rpct_)
     L = lev or szg["lev"]
     row = next((r for r in lp["rows"] if r["lev"] == L), None)
     if not row:

@@ -76,7 +76,8 @@ def analyze_asset(md, asset_id: str, force: bool = False) -> dict:
         return out
     df = _df(rows)
     d = prepare(df)
-    a = evaluate(d, len(d) - 1, r["cost_pct"], r["capital"], r["risk_pct"])
+    cap_, rpct_ = risk.sizing_inputs()
+    a = evaluate(d, len(d) - 1, r["cost_pct"], cap_, rpct_)
     active = a["status"] in ("MÖJLIG ENTRY", "BEVAKA")
     # historisk träffbild räknas bara för aktiva lägen (dyrt: ~2 s/tillgång). Full historik testas i bevismodulen.
     a["backtest"] = backtest(d.iloc[-1300:], r["cost_pct"]) if active else {"n": 0, "skipped": True}

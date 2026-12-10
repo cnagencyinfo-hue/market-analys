@@ -375,11 +375,20 @@ async function renderHome() {
   const n = buyItems().length, total = (S.scan?.items || []).length;
   el.innerHTML = `<h2>Översikt</h2>
     <div id="buyBlock"></div>
+    <div id="capBox"></div>
     <div id="profBox"></div>
     ${n ? '' : `<div class="quiet">Inga köpläge just nu. ${total} tillgångar bevakas och dyker upp här direkt när de går in i köpläge.</div>`}
     ${t.hot.length ? `<h3>Rör sig just nu</h3><div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.head)}</span> <span class="small ${(h.change_pct ?? 0) >= 0 ? 'up' : 'dn'}">${pct(h.change_pct)}</span></div><button class="btn small" data-open="${esc(h.id)}">Öppna</button></div>`; }).join('')}</div>` : ''}
     ${ev}`;
-  renderBuyBlock(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  renderBuyBlock(); renderCapital(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+}
+async function renderCapital() {
+  const box = $('#capBox'); if (!box) return;
+  let r; try { r = await api('/api/risk'); } catch (e) { box.innerHTML = ''; return; }
+  const p = r.profile;
+  box.innerHTML = `<div class="capline">Kapital <b>${fmt(p.capital, 0)} kr</b> · risk per affär högst <b>${fmt(p.max_loss_per_trade, 0)} kr</b> · total öppen risk högst <b>${fmt(p.max_open_risk, 0)} kr</b> · dagsförlust högst <b>${fmt(p.daily_loss_limit, 0)} kr</b> <button class="btn sec small" id="capEdit">Ändra kapital</button></div>`;
+  $('#capEdit').onclick = () => modal('Ditt kapital för den här strategin', [{ type: 'info', html: '<div class="mut small">Insats och alla förlustgränser räknas om efter kapitalet: 1 % per affär, 3 % total öppen risk, 2 % per dag, 4 % per vecka. Du kan finjustera under Notiser, Dina regler.</div>' }, { name: 'capital', label: 'Kapital (kr)', type: 'number', value: p.capital, step: 'any' }],
+    async v => { await api('/api/capital', { method: 'POST', body: { capital: num(v.capital) } }); S._listSig = null; renderCapital(); renderBuyBlock(); }, 'Spara');
 }
 async function renderProfile(set) {
   const box = $('#profBox'); if (!box) return;

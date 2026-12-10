@@ -446,3 +446,14 @@ def test_pick_buys_accumulates_risk_and_positions(tdb):
     assert "positioner" in out[3]["blocks"][0] or "risk" in out[3]["blocks"][0].lower()
     big = risk.pick_buys([{**c("a"), "risk_kr": 2500.0, "loss_pct": 50.0}, c("b")])
     assert big[0]["allowed"] is False                                         # över gräns per affär (maxförlust 1 000 kr)
+
+
+def test_capital_is_single_source_for_sizing(tdb):
+    from analyst import risk
+    risk.set_capital(50000)
+    cap, pct = risk.sizing_inputs()
+    assert cap == 50000 and abs(cap * pct / 100 - 500) < 1e-6          # 1 % per affär
+    p = risk.profile()
+    assert p["max_open_risk"] == 1500 and p["daily_loss_limit"] == 1000
+    with pytest.raises(ValueError):
+        risk.set_capital(10)

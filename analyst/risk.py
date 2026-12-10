@@ -283,6 +283,31 @@ def vol_state(asset_id: str) -> dict | None:
     return {"forecast_daily_pct": g * 100, "longrun_daily_pct": lr * 100, "ratio": g / lr if lr > 0 else 1.0}
 
 
+def set_capital(capital: float) -> dict:
+    """Sätt kapitalet och skala pengagränserna proportionellt mot förvalen (1 % per affär, 3 % total risk, 2 %/4 % dag/vecka, 50 % exponering)."""
+    capital = float(capital)
+    if capital < 1000:
+        raise ValueError("kapitalet måste vara minst 1 000 kr")
+    f = capital / DEFAULTS["capital"]
+    cur = profile()
+    cur["capital"] = capital
+    for k in ("max_loss_per_trade", "max_open_risk", "max_leveraged_exposure", "daily_loss_limit", "weekly_loss_limit"):
+        cur[k] = round(DEFAULTS[k] * f, -1)
+    db.set_setting("risk_profile", cur)
+    return cur
+
+
+def sizing_inputs() -> tuple[float, float]:
+    """Kapital och risk-% för storleksförslag. Kapitalet är det du anger under Dina regler (en enda källa); risken per affär
+    är config-värdet (förval 1 %) men aldrig mer än din gräns per affär i kronor."""
+    prof = profile()
+    cap = float(prof["capital"])
+    pct = float(load_config()["risk"].get("risk_pct", 1.0))
+    if cap > 0 and prof.get("max_loss_per_trade"):
+        pct = min(pct, prof["max_loss_per_trade"] / cap * 100)
+    return cap, pct
+
+
 def sizing(asset_id: str, cls: str, lp: dict, stake_default: float, capital: float, risk_pct: float) -> dict:
     """Föreslagen hävstång (tak från forskningen, ett steg ned vid hög volatilitet) och insats så att förlust vid stop ≈ risk_pct av kapitalet."""
     ok = sorted(r["lev"] for r in lp["rows"] if r["ok"])

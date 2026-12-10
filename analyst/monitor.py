@@ -138,7 +138,7 @@ def check_strategy_signals(md) -> int:
     prof = risk.profile()
     if events_cal.blackout(prof):
         return 0
-    cr = config.load_config()["risk"]
+    cap_, rpct_ = risk.sizing_inputs()
     cands = []
     for aid, pk in t["per_asset"].items():
         if not pk.get("validated"):
@@ -148,7 +148,7 @@ def check_strategy_signals(md) -> int:
             continue
         lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
         grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
-        z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cr["capital"], cr["risk_pct"])
+        z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cap_, rpct_)
         row = next(r for r in lp["rows"] if r["lev"] == z["lev"])
         cands.append({"asset_id": aid, "pk": pk, "sf": sf, "z": z, "row": row, "grp": grp, "stake": z["stake"], "lev": z["lev"],
                       "loss_pct": row["loss_at_stop_pct"], "risk_kr": z["risk_kr"], "prio": (pk.get("oos") or {}).get("mean") or 0.0})
