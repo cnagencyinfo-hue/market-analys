@@ -409,3 +409,12 @@ def test_unwritable_data_dir_falls_back_instead_of_crashing(tmp_path):
     assert out.returncode == 0, out.stderr
     lines = out.stdout.strip().splitlines()
     assert "analyst-data" in lines[-3] and lines[-2] == "True" and lines[-1].endswith("command_center.db")
+
+
+def test_real_trade_from_buy_card_carries_plan(tdb):
+    md = FakeMD()
+    v = positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 100, "price": 12.5, "instrument_name": "BULL GULD X3", "instrument_type": "daily_leveraged",
+                                     "leverage": 3, "strategy": "bb_studs", "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": int(time.time()) - 60})
+    assert v["strategy"] == "bb_studs" and v["plan"]["plan"]["t1"] == 110 and v["plan"]["plan"]["horizon_bars"] == 10
+    with pytest.raises(ValueError):
+        positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 1, "price": 1, "instrument_name": "Z", "plan": {"entry": 100, "stop": 105, "t1": 110}})

@@ -13,7 +13,7 @@ const CLS = s => s === 'MÖJLIG ENTRY' ? 'ENTRY' : s === 'BEVAKA' ? 'WATCH' : s 
 const S = {
   assetId: localStorage.getItem('cc.asset') || null, tf: localStorage.getItem('cc.tf') || '1d',
   overview: null, analysis: null, bars: null, layers: { levels: false, plan: true, trend: false, scen: false },
-  rightTab: 'props', detailTab: 'analysis', reqSeq: 0, sel: null,
+  rightTab: 'pos', detailTab: 'analysis', reqSeq: 0, sel: null,
 };
 S.view = localStorage.getItem('cc.view') || 'heat'; S.q = ''; S.scan = null;
 S.cls = localStorage.getItem('cc.cls') || 'all'; S.inactive = localStorage.getItem('cc.inactive') === '1'; S.closed = localStorage.getItem('cc.closed') === '1'; S.goal = Number(localStorage.getItem('cc.goal')) || 0; S.lev = {};
@@ -359,7 +359,7 @@ function applyMode() {
   $('#modeBtn').textContent = 'Läge: ' + (simple ? 'Enkelt' : 'Avancerat');
   if (simple && !['1d', '1wk'].includes(S.tf)) { S.tf = '1d'; localStorage.setItem('cc.tf', '1d'); G._key = null; if (S.assetId) loadBars(); }
   renderTfs(); if (S.analysis) renderDrawings();
-  if (simple) { if (!DGROUPS[S.detailTab]) { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['props', 'pos'].includes(S.rightTab)) { S.rightTab = 'props'; renderRight(); } }
+  if (simple) { if (!DGROUPS[S.detailTab]) { S.detailTab = 'analysis'; syncDetailTabs(); } if (!['pos'].includes(S.rightTab)) { S.rightTab = 'pos'; renderRight(); } }
 }
 const isSimple = () => (localStorage.getItem('cc.mode') || 'simple') === 'simple';
 function showWelcome() {
@@ -377,7 +377,9 @@ function showHome(on) { document.querySelectorAll('#pages button').forEach(b => 
 
 async function renderBuyBlock() {
   const box = document.getElementById('buyBlock'); if (!box) return;
-  const buys = (S.scan?.items || []).filter(i => i.signal && i.signal.kind === 'buy').slice(0, 4);
+  const allBuys = (S.scan?.items || []).filter(i => i.signal && i.signal.kind === 'buy').slice(0, 4);
+  const owned = new Set((await api('/api/positions?mode=real&state=open').catch(() => [])).map(x => x.asset_id));
+  const buys = allBuys.filter(i => !owned.has(i.id));
   if (!buys.length) { box.innerHTML = ''; return; }
   const cards = await Promise.all(buys.map(async i => { try { const L = S.lev[i.id], p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`);
     const z = p.sizing, stake = z.stake, gain = stake * p.t1_product_pct / 100, loss = stake * p.stop_product_pct / 100;
@@ -387,9 +389,23 @@ async function renderBuyBlock() {
       <div class="small mut">Insatsen är vald så att stop-loss kostar ca ${fmt(z.risk_pct, 1)} % av ditt kapital (${fmt(z.risk_kr, 0)} kr av ${fmt(z.capital, 0)} kr).</div>
       <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Håll högst</span><b>${p.hold_days} dagar</b></div></div>
       ${v}${z.why.map(w => `<div class="small mut">• ${esc(w)}</div>`).join('')}
-      <button class="btn small" data-open="${esc(i.id)}">Visa hela planen →</button></div>`; } catch (e) { return ''; } }));
+      <div class="row"><button class="btn" data-bought="${esc(i.id)}">✅ Jag köpte</button><button class="btn sec small" data-open="${esc(i.id)}">Visa hela planen →</button></div></div>`; } catch (e) { return ''; } }));
   box.innerHTML = `<div class="buyblock">${cards.join('')}</div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  box.querySelectorAll('[data-bought]').forEach(b => b.onclick = async () => { const i = buys.find(x => x.id === b.dataset.bought), L = S.lev[i.id]; const p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`); boughtModal(i, p); });
+}
+function boughtModal(i, p) {
+  const z = p.sizing, name = `BULL ${i.name.split(' ')[0].toUpperCase()} X${p.lev}`;
+  modal('✅ Registrera köpet du gjorde hos Avanza', [
+    { name: 'iname', label: 'Produkt (som på Avanza)', value: name }, { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any', hint: `Förslag: insats ca ${fmt(z.stake, 0)} kr` },
+    { name: 'price', label: 'Pris per styck (SEK)', type: 'number', step: 'any' }, { name: 'fees', label: 'Courtage (SEK)', type: 'number', step: 'any', value: 0 }],
+  async v => {
+    if (!num(v.qty) || !num(v.price)) { alert('Fyll i antal och pris.'); return; }
+    const body = { side: 'buy', asset_id: i.id, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: 'Avanza', instrument_name: v.iname, instrument_type: 'daily_leveraged', direction: 1, leverage: p.lev,
+      strategy: p.strategy, plan: { entry: p.entry, stop: p.stop, t1: p.t1, t2: p.t2, hold_days: p.hold_days }, note: 'Registrerad från KÖP NU' };
+    const rr = await api('/api/real/trades', { method: 'POST', body }); if ((rr.rule_warnings || []).length) alert('OBS – affären bryter mot dina regler:\n' + rr.rule_warnings.join('\n'));
+    S.rightTab = 'pos'; renderRight(); renderBuyBlock();
+  }, 'Lägg i Mina affärer');
 }
 async function renderHome() {
   const el = $('#home');
@@ -657,7 +673,7 @@ async function renderRight() {
   const T = S.rightTab, el = $('#rightBody');
   document.querySelectorAll('#rightTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === T));
   try {
-    if (T === 'props') await renderProposals(el); else if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'journal') await renderJournal(el); else await renderProposals(el);
+    if (T === 'pos') await renderPositions(el); else if (T === 'stats') await renderStats(el); else if (T === 'risk') await renderRisk(el); else if (T === 'journal') await renderJournal(el); else await renderPositions(el);
   } catch (e) { el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
 }
 async function renderProposals(el) {
@@ -683,6 +699,16 @@ async function renderProposals(el) {
   });
 }
 const ST = { OK: 'OK', MANUELL: 'manuell kurs', GAMMAL: 'gammal kurs', SAKNAS: 'kurs saknas', MODELL: 'modell' };
+function planBlock(p) {
+  const L = p.levels, u = p.underlying?.price, e = p.underlying?.entry || L.entry, lev = p.instrument.type !== 'plain' ? p.instrument.leverage : 1;
+  const frac = u != null ? Math.max(0, Math.min(1, (u - L.stop) / (L.t1 - L.stop))) : null;
+  const hold = p.plan?.plan?.horizon_bars, days = Math.floor((Date.now() / 1000 - p.opened_at) / 86400);
+  const est = u != null && e ? (u / e - 1) * 100 * lev : null;
+  return `<div class="planbox"><div class="plan-row"><span class="dn">Stop ${fmt(L.stop)}</span><span class="mut">Entry ${fmt(e)}</span><span class="up">Mål ${fmt(L.t1)}</span></div>
+    ${frac != null ? `<div class="plan-bar"><i style="width:${(frac * 100).toFixed(0)}%"></i></div>` : ''}
+    <div class="small mut">Kursen är ${pct(L.dist_stop_pct)} över stop och ${pct(L.dist_t1_pct)} från målet${hold ? ` · dag ${days} av max ${hold}` : ''}.</div>
+    ${est != null && lev > 1 ? `<div class="small mut">Ungefärlig utveckling i produkten: <b class="${est >= 0 ? 'up' : 'dn'}">${est >= 0 ? '+' : ''}${fmt(est, 1)} %</b> (uppskattning från underliggande × ${lev}; din faktiska kurs kan avvika – ange produktkursen för exakt värde).</div>` : ''}</div>`;
+}
 function posCard(p) {
   const real = p.mode === 'real';
   const pr = p.price || {};
@@ -695,7 +721,7 @@ function posCard(p) {
   <div class="small mut">Produktkurs: <b>${pr.price != null ? fmt(pr.price, 4) : '–'}</b> <span class="badge">${ST[pr.status] || pr.status}</span>${pr.ts ? ' · ' + dt(pr.ts) : ''} · underliggande ${fmt(p.underlying?.price)} (${pct(p.underlying?.move_pct)} sedan entry)</div>
   <div class="small mut">Realiserat hittills ${fmt(p.realized)} · avgifter ${fmt(p.fees_total)}</div>`}
   ${(p.warnings || []).map(w => `<div class="warnbox">${esc(w)}</div>`).join('')}
-  ${p.levels ? `<div class="small mut">Din plan v${p.plan_version}: stop ${fmt(p.levels.stop)} (${pct(p.levels.dist_stop_pct)} bort) · mål 1 ${fmt(p.levels.t1)} (${pct(p.levels.dist_t1_pct)} bort)</div>` : ''}
+  ${p.levels ? planBlock(p) : ''}
   ${p.analysis_holds ? `<div class="small ${p.analysis_holds.holds ? 'up' : 'dn'}">${esc(p.analysis_holds.text)}</div>` : ''}
   ${(p.hints || []).map(h => `<div class="hint ${h.sev}">${esc(h.text)}</div>`).join('')}
   ${p.pending_version ? `<div class="warnbox">AI föreslår ändrad plan (v${p.pending_version}). Din plan är oförändrad tills du godkänner.<div class="row"><button class="btn small" data-a="accept">Godkänn ändring</button><button class="btn sec small" data-a="dismiss">Behåll min plan</button><button class="btn sec small" data-a="why">Visa orsak</button></div></div>` : ''}
@@ -705,9 +731,10 @@ async function renderPositions(el) {
   const [paper, real] = await Promise.all([api('/api/positions?mode=paper'), api('/api/positions?mode=real')]);
   const sect = (t, cls, arr, hint) => `<div class="sec-t"><span class="badge ${cls}">${t}</span> ${hint}</div>` + (arr.length ? arr.map(posCard).join('') : '<div class="mut small">Inga.</div>');
   const simple = isSimple();
-  el.innerHTML = (simple ? `<div class="mut small" style="margin-bottom:8px">🧪 Här ser du dina <b>övningsaffärer</b> (låtsaspengar). Verkliga affärer finns i Avancerat läge – börja med att öva.</div>` :
-    `<div class="row" style="margin:0 0 8px"><button class="btn small" id="newReal">+ Registrera verklig affär (Avanza)</button><button class="btn sec small" id="acct">Virtuellt kapital</button></div>` +
-    sect('VERKLIGA – manuellt registrerade', 'real', real, 'Inga order skickas från systemet.')) + sect(simple ? 'ÖVNINGSAFFÄRER (låtsas)' : 'PAPER – simulerade', 'paper', paper, simple ? 'Inga riktiga pengar.' : 'Modell med antagna kostnader.');
+  const realEmpty = '<div class="mut small">Inga affärer än. När ett köpläge dyker upp på Översikt trycker du <b>✅ Jag köpte</b> efter att du handlat hos Avanza – då hamnar det här.</div>';
+  el.innerHTML = `<div class="row" style="margin:0 0 8px"><button class="btn small" id="newReal">+ Registrera affär manuellt</button>${simple ? '' : '<button class="btn sec small" id="acct">Virtuellt kapital</button>'}</div>` +
+    `<div class="sec-t"><span class="badge real">MINA AFFÄRER</span> Inga order skickas från systemet – du handlar själv.</div>` + (real.length ? real.map(posCard).join('') : realEmpty) +
+    ((!simple || paper.length) ? sect(simple ? 'ÖVNINGSAFFÄRER (låtsas)' : 'PAPER – simulerade', 'paper', paper, simple ? 'Inga riktiga pengar.' : 'Modell med antagna kostnader.') : '');
   if ($('#newReal')) $('#newReal').onclick = () => realModal({}); if ($('#acct')) $('#acct').onclick = acctModal;
   const all = [...paper, ...real];
   el.querySelectorAll('.card').forEach(c => {

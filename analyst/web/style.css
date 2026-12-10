@@ -306,3 +306,8 @@ html{font-size:15px}body{line-height:1.55;letter-spacing:.005em}
 .labtbl{width:100%;border-collapse:separate;border-spacing:4px;text-align:center;font-variant-numeric:tabular-nums}
 .labtbl th{color:#8da0c0;font-weight:500;padding:6px}.labtbl td{border-radius:8px;padding:10px 6px;font-size:13px;font-weight:600}
 .regline{font-size:12.5px;color:#9fb1cf;margin:6px 0 2px}
+
+.planbox{margin:8px 0;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.04)}
+.plan-row{display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px}
+.plan-bar{height:6px;border-radius:3px;background:linear-gradient(90deg,rgba(239,83,80,.35),rgba(38,166,154,.35));overflow:hidden;position:relative;margin-bottom:6px}
+.plan-bar i{position:absolute;left:0;top:0;bottom:0;background:rgba(255,255,255,.55);border-right:3px solid #fff}

@@ -292,6 +292,14 @@ def register_real(md, d: dict) -> dict:
                 snap = proposals.latest_snap(d["proposal_id"])
                 pv = db.one("SELECT current_version,strategy FROM proposals WHERE id=?", (d["proposal_id"],))
                 ver, strat = pv["current_version"], pv["strategy"]
+            elif d.get("plan"):                                   # plan från KÖP NU-kortet (strategisignal)
+                pp = d["plan"]
+                e0, st0, t10 = float(pp["entry"]), float(pp["stop"]), float(pp["t1"])
+                if not (st0 < e0 < t10):
+                    raise ValueError("planen måste ha stop < entry < mål")
+                snap = {"plan": {"entries": [{"price": e0}], "stop": st0, "t1": t10, "t2": float(pp.get("t2") or t10),
+                                 "horizon_bars": int(pp.get("hold_days") or 20)}}
+                ver, strat = 1, d.get("strategy")
             pid = db.x("INSERT INTO positions(mode,proposal_id,asset_id,instrument_id,broker,state,opened_at,plan_json,plan_version,note,underlying_entry,strategy) "
                        "VALUES('real',?,?,?,?,'open',?,?,?,?,?,?)",
                        (d.get("proposal_id"), d["asset_id"], ins_id, d.get("broker", "Avanza"), ts, db.dumps(snap) if snap else None, ver,

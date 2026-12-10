@@ -417,6 +417,8 @@ class RealIn(BaseModel):
     proposal_id: str | None = None
     underlying_price: float | None = None
     note: str = ""
+    plan: dict | None = None            # från KÖP NU-kortet: {entry, stop, t1, t2, hold_days}
+    strategy: str | None = None
 
 
 @app.post("/api/real/trades")
