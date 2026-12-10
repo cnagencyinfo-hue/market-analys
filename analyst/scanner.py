@@ -41,9 +41,9 @@ def heat_for(a: dict | None, bars: list[dict], q: dict | None, rs_pct: float | N
     setup = {"MÖJLIG ENTRY": 40.0, "BEVAKA": 28.0}.get(st, 8.0 if (st == "AVVAKTA" and a.get("uptrend")) else 0.0)
     parts["läge"] = setup
     if st == "MÖJLIG ENTRY":
-        reasons.append(f"🟢 Möjligt köpläge (styrka {a['score']:.0f}/100)")
+        reasons.append(f" Möjligt köpläge (styrka {a['score']:.0f}/100)")
     elif st == "BEVAKA":
-        reasons.append(f"🟡 Intressant – närmar sig ett köpläge (styrka {a['score']:.0f}/100)")
+        reasons.append(f" Intressant – närmar sig ett köpläge (styrka {a['score']:.0f}/100)")
     parts["styrka"] = a["score"] * 0.15
     close, atr = a["close"], a["atr"]
     chg = None
@@ -84,7 +84,7 @@ def heat_for(a: dict | None, bars: list[dict], q: dict | None, rs_pct: float | N
     fr = a.get("freshness") or {}
     if fr.get("state") in ("NO_DATA", "CACHAD"):
         pen -= 30
-        reasons.append("⚠ Data saknas/är cachad – osäker")
+        reasons.append(" Data saknas/är cachad – osäker")
     if a.get("downtrend") and st not in ("MÖJLIG ENTRY", "BEVAKA"):
         pen -= 10
     parts["avdrag"] = pen

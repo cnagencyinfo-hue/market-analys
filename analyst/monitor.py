@@ -112,7 +112,7 @@ def check_hot(md) -> int:
     for aid in sorted(set(hot) - set(prev))[:5]:
         i = hot[aid]
         sev = "high" if i["status"] == "MÖJLIG ENTRY" else "medium"
-        if db.event("hot_new", f"🔥 {i['name']} är ny bland de hetaste (hetta {i['heat']:.0f}): {i['reasons'][0]}", sev, aid, dedupe=f"hot:{aid}:{_day()}"):
+        if db.event("hot_new", f" {i['name']} är ny bland de hetaste (hetta {i['heat']:.0f}): {i['reasons'][0]}", sev, aid, dedupe=f"hot:{aid}:{_day()}"):
             n += 1
     return n
 
@@ -138,7 +138,7 @@ def check_strategy_signals(md) -> int:
         L = lp["recommended"] if lp["recommended"] > 1 else 1
         row = next(r for r in lp["rows"] if r["lev"] == L)
         prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (ingen hävstång)"
-        msg = (f"🟢 KÖP NU: {pk['name']} – strategi: {sf['name']}. Produkt: {prod}. Köp runt {sv(sf['entry'])}, stop {sv(sf['stop'])} (−{row['loss_at_stop_pct']:.0f} % i produkten), "
+        msg = (f" KÖP NU: {pk['name']} – strategi: {sf['name']}. Produkt: {prod}. Köp runt {sv(sf['entry'])}, stop {sv(sf['stop'])} (−{row['loss_at_stop_pct']:.0f} % i produkten), "
                f"mål {sv(sf['target'])} (+{row['gain_t1_pct']:.0f} %), håll max {sf['hold']} dagar. Ej bevisad fördel – risk inte mer än du har råd att förlora.")
         if db.event("buy_signal", msg, "high", asset_id=aid, dedupe=f"strat:{aid}:{sf['bar_ts']}"):
             n += 1
@@ -153,7 +153,7 @@ def check_forward_done() -> int:
         return 0
     r = forward.report()
     t5 = r["total"]["5"]
-    msg = (f"🧪 3-veckorstestet är slut ({w['start']} + {w['days']} dagar): {t5['signals']} signaler, {t5['closed']} avslutade affärer"
+    msg = (f" 3-veckorstestet är slut ({w['start']} + {w['days']} dagar): {t5['signals']} signaler, {t5['closed']} avslutade affärer"
            + (f", vinst i {t5['win'] * 100:.0f} % (x5)" if t5["win"] is not None else "") + ". Öppna fliken Framåttest för utvärderingen.")
     return 1 if db.event("forward_report", msg, "high", dedupe=f"forward:{w['start']}") else 0
 

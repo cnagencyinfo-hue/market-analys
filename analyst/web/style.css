@@ -311,3 +311,25 @@ html{font-size:15px}body{line-height:1.55;letter-spacing:.005em}
 .plan-row{display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px}
 .plan-bar{height:6px;border-radius:3px;background:linear-gradient(90deg,rgba(239,83,80,.35),rgba(38,166,154,.35));overflow:hidden;position:relative;margin-bottom:6px}
 .plan-bar i{position:absolute;left:0;top:0;bottom:0;background:rgba(255,255,255,.55);border-right:3px solid #fff}
+
+/* ---- förenklad layout: ett läge, ingen scroll i detaljpanelen ---- */
+#detail{overflow:hidden!important;flex:0 0 auto!important;min-height:0}
+#detailBody{padding:14px 22px 16px;overflow:hidden}
+body.simple #chartWrap{flex:1 1 auto;min-height:240px}
+.dsum{display:flex;flex-direction:column;gap:12px}
+.d-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.d-top .verdict{font-weight:600;font-size:15px}
+.d-plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.d-plan>div{background:rgba(255,255,255,.04);border-radius:10px;padding:9px 12px;display:flex;flex-direction:column;gap:2px}
+.d-plan span{font-size:11px;color:var(--mut,#8b98a9);text-transform:uppercase;letter-spacing:.04em}
+.d-plan b{font-size:16px}.d-plan em{font-style:normal;font-size:12px;color:var(--mut,#8b98a9)}
+.dsum .idea{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dsum .idea>div{font-size:13px;line-height:1.45;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.clsnav{display:flex;align-items:center;gap:6px;margin:10px 0 2px}
+.clsnav button{background:rgba(255,255,255,.06);border:0;color:inherit;border-radius:8px;height:32px;cursor:pointer;font-size:18px;padding:0 12px}
+.clsnav .clsname{flex:1;font-size:14px;font-weight:600;font-size:14px}
+.clsnav button:hover{background:rgba(255,255,255,.12)}
+.hsec b{opacity:.8}
+.quiet{padding:18px 4px;color:var(--mut,#8b98a9)}
+#chBuy{margin-right:10px}
+.hotcard .btn{margin-top:8px}

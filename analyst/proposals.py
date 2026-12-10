@@ -76,7 +76,7 @@ def buy_message(asset_id: str, a: dict) -> str:
     p = a["plan"]
     e = p["entries"][0]["price"]
     sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")            # svenskt talformat: 1 234,56
-    base = f"🟢 KÖPLÄGE: {name}. Köp runt {sv(e)}, stop {sv(p['stop'])}, mål {sv(p['t1'])}."
+    base = f" KÖPLÄGE: {name}. Köp runt {sv(e)}, stop {sv(p['stop'])}, mål {sv(p['t1'])}."
     if lp:
         r = next((x for x in lp["rows"] if x["lev"] == lp["recommended"]), None)
         if r and lp["recommended"] > 1:

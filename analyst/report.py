@@ -1,7 +1,7 @@
 """Svensk textrapport för ett handelsförslag."""
 from __future__ import annotations
 
-ICON = {"MÖJLIG ENTRY": "🟢", "BEVAKA": "🟡", "AVVAKTA": "⚪", "KÖP INTE": "🔴"}
+ICON = {"MÖJLIG ENTRY": "", "BEVAKA": "", "AVVAKTA": "", "KÖP INTE": ""}
 ADVICE = {
     "MÖJLIG ENTRY": "Analysen har fått tillräcklig bekräftelse. Handla endast enligt plan med stop-loss på plats.",
     "BEVAKA": "Tillgången närmar sig en intressant nivå – invänta bekräftad köpsignal innan entry.",
@@ -47,7 +47,7 @@ def render(name: str, a: dict, source: str, risk_cfg: dict | None = None) -> str
         if bt["n"] == 0:
             L.append("  Historik: inga tidigare signaler med dessa regler på denna tillgång – ingen empirisk träffbild.")
         else:
-            warn = " ⚠ för få observationer" if bt["n"] < 20 else ""
+            warn = "  för få observationer" if bt["n"] < 20 else ""
             L.append(
                 f"  Historik (samma regler, denna tillgång, in-sample, n={bt['n']}{warn}): mål 1 nåddes {bt['hit_t1']:.0%}, "
                 f"stoppades {bt['stopped']:.0%}, tidsutgång {bt['timeout']:.0%}; snitt {bt['avg_R']:+.2f}R inom {bt['horizon']} dagar."

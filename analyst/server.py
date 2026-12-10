@@ -104,6 +104,21 @@ def job_intraday():
     return intraday.collect()
 
 
+_FWD = {"t": 0.0, "v": None}
+
+
+def forward_cached(max_age: float = 600) -> dict:
+    """Uppspelningen tar flera sekunder – cachas och värms av bakgrundsjobbet."""
+    if _FWD["v"] is None or time.time() - _FWD["t"] > max_age:
+        _FWD["v"], _FWD["t"] = forward.report(), time.time()
+    return _FWD["v"]
+
+
+def job_forward():
+    forward_cached(0)
+    return True
+
+
 def job_calendar():
     return events_cal.refresh()
 
@@ -118,7 +133,7 @@ async def lifespan(app):
     token()
     tasks = [] if os.environ.get("ANALYST_NO_WORKERS") else [
         asyncio.create_task(_loop("quotes", job_quotes, 150)), asyncio.create_task(_loop("analysis", job_analysis, 300, 5)),
-        asyncio.create_task(_loop("monitor", job_monitor, 30, 20)), asyncio.create_task(_loop("calendar", job_calendar, 12 * 3600, 3)), asyncio.create_task(_loop("intraday", job_intraday, 1800, 60))]
+        asyncio.create_task(_loop("monitor", job_monitor, 30, 20)), asyncio.create_task(_loop("calendar", job_calendar, 12 * 3600, 3)), asyncio.create_task(_loop("intraday", job_intraday, 1800, 60)), asyncio.create_task(_loop("forward", job_forward, 3600, 45))]
     yield
     for t in tasks:
         t.cancel()
@@ -589,7 +604,7 @@ def asset_playbook(aid: str, lev: int | None = None, stake: float = 5000, goal: 
 @app.get("/api/forward")
 def get_forward():
     """Framåttest: signaler uppspelade sedan startdatumet, utvärderade per klass/strategi/hävstång."""
-    r = forward.report()
+    r = dict(forward_cached())
     r["trades"] = [{k: v for k, v in x.items() if k in ("name", "cls", "strategy_name", "signal_ts", "state", "reason", "bars", "ret", "entry", "stop", "target", "hold", "asset_id")} for x in r["trades"][-80:]]
     return r
 

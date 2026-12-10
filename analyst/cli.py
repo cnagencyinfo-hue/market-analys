@@ -66,7 +66,7 @@ def cmd_scan(args, cfg):
     if rest:
         print("Övriga: " + "; ".join(f"{i['name']}: {a['status']} ({a['score']:.0f})" for i, a, _, _ in rest))
     for item, _, _, err in failed:
-        print(f"⚠ {item['name']}: {err}")
+        print(f" {item['name']}: {err}")
     return 0 if results else 2
 
 
@@ -80,7 +80,7 @@ def cmd_analyze(args, cfg):
         return 1
     a, src, err = run_one(item, risk, not args.fresh)
     if err:
-        print(f"⚠ {item['name']}: {err}\nIngen analys görs utan verifierad, färsk data.")
+        print(f" {item['name']}: {err}\nIngen analys görs utan verifierad, färsk data.")
         return 2
     print(render(item["name"], a, src, risk))
     if args.save and a["status"] in (ENTRY, WATCH):
@@ -101,7 +101,7 @@ def cmd_follow(args, cfg):
             d = prepare(df)
             now = evaluate(d, len(d) - 1, risk.get("cost_pct", 0.1))
         except DataError as e:
-            msgs.append(f"⚠ {p['name']}: ingen data för uppföljning ({e})")
+            msgs.append(f" {p['name']}: ingen data för uppföljning ({e})")
             continue
         msgs += tracker.update(p, df, now)
     tracker.save(items)
