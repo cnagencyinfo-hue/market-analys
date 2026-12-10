@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from datetime import datetime, timezone
 
@@ -46,16 +47,21 @@ def check_positions(md) -> int:
             db.event("monitor_error", f"Position #{r['id']}: kunde inte följas ({e})", "medium", dedupe=f"err:{r['id']}:{_day()}")
             continue
         for h in v["hints"]:
-            key = hashlib.md5(h["text"].encode()).hexdigest()[:8]
-            if db.event("position_hint", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: {h['text']}", SEV[h["sev"]], v["asset_id"],
+            key = hashlib.md5(re.sub(r"[\d.,]+", "#", h["text"]).encode()).hexdigest()[:8]        # utan siffror: priset ändras varje tick men tipset är detsamma
+            sev_h = SEV[h["sev"]] if v["mode"] == "real" else "info"                                  # övningspositioner pushar aldrig (tydlig åtskillnad mot riktiga)
+            if db.event("position_hint", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: {h['text']}", sev_h, v["asset_id"],
                         v["proposal_id"], v["id"], dedupe=f"hint:{v['id']}:{key}:{_day()}"):
                 n += 1
-        if v["mode"] == "real" and v.get("levels") and v.get("underlying", {}).get("price"):
+        fr = (v.get("underlying") or {}).get("freshness") or {}
+        trusted = fr.get("state") in ("LIVE", "FÖRSENAD", "FÖRDRÖJD", "STÄNGD")          # larma aldrig på cachad/saknad kurs
+        age = fr.get("age_s") or 0
+        agetxt = f" (kursen är {age // 60} min gammal)" if age > 900 and fr.get("state") != "STÄNGD" else ""
+        if v["mode"] == "real" and trusted and v.get("levels") and v.get("underlying", {}).get("price"):
             L, u, nm = v["levels"], v["underlying"]["price"], v["instrument"]["name"]
             if u >= L["t1"]:
                 n += bool(db.event("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}. Sälj nu och ta ut vinsten.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
             elif u <= L["stop"]:
-                n += bool(db.event("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}. Sälj nu.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}"))
+                n += bool(db.event("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}{agetxt}. Sälj nu.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}:{_day()}"))
             hold = ((v.get("plan") or {}).get("plan") or {}).get("horizon_bars")
             if hold and time.time() - v["opened_at"] > hold * 86400 * 7 / 5 + 86400:
                 n += bool(db.event("time_out", f"TID UT: {nm}. Målet nåddes inte inom {hold} dagar. Sälj oavsett resultat.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
@@ -69,6 +75,8 @@ def check_watched(md) -> int:
     n = 0
     for p in db.q("SELECT * FROM proposals WHERE engine_state='AKTIV' AND user_state IN ('NY','BEVAKAS')"):
         v = db.one("SELECT plan_json FROM plan_versions WHERE proposal_id=? ORDER BY version DESC LIMIT 1", (p["id"],))
+        if not v:
+            continue
         s = json.loads(v["plan_json"])
         try:
             q = md.quote(p["asset_id"], cache_only=True)
@@ -184,4 +192,13 @@ def check_forward_done() -> int:
 
 
 def run_all(md) -> dict:
-    return {"filled": check_pending(md), "position_events": check_positions(md), "watch_events": check_watched(md), "fast": check_fast_moves(md), "hot": check_hot(md), "strategy": check_strategy_signals(md), "forward": check_forward_done()}
+    """Varje kontroll körs isolerat: kraschar en (dålig data, trasig post) ska övriga – särskilt STOP/MÅL-larmen – ändå köras och skickas."""
+    out = {}
+    for name, fn in (("filled", check_pending), ("position_events", check_positions), ("watch_events", check_watched), ("fast", check_fast_moves),
+                     ("hot", check_hot), ("strategy", check_strategy_signals), ("forward", lambda m: check_forward_done())):
+        try:
+            out[name] = fn(md)
+        except Exception as e:  # noqa: BLE001
+            out[name] = f"fel: {type(e).__name__}"
+            db.event("monitor_error", f"Kontrollen '{name}' kraschade: {type(e).__name__}: {e}", "medium", dedupe=f"mon:{name}:{_day()}")
+    return out

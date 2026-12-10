@@ -94,9 +94,12 @@ def job_analysis():
 
 
 def job_monitor():
-    out = monitor.run_all(md)
-    notify.watchdog(HEALTH.snapshot())
-    out["notify"] = notify.dispatch()
+    out = {}
+    try:
+        out = monitor.run_all(md)
+        notify.watchdog(HEALTH.snapshot())
+    finally:                                                    # notiser skickas även om en kontroll kraschat
+        out["notify"] = notify.dispatch()
     return out
 
 
@@ -133,6 +136,10 @@ async def lifespan(app):
     if config.is_public() and (not config.access_token() or len(config.access_token()) < 24):
         raise RuntimeError("Publikt läge kräver ANALYST_ACCESS_TOKEN med minst 24 tecken (slumpad). Sätt den i Render → Environment.")
     db.init()
+    try:
+        proposals.cleanup_orphans()
+    except Exception:  # noqa: BLE001
+        pass
     seed_assets()
     playbook.load_static()
     token()

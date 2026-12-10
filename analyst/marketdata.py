@@ -184,8 +184,10 @@ def freshness(tf: str, source: str, meta: dict, last_ts: int | None, fetched_at:
         state, label = "NO_DATA", "INGEN DATA"
     elif served_from_cache:
         state, label = "CACHAD", "CACHAD – källan svarar inte"
-    elif market_open is False:
+    elif market_open is False and (age is None or age < 5 * 86400):
         state, label = "STÄNGD", "MARKNAD STÄNGD"
+    elif market_open is False:                                    # sessionstiderna är från en gammal hämtning: det är inte "stängd", det är inaktuellt
+        state, label = "CACHAD", f"INAKTUELL – senaste kurs {(age or 0) // 86400} d gammal"
     elif delay:
         state, label = "FÖRDRÖJD", f"FÖRDRÖJD ~{int(delay) // 60} min"
     elif age is not None and age <= 180:  # kursens verkliga ålder, oberoende av tidsintervall

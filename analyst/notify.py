@@ -75,16 +75,16 @@ def dispatch(transport=None, now: float | None = None) -> dict:
     now = now or time.time()
     if not channels():
         return {"sent": 0, "skipped": "ingen kanal konfigurerad"}
-    sent_h = db.one("SELECT COUNT(*) n FROM notify_log WHERE ts>? AND ok=1", (now - 3600,))["n"]
+    sent_h = db.one("SELECT COUNT(*) n FROM notify_log WHERE ts>? AND ok=1 AND event_id IN (SELECT id FROM events WHERE severity<>'critical')", (now - 3600,))["n"]
     hour = datetime.fromtimestamp(now, SE).hour
     quiet = hour >= QUIET[0] or hour < QUIET[1]
-    pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND ts>? ORDER BY id", (now - 12 * 3600,))
-    sent = 0
+    pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND ts>? ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, id", (now - 12 * 3600,))
+    sent = counted = 0
     for e in pend:
         if quiet and e["severity"] != "critical":
             continue                                         # väntar tills tysta timmar slutat (inom 12 h-fönstret)
-        if sent_h + sent >= MAX_PER_HOUR:
-            break
+        if e["severity"] != "critical" and sent_h + counted >= MAX_PER_HOUR:
+            continue                                         # taket gäller inte kritiska larm (STOP NÅDD) och de skickas först
         title = {"buy_signal": "KÖP", "target_hit": "MÅL NÅTT", "stop_hit": "STOP NÅDD", "time_out": "TID UT"}.get(e["kind"]) or (e["kind"] or "händelse")
         res = send(title, e["message"], e["severity"], transport)
         for r in res:
@@ -92,6 +92,8 @@ def dispatch(transport=None, now: float | None = None) -> dict:
         if any(r["ok"] for r in res):
             db.x("UPDATE events SET notified=1 WHERE id=?", (e["id"],))
             sent += 1
+            if e["severity"] != "critical":
+                counted += 1
     return {"sent": sent, "pending": len(pend), "quiet": quiet}
 
 

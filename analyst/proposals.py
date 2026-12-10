@@ -56,9 +56,9 @@ def versions(pid: str) -> list[dict]:
     return rows
 
 
-def latest_snap(pid: str) -> dict:
+def latest_snap(pid: str) -> dict | None:
     r = db.one("SELECT plan_json FROM plan_versions WHERE proposal_id=? ORDER BY version DESC LIMIT 1", (pid,))
-    return json.loads(r["plan_json"])
+    return json.loads(r["plan_json"]) if r else None
 
 
 def _add_version(pid: str, snap: dict, reason: str) -> int:
@@ -92,9 +92,23 @@ def _legacy_buy() -> bool:
 
 
 def sync(asset_id: str, a: dict) -> dict | None:
-    """Anropas efter varje ny analys. Returnerar förslaget om något hände."""
+    """Anropas efter varje ny analys. Hela synken är en transaktion: förslag + första version skapas atomärt och två samtidiga synkar kan inte krocka
+    (annars IntegrityError/dubbla förslag, och en avbruten körning kunde lämna ett förslag utan version)."""
     if not a.get("ok"):
         return None
+    with db.tx():
+        return _sync(asset_id, a)
+
+
+def cleanup_orphans() -> int:
+    """Städa förslag utan någon planversion (rest av avbruten körning) så att de inte kraschar bevakningen."""
+    n = len(db.q("SELECT id FROM proposals WHERE id NOT IN (SELECT proposal_id FROM plan_versions)"))
+    if n:
+        db.x("DELETE FROM proposals WHERE id NOT IN (SELECT proposal_id FROM plan_versions) AND id NOT IN (SELECT proposal_id FROM positions WHERE proposal_id IS NOT NULL)")
+    return n
+
+
+def _sync(asset_id: str, a: dict) -> dict | None:
     snap = snapshot(a)
     active = a["status"] in ACTIVE
     cur = db.one("SELECT * FROM proposals WHERE asset_id=? AND engine_state='AKTIV' ORDER BY created_at DESC LIMIT 1", (asset_id,))
@@ -117,6 +131,9 @@ def sync(asset_id: str, a: dict) -> dict | None:
         return db.one("SELECT * FROM proposals WHERE id=?", (pid,))
     pid = cur["id"]
     old = latest_snap(pid)
+    if old is None:                                              # förslag utan version: skapa första versionen i stället för att krascha
+        _add_version(pid, snap, "Återskapad första analys")
+        return db.one("SELECT * FROM proposals WHERE id=?", (pid,))
     open_pos = db.q("SELECT id FROM positions WHERE proposal_id=? AND state IN ('open','PENDING')", (pid,))
     if not active:
         reason = f"Analysens förutsättningar håller inte längre (status {a['status']}). " + "; ".join(a["against"][:2])
