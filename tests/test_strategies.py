@@ -6,6 +6,14 @@ from analyst import config, db, monitor, playbook, strategies
 from test_command_center import tdb  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _old_data_ok(monkeypatch):
+    """Testserier har gamla datum – åldersgränsen för live-signaler stängs av här (testas separat)."""
+    from analyst import strategies as _s
+    monkeypatch.setattr(_s, "MAX_SIGNAL_AGE_DAYS", 10**6)
+
+
+
 def series(n=500, seed=1, jump=False):
     rng = np.random.default_rng(seed)
     r = rng.normal(0.0003, 0.01, n)

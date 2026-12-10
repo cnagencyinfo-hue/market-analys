@@ -52,6 +52,14 @@ def active(status="MÖJLIG ENTRY", lev=5):
     return a
 
 
+@pytest.fixture(autouse=True)
+def _old_data_ok(monkeypatch):
+    """Testserier har gamla datum – åldersgränsen för live-signaler stängs av här (testas separat)."""
+    from analyst import strategies as _s
+    monkeypatch.setattr(_s, "MAX_SIGNAL_AGE_DAYS", 10**6)
+
+
+
 def test_buy_signal_event_has_a_concrete_instruction_and_no_amounts(tdb):
     p = proposals.sync("gold", active())
     ev = db.one("SELECT * FROM events WHERE kind='buy_signal'")

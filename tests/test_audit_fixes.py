@@ -44,3 +44,24 @@ def test_stale_cache_is_not_market_closed():
     assert f["state"] == "CACHAD" and "INAKTUELL" in f["label"]
     meta2 = {"reg_start": now - 20 * 3600, "reg_end": now - 14 * 3600, "price_ts": now - 14 * 3600}
     assert marketdata.freshness("1d", "yahoo:x", meta2, now - 14 * 3600, now - 100, False, now=now)["state"] == "STÄNGD"
+
+
+def test_stake_rounds_down_and_respects_exposure(tdb):
+    from analyst import risk
+    prof = {"max_leveraged_exposure": 50000}
+    s = risk.stake_for(1000, 4.8, 3, {"max_leveraged_exposure": 10**9})                  # 20 833 kr -> avrundas NEDÅT
+    assert s == 20830 and s * 4.8 / 100 <= 1000
+    assert risk.stake_for(1000, 1.0, 3, prof) <= 50000 / 3  # exponeringstak
+    for _ in range(200):                                     # en rimlig insats ska alltid passera gate
+        import random
+        loss = random.uniform(2, 40)
+        st = risk.stake_for(1000, loss, 3, {"max_leveraged_exposure": 10**9})
+        assert st * loss / 100 <= 1000 + 1e-9
+
+
+def test_stale_data_gives_no_signal(tdb):
+    from analyst import strategies
+    now = int(time.time())
+    for i in range(3):
+        db.x("INSERT OR REPLACE INTO bars(asset_id,tf,ts,o,h,l,c) VALUES('gold','1d',?,1,1,1,1)", (now - 30 * 86400 + i * 86400,))
+    assert strategies.signal_for("gold") is None

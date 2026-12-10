@@ -320,21 +320,25 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
     maxp = max_positions or int(prof["max_positions"])
     max_risk = float(prof["max_open_risk"])
     ts_all = [x for x in _trades_cached(days, profile) if x["signal_ts"] >= since_ts and x["state"] in ("stängd", "öppen")]
-    taken, skipped, live = [], {"platser": 0, "risk": 0}, []
+    taken, skipped, live = [], {"platser": 0, "risk": 0, "exponering": 0}, []
+    max_exp = float(prof.get("max_leveraged_exposure") or 0)
     if ranked:                                                          # samma dag: mest volatila först (samma prioritet som köpnotiserna)
         ts_all.sort(key=lambda x: (x["signal_ts"] // 86400, -x["atr_pct"]))
     for x in ts_all:
-        live = [(e, r) for e, r in live if e > x["signal_ts"]]
+        live = [(e, r, ex) for e, r, ex in live if e > x["signal_ts"]]
         L = min(LEVS, key=lambda v: abs(v - min(risk.LEV_CAP.get(x["cls"], 2), int(prof["max_leverage"]))))
         stop_loss = L * x["stop_atr"] * x["atr_pct"] / 100                     # förlust vid stop som andel av insatsen (utan gap)
-        stake = risk_kr / max(0.02, stop_loss)
+        stake = risk.stake_for(risk_kr, max(2.0, stop_loss * 100), L, prof)     # samma storleksregel som köpnotiserna (avrundar nedåt, respekterar exponeringstaket)
         if len(live) >= maxp:
             skipped["platser"] += 1
             continue
-        if sum(r for _, r in live) + risk_kr > max_risk + 1e-9:
+        if sum(r for _, r, _ in live) + risk_kr > max_risk + 1e-9:
             skipped["risk"] += 1
             continue
-        live.append((x.get("exit_ts") or (x["signal_ts"] + max(1, int(x["hold"])) * 86400 * 1.5), risk_kr))
+        if max_exp and sum(ex for _, _, ex in live) + stake * L > max_exp + 1e-9:
+            skipped["exponering"] += 1
+            continue
+        live.append((x.get("exit_ts") or (x["signal_ts"] + max(1, int(x["hold"])) * 86400 * 1.5), risk_kr, stake * L))
         taken.append({**x, "lev_used": L, "stake": stake, "pnl": stake * x["ret"][L]})
     closed = [x for x in taken if x["state"] == "stängd"]
     curve, cum, peak, mdd = [], 0.0, 0.0, 0.0

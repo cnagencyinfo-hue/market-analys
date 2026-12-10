@@ -310,6 +310,17 @@ def sizing_inputs() -> tuple[float, float]:
     return cap, pct
 
 
+def stake_for(risk_kr: float, loss_at_stop_pct: float, lev: float, prof: dict | None = None, default: float = 5000.0) -> float:
+    """Insats så att förlusten vid stop = risk_kr, avrundad NEDÅT till 10 kr (uppåt-avrundning gav förlust några ören över gränsen och blockerade
+    ~45 % av giltiga signaler) och aldrig över exponeringsgränsen (insats × hävstång ≤ max_leveraged_exposure)."""
+    prof = prof or profile()
+    stake = risk_kr / (loss_at_stop_pct / 100) if loss_at_stop_pct and loss_at_stop_pct > 0 else default
+    cap = float(prof.get("max_leveraged_exposure") or 0)
+    if cap > 0 and lev > 0:
+        stake = min(stake, cap / lev)
+    return float(max(0.0, math.floor(stake / 10) * 10))
+
+
 def sizing(asset_id: str, cls: str, lp: dict, stake_default: float, capital: float, risk_pct: float) -> dict:
     """Föreslagen hävstång (tak från forskningen, ett steg ned vid hög volatilitet) och insats så att förlust vid stop ≈ risk_pct av kapitalet."""
     ok = sorted(r["lev"] for r in lp["rows"] if r["ok"])
@@ -328,5 +339,9 @@ def sizing(asset_id: str, cls: str, lp: dict, stake_default: float, capital: flo
         why.append(f"lugnt läge (volatilitet {vs['ratio']:.2f}× normal) – ingen höjning ändå, riktningen är inte säkrad")
     row = next(r for r in lp["rows"] if r["lev"] == lev)
     max_loss = capital * risk_pct / 100
-    stake = max_loss / (row["loss_at_stop_pct"] / 100) if row["loss_at_stop_pct"] > 0 else stake_default
-    return {"lev": lev, "stake": round(stake, -1), "risk_kr": max_loss, "risk_pct": risk_pct, "capital": capital, "vol": vs, "why": why}
+    stake = stake_for(max_loss, row["loss_at_stop_pct"], lev, default=stake_default)
+    wanted = max_loss / (row["loss_at_stop_pct"] / 100) if row["loss_at_stop_pct"] > 0 else stake
+    if stake < wanted - 10:
+        why.append(f"insatsen sänkt från {wanted:,.0f} till {stake:,.0f} kr för att hålla hävstångsexponeringen under din gräns".replace(",", " "))
+    risk_kr = stake * row["loss_at_stop_pct"] / 100 if row["loss_at_stop_pct"] > 0 else max_loss
+    return {"lev": lev, "stake": stake, "risk_kr": min(max_loss, risk_kr), "risk_pct": risk_pct, "capital": capital, "vol": vs, "why": why}

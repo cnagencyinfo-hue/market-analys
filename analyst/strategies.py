@@ -674,6 +674,7 @@ def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
 
 # ------------------------------------------------------------------ integration: signal, plan, hävstångsprodukt
 _SIG_CACHE: dict = {}
+MAX_SIGNAL_AGE_DAYS = 6          # helg + helgdag ryms; längre än så = datat är inte färskt
 
 
 def signal_for(aid: str) -> dict | None:
@@ -684,6 +685,8 @@ def signal_for(aid: str) -> dict | None:
     from . import db
     last = db.one("SELECT MAX(ts) AS t FROM bars WHERE asset_id=? AND tf='1d'", (aid,))
     key = (last or {}).get("t")
+    if key is None or time.time() - key > MAX_SIGNAL_AGE_DAYS * 86400:      # gammal data (källa nere/avnoterad) får aldrig ge köpnotis
+        return None
     key = (key, profile_name(), int(time.time() // 900))    # 15-min-hink: dagens stapel kan gå från pågående till avslutad utan att få ny tidsstämpel
     hit = _SIG_CACHE.get(aid)
     if hit and hit[0] == key:
