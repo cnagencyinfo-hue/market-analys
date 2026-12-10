@@ -1,0 +1,17 @@
+name: Deploy till Render
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "analyst/static_data/intraday_seed.csv.gz"
+  workflow_dispatch: {}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Starta deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "RENDER_DEPLOY_HOOK saknas som secret - hoppar över"; exit 0; fi
+          curl -fsS -X POST "$HOOK" && echo "Deploy startad"
