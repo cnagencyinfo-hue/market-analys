@@ -1,0 +1,84 @@
+# Granskning av hela systemet (natten 10–11 december)
+
+Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/strategikorrekthet, gränssnitt) + en regressionsgranskning av ändringarna. Allt hittat har verifierats med skript eller test innan det rättades. Detaljrapporterna ligger i RESEARCH.md §17–§18 och i testerna (`tests/test_audit_fixes.py`, `tests/test_stats.py`).
+
+## 1. Det viktigaste (läs detta)
+
+1. **Matematiken säger: det finns ingen bevisad fördel i aktiesignalerna.** När man mäter mot slumpköp (samma tillgång, samma stop/mål/tid, samma år) är överskottet för Aktier/Studs −0,04 % per affär (intervall −0,77…+0,69). Det som såg ut som "bevisat" var marknadens uppgång plus överlevnadsbias (dagens storbolag). Enda gruppen med spår av verklig fördel: **Månadsskifte på index** (+0,22 % per affär, p 0,04; efter 2013 halverad till ca +0,14 %). Se RESEARCH §18.
+2. **Kontoresultatet var för snällt på tre sätt (rättat):** tillgångsurvalet tittade på framtiden, courtage saknades och beviskortet testade mot noll i stället för mot slump. Ärlig uppspelning 2016→: **+39 % på 10,9 år (ca +3 %/år på kapitalet vid 1 % risk), max nedgång −23 %, Sharpe 0,51.** Med minimicourtage 39 kr per sida faller det till ca +10 tkr av 100 tkr kapital: *små insatser med fast minimicourtage är förlustaffärer i förväg.*
+3. **Dagshandel på intraday-data går inte att bedöma** (bara 48 dagar data). Veckohandel via tvärsnittseffekter (reversal/momentum) har krympt till 0,05–0,13 % per vecka, under spread och courtage.
+4. Appen lägger aldrig ordrar och visar inte påhittad data. Det är fortfarande sant och verifierat.
+
+## 2. Vad som är bra
+
+- Inga automatiska ordrar, ingen påhittad data, tydlig separation riktigt/paper (verifierat).
+- Signal- och utgångsmatematiken är fri från framåtblick: trunkeringstest 9 tillgångar × 25 skärpunkter × 22 strategier ger identiska signaler; vektoriserade utgångar och den enskilda simuleringen stämmer i 300/300 affärer; produktavkastning matchar en oberoende dagssimulering (max diff 1e-15).
+- Gap över stop fylls på öppningen (ärligt), stop före mål samma dag.
+- Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
+- Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
+- Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
+- 190 automatiska tester.
+
+## 3. Vad som var dåligt / kryphål, och vad som är rättat
+
+| Område | Fynd | Status |
+|---|---|---|
+| Backtest | Tillgångsfilter "validerad" såg hela historiken (framtidsläckage) | **Rättat**: kvalificering först efter egna tidigare affärer (testad). Resultat +69 % → +45 % |
+| Backtest | Courtage saknades i alla simuleringar | **Rättat** i uppspelningen + kostnadskänslighetstabell. Övriga labb (lab/leverlab/history) har fortfarande bara spread/finansiering |
+| Bevis | Test mot noll ⇒ slumpköp "klarar" också. Permutationstest hade p-golv som gjorde Holm omöjlig | **Rättat**: överskott mot matchad kontroll, klusterrobust p utan golv |
+| Bevis | "+0,89 % per affär" var månadsviktat (3–5× för stort) | **Rättat**: poolat överskott visas |
+| Signal | Köpsignal på pågående dagsstapel (repaint), signalcache fryste dagen | **Rättat**, åldersgräns 6 dagar |
+| Signal | 46 % av giltiga köpsignaler blockerades tyst av insatsavrundning | **Rättat** (avrunda nedåt, exponeringstak) |
+| Notiser | En enda felpunkt: kraschar en kontroll tystnar alla (inkl. STOP-larm) | **Rättat**: isolerade kontroller, kritiska larm först, utan timtak, 8 försök |
+| Notiser | Positionstips skapade ny notis varje kurstick; paper larmade som riktigt | **Rättat** |
+| Data | Cachad inaktuell kurs visades som "MARKNAD STÄNGD" | **Rättat** (INAKTUELL – N d gammal) |
+| Data | Dubbletter av dagsstaplar vid källbyte; orimliga staplar sparades | **Rättat** + städning av befintliga dubbletter |
+| Data | En trasig symbol satte hela Yahoo i väntläge | **Rättat**: symbolpaus |
+| Data | NaN i API-svar ger ogiltig JSON | **Rättat** |
+| Affärer | Registrering icke-atomär; sälj före köp gav fantomvinst; ingen ångra | **Rättat**: transaktion, tidslinjekontroll, "Ta bort felregistrerad affär" |
+| Affärer | NaN/Infinity/negativa tal i POST korrumperade databasen | **Rättat** (middleware + validering) |
+| Säkerhet | Brute force kringgick via falsk X-Forwarded-For; minnestillväxt | **Rättat** |
+| Säkerhet | Default-allow utanför /api; saknade headers på tidiga svar; obegränsade strängar/tillgångar; chat utan gräns; `.token` med fel rättigheter | **Rättat** |
+| Drift | Inga larm om hängande jobb; healthz alltid "ok" | **Rättat**: jobbvakt + 503 om bevakningen stannat + banner i UI |
+| Drift | Ingen backup; gratis Render glömmer disk | **Delvis**: Ladda ner säkerhetskopia, varning om disk inte är monterad. **Åtgärd för dig: persistent disk** |
+| Drift | Databasen växte obegränsat | **Rättat**: daglig städning |
+| UI | Mobil/surfplatta bruten; klippt panel; dubbelklick gav dubbla affärer; tysta fel; köpräknare ignorerade riskregler; BEVAKA visade köpplan; riskregler ej nåbara | **Rättat** (verifierat med Playwright 375/414/768/1366) |
+| UI | Månadsskifte fel dag för NZ/AU-index (0 av 180 träffar) | **Rättat**: börsens lokala dag |
+| Statistik | Veckostatistik torsdag–onsdag | **Rättat** (måndag–söndag) |
+
+## 4. Vad som kan gå fel (riskbild)
+
+1. **Edge försvinner.** Överskottet är litet och avtagande (aktier/Djup dipp +0,41 % före 2008 → +0,13 % efter 2020). Kontrollera framåt: Framåttestet är rätt väg.
+2. **Kostnader äter vinsten.** Spread 0,3 % + finansiering + courtage mot ett överskott på ~0,1–0,2 % per affär. Små insatser är olönsamma.
+3. **Certifikatsmodellen är förenklad.** Bara dagligen ombalanserade BULL modelleras: inga knock-out/Mini Future, ingen valuta, helggapp ej inräknade i sizing. Kontrollera barriär och finansieringsnivå på just din produkt.
+4. **Överlevnadsbias** i aktieuniversumet gör alla absoluta aktietal för höga.
+5. **Gratis Render sover och glömmer.** Notiser skickas inte när tjänsten sover; registrerade affärer försvinner utan monterad disk.
+6. **Datakällor.** Yahoo/Stooq är inofficiella och kan ändras eller strypas; råvaror har vissa dåliga staplar.
+7. **Mänskligt fel.** Fel antal/pris vid registrering (nu live-summa och varning), och att köpa fast status är "väntar".
+8. **Beteende efter förlustserier.** Reglerna (paus efter förluster, dagliga/veckovisa gränser) hjälper bara om de följs.
+
+## 5. Matematiska metoder som lagts in (analyst/stats.py)
+
+Bootstrap-intervall (block), permutationstest, **klusterrobust p-värde** (per månad), Holm och Benjamini–Hochberg, Wilson-intervall, Deflated Sharpe, Monte Carlo av veckor (4/13/26 veckor, block om 4), Kelly, autokorrelation och variance ratio, regimklassning. Verktyget `tools/walkforward.py` kör walk-forward över alla 22 strategier × 36 utgångar × 3 klasser och mäter överskott mot matchad slumpkontroll före/efter en avskärning. Se RESEARCH §17–§18.
+
+## 6. Kvar att göra (ärlig lista)
+
+- Lägg courtage även i lab/leverlab/history/montecarlo (bara uppspelningen har det).
+- Punkt-i-tid-universum för aktier (historiska indexmedlemmar) eller redovisa alla aktietal som överskott mot kontroll.
+- Faktisk knock-out/Mini Future-modell med barriär och finansieringsnivå.
+- Intradagsdata är för kort (48 dagar) för att säga något om dagshandel.
+- Pinna GitHub Actions till commit-SHA (kunde inte slås upp härifrån). Lås exakta beroenden med lockfile.
+- Städa bort död UI-kod (renderJournal, renderProposals m.fl.).
+- Mark-to-market-nedgång (nu mäts nedgång vid avslut).
+- Beredskapslistan på Bevis-sidan kräver pappersaffärer som inte går att skapa i nuvarande UI.
+
+## 7. Det här måste du göra själv
+
+1. Sätt `NTFY_TOPIC` på Render och prenumerera i ntfy-appen (annars inga notiser).
+2. Lägg till en **persistent disk** på Render och sätt `ANALYST_DATA_DIR=/var/data`; annars försvinner registrerade affärer vid omstart. Ladda ner säkerhetskopia (Notiser) tills dess.
+3. GitHub-secret `RENDER_DEPLOY_HOOK` och kontrollera att Render `autoDeploy` är på (eller kör Manual Deploy).
+4. Ändra kapital under "Ändra kapital" om du vill ha rätt kronbelopp.
+5. Kontrollera produktens barriär/finansieringsnivå och courtageklass på Avanza innan första riktiga affär.
+6. Uppsök en gratis pingtjänst (t.ex. UptimeRobot) mot `/healthz` så att tjänsten inte somnar under börstid.
+
+*Inte finansiell rådgivning. Ingenting här är en prognos.*
