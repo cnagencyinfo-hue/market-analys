@@ -415,7 +415,7 @@ async function renderCapital() {
   let r; try { r = await api('/api/risk'); } catch (e) { box.innerHTML = ''; return; }
   const p = r.profile;
   box.innerHTML = `<div class="capline">Kapital <b>${fmt(p.capital, 0)} kr</b> · risk per affär högst <b>${fmt(p.max_loss_per_trade, 0)} kr</b> · total öppen risk högst <b>${fmt(p.max_open_risk, 0)} kr</b> · dagsförlust högst <b>${fmt(p.daily_loss_limit, 0)} kr</b> <button class="btn sec small" id="capEdit">Ändra kapital</button></div>`;
-  $('#capEdit').onclick = () => modal('Ditt kapital för den här strategin', [{ type: 'info', html: '<div class="mut small">Insats och alla förlustgränser räknas om efter kapitalet: 1 % per affär, 3 % total öppen risk, 2 % per dag, 4 % per vecka. Riskreglerna ligger fast på de här nivåerna.</div>' }, { name: 'capital', label: 'Kapital (kr)', type: 'number', value: p.capital, step: 'any' }],
+  $('#capEdit').onclick = () => modal('Ditt kapital för den här strategin', [{ type: 'info', html: '<div class="mut small">Insats och alla förlustgränser räknas om efter kapitalet: 1 % per affär, 3 % total öppen risk, 2 % per dag, 4 % per vecka. Du kan finjustera under Notiser → Dina regler.</div>' }, { name: 'capital', label: 'Kapital (kr)', type: 'number', value: p.capital, step: 'any' }],
     async v => { await api('/api/capital', { method: 'POST', body: { capital: num(v.capital) } }); S._listSig = null; renderCapital(); renderBuyBlock(); }, 'Spara');
 }
 async function renderProfile(set) {
@@ -829,20 +829,17 @@ function limBox(s, t) { return `<div class="card"><h3><span>${t}</span><span cla
   <div class="kv"><div>Idag<b class="${s.day_pnl >= 0 ? 'up' : 'dn'}">${fmt(s.day_pnl, 0)}</b></div><div>Veckan<b class="${s.week_pnl >= 0 ? 'up' : 'dn'}">${fmt(s.week_pnl, 0)}</b></div><div>Förluster i rad<b>${s.loss_streak}</b></div><div>Öppna pos.<b>${s.n_open}</b></div>
   <div>Öppen risk<b>${fmt(s.open_risk, 0)}</b></div><div>Exponering<b>${fmt(s.exposure, 0)}</b></div></div></div>`; }
 async function renderRisk(el) {
-  const [r, cal, nf] = await Promise.all([api('/api/risk'), api('/api/calendar?days=30'), api('/api/notify')]);
+  const [r, cal] = await Promise.all([api('/api/risk'), api('/api/calendar?days=30')]);
   el.innerHTML = limBox(r.real, 'Gränser – verkliga') + limBox(r.paper, 'Gränser – paper') +
     `<div class="sec-t">Dina regler (gäller nya förslag och paper; verkliga affärer varnas efteråt)</div><form id="riskForm" class="gridf">${Object.keys(r.defaults).map(k => `<div class="fld"><label>${esc(RLAB[k] || k)}</label><input name="${k}" type="number" step="any" value="${r.profile[k]}"></div>`).join('')}</form><div class="row"><button class="btn small" id="riskSave">Spara regler</button><span id="riskMsg" class="small"></span></div>
     <div class="sec-t">Händelsekalender (inga nya entries nära stora händelser)</div>
     ${cal.length ? `<table>${cal.map(c => `<tr><td>${dt(c.ts)}</td><td>${esc(c.name)}</td><td>${c.verified ? '<span class="ok small">verifierad</span>' : `<span class="small" style="color:var(--warn)">uppskattad</span> <button class="btn sec small" data-v="${c.id}">Bekräfta</button>`}</td><td><button class="btn dng small" data-d="${c.id}">×</button></td></tr>`).join('')}</table>` : '<div class="mut small">Inga händelser inlästa.</div>'}
-    <div class="row"><button class="btn sec small" id="calRef">Uppdatera från Fed</button><button class="btn sec small" id="calAdd">+ Egen händelse</button></div><div class="mut small">FOMC hämtas från federalreserve.gov. Jobbdata och KPI är UPPSKATTADE (BLS blockerar automatisk hämtning) – bekräfta eller rätta datum själv.</div>
-    <div class="sec-t">Mobilnotiser</div><div class="small">${nf.channels.length ? 'Aktiva kanaler: <b>' + nf.channels.join(', ') + '</b>' : '<span class="no">Ingen kanal konfigurerad.</span> ' + esc(nf.help)}</div>
-    <div class="row"><button class="btn sec small" id="ntTest" ${nf.channels.length ? '' : 'disabled'}>Skicka testnotis</button></div><div class="mut small">Köpnotiser innehåller produkt, föreslagen insats och nivåer i kr, men inga kontouppgifter. Använd en slumpad, hemlig ntfy-topic. Tysta timmar 22–07: bara stop-notiser skickas då, övriga väntar till 07.</div>`;
-  $('#riskSave').onclick = async () => { const f = Object.fromEntries(new FormData($('#riskForm'))); Object.keys(f).forEach(k => f[k] = Number(f[k])); try { await api('/api/risk', { method: 'POST', body: f }); $('#riskMsg').textContent = ' Sparat'; renderRight(); } catch (e) { $('#riskMsg').innerHTML = `<span class="no"> ${esc(e.message)}</span>`; } };
-  el.querySelectorAll('[data-v]').forEach(b => b.onclick = async () => { await api(`/api/calendar/${b.dataset.v}/verify`, { method: 'POST' }); renderRight(); });
-  el.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { await api(`/api/calendar/${b.dataset.d}`, { method: 'DELETE' }); renderRight(); });
-  $('#calRef').onclick = async () => { const r2 = await api('/api/calendar/refresh', { method: 'POST' }); if (r2.error) alert(r2.error); renderRight(); };
-  $('#calAdd').onclick = () => modal('Egen händelse', [{ name: 'name', label: 'Namn' }, { name: 'ts', label: 'Tid', type: 'datetime-local' }], async v => { await api('/api/calendar', { method: 'POST', body: { name: v.name, ts: Math.floor(new Date(v.ts).getTime() / 1000) } }); renderRight(); });
-  $('#ntTest').onclick = async () => { try { await api('/api/notify/test', { method: 'POST' }); alert('Skickad'); } catch (e) { alert(e.message); } };
+    <div class="row"><button class="btn sec small" id="calRef">Uppdatera från Fed</button><button class="btn sec small" id="calAdd">+ Egen händelse</button></div><div class="mut small">FOMC hämtas från federalreserve.gov. Jobbdata och KPI är UPPSKATTADE (BLS blockerar automatisk hämtning) – bekräfta eller rätta datum själv.</div>`;
+  $('#riskSave').onclick = async () => { const f = Object.fromEntries(new FormData($('#riskForm'))); Object.keys(f).forEach(k => f[k] = Number(f[k])); try { await api('/api/risk', { method: 'POST', body: f }); $('#riskMsg').textContent = ' Sparat'; renderPage(); } catch (e) { $('#riskMsg').innerHTML = `<span class="no"> ${esc(e.message)}</span>`; } };
+  el.querySelectorAll('[data-v]').forEach(b => b.onclick = async () => { await api(`/api/calendar/${b.dataset.v}/verify`, { method: 'POST' }); renderPage(); });
+  el.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { await api(`/api/calendar/${b.dataset.d}`, { method: 'DELETE' }); renderPage(); });
+  $('#calRef').onclick = async () => { const r2 = await api('/api/calendar/refresh', { method: 'POST' }); if (r2.error) alert(r2.error); renderPage(); };
+  $('#calAdd').onclick = () => modal('Egen händelse', [{ name: 'name', label: 'Namn' }, { name: 'ts', label: 'Tid', type: 'datetime-local' }], async v => { await api('/api/calendar', { method: 'POST', body: { name: v.name, ts: Math.floor(new Date(v.ts).getTime() / 1000) } }); renderPage(); });
 }
 async function renderCalib(el) {
   let t; try { t = await api('/api/calib'); } catch (e) { return; }
@@ -1112,7 +1109,7 @@ function renderPage() {
   if (p === 'home') return renderHome();
   if (p === 'hist') return renderHistory();
   if (p === 'lab') return renderLab();
-  const m = { fwd: [' Framåttest', renderForward], events: [' Notiser', renderEvents], research: [' Bevis', async b => { for (const f of [renderResearch, renderCalib, renderIntraday]) { try { await f(b); } catch (e) { b.insertAdjacentHTML('beforeend', `<div class="errbox">${esc(e.message)}</div>`); } } }], learn: [' Lär dig', renderLearn] }[p];
+  const m = { fwd: [' Framåttest', renderForward], events: [' Notiser', async b => { await renderEvents(b); const d = document.createElement('div'); d.id = 'riskBox'; b.appendChild(d); try { await renderRisk(d); } catch (e) { d.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; } }], research: [' Bevis', async b => { for (const f of [renderResearch, renderCalib, renderIntraday]) { try { await f(b); } catch (e) { b.insertAdjacentHTML('beforeend', `<div class="errbox">${esc(e.message)}</div>`); } } }], learn: [' Lär dig', renderLearn] }[p];
   if (!m) return renderHome();
   const b = wrap(m[0]); Promise.resolve(m[1](b)).catch(e => { b.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; });
 }
