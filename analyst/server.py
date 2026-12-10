@@ -118,6 +118,7 @@ def job_forward():
     forward_cached(0)
     forward.history()                                   # värm Historik-sidans standardvy
     forward.profile_compare()
+    forward.replay(int(time.time()) - 90 * 86400)
     return True
 
 
@@ -667,6 +668,17 @@ def set_profile(body: dict):
     db.set_setting("trade_profile", name)
     strategies._SIG_CACHE.clear()
     return forward.profile_compare()
+
+
+@app.get("/api/forward/replay")
+def forward_replay(since: str = "start"):
+    """Alla köplägen sedan teststart (eller N dagar bakåt) uppspelade i kronor på ditt kapital."""
+    w = forward.window()
+    ts = w["start_ts"] if since == "start" else int(time.time()) - int(max(7, min(int(since), 1100))) * 86400
+    out = forward.replay(ts)
+    out["before_start"] = ts < w["start_ts"]
+    out["start"] = w["start"]
+    return out
 
 
 @app.get("/api/forward")

@@ -277,3 +277,47 @@ def profile_compare(days: int = 1095) -> dict:
         w, l = r[r > 0].sum(), -r[r < 0].sum()
         out[name] = {"n": len(r), "win": float((r > 0).mean()), "win_studs": float((rs > 0).mean()) if len(rs) >= 20 else None, "mean_studs": float(rs.mean()) if len(rs) >= 20 else None, "n_studs": len(rs), "mean": float(r.mean()), "pf": float(w / l) if l > 0 else None, "worst": float(r.min()), "text": strategies.PROFILE_TEXT[name]}
     return {"current": strategies.profile_name(), "profiles": out}
+
+
+def replay(since_ts: int, max_positions: int | None = None) -> dict:
+    """Köpkorten uppspelade sedan `since_ts`: samma strategier/profil, samma hävstångstak (risk.LEV_CAP), insats så att förlust vid stop ≈ din risk per affär,
+    och samma platsregler som köpnotiserna (max samtidiga positioner och total öppen risk, först till kvarn i tid). Allt i kronor på ditt kapital."""
+    from . import risk
+    prof = risk.profile()
+    cap, rpct = risk.sizing_inputs()
+    risk_kr = cap * rpct / 100
+    maxp = max_positions or int(prof["max_positions"])
+    max_risk = float(prof["max_open_risk"])
+    ts_all = [x for x in _trades_cached(1095) if x["signal_ts"] >= since_ts and x["state"] in ("stängd", "öppen")]
+    taken, skipped, live = [], {"platser": 0, "risk": 0}, []
+    for x in ts_all:
+        live = [(e, r) for e, r in live if e > x["signal_ts"]]
+        L = min(LEVS, key=lambda v: abs(v - min(risk.LEV_CAP.get(x["cls"], 2), int(prof["max_leverage"]))))
+        stop_loss = L * x["stop_atr"] * x["atr_pct"] / 100                     # förlust vid stop som andel av insatsen (utan gap)
+        stake = risk_kr / max(0.02, stop_loss)
+        if len(live) >= maxp:
+            skipped["platser"] += 1
+            continue
+        if sum(r for _, r in live) + risk_kr > max_risk + 1e-9:
+            skipped["risk"] += 1
+            continue
+        live.append((x.get("exit_ts") or (x["signal_ts"] + max(1, int(x["hold"])) * 86400 * 1.5), risk_kr))
+        taken.append({**x, "lev_used": L, "stake": stake, "pnl": stake * x["ret"][L]})
+    closed = [x for x in taken if x["state"] == "stängd"]
+    curve, cum, peak, mdd = [], 0.0, 0.0, 0.0
+    for x in sorted(closed, key=lambda x: x["exit_ts"]):
+        cum += x["pnl"]
+        peak = max(peak, cum)
+        mdd = min(mdd, cum - peak)
+        curve.append({"ts": x["exit_ts"], "cum": cum})
+    w = [x["pnl"] for x in closed if x["pnl"] > 0]
+    l = [x["pnl"] for x in closed if x["pnl"] <= 0]
+    open_ = [x for x in taken if x["state"] == "öppen"]
+    return {"since_ts": since_ts, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": strategies.profile_name(),
+            "kpi": {"signals": len(ts_all), "taken": len(taken), "closed": len(closed), "open": len(open_), "pnl": float(sum(w) + sum(l)), "pnl_pct": float((sum(w) + sum(l)) / cap * 100) if cap else None,
+                    "open_pnl": float(sum(x["pnl"] for x in open_)), "win": float(len(w) / len(closed)) if closed else None, "avg_win": float(np.mean(w)) if w else None, "avg_loss": float(np.mean(l)) if l else None,
+                    "max_drawdown": float(mdd), "stops": sum(1 for x in closed if str(x["reason"]).startswith("stop")), "targets": sum(1 for x in closed if str(x["reason"]).startswith("mål")),
+                    "timeouts": sum(1 for x in closed if x["reason"] == "tid")},
+            "curve": curve, "trades": [{"name": x["name"], "cls": x["cls"], "strategy_name": x["strategy_name"], "signal_ts": x["signal_ts"], "exit_ts": x.get("exit_ts"), "state": x["state"],
+                                        "reason": x["reason"], "bars": int(x["bars"]), "lev": x["lev_used"], "stake": x["stake"], "pnl": x["pnl"], "entry": x["entry"], "exit_px": x.get("exit_px"),
+                                        "hold": x["hold"]} for x in taken[::-1][:400]]}

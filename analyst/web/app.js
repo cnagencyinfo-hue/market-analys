@@ -701,12 +701,34 @@ async function renderForward(el) {
   const vs = r.vs_backtest.length ? `<div class="card"><h3>Live mot backtest (x5)</h3><table><tr><th>Strategi</th><th class="r">Live</th><th class="r">Backtest</th></tr>${r.vs_backtest.map(x => `<tr><td>${esc(clsN[x.cls] || x.cls)} · ${esc(x.name)}${x.enough ? '' : ' <span class="mut small">(för få)</span>'}</td><td class="r">${pc(x.live_mean)} <span class="mut small">n=${x.live_n}, ${x.signal_days} dagar</span></td><td class="r">${pc(x.backtest_mean)}</td></tr>`).join('')}</table></div>` : '';
   const tr = r.trades.length ? `<div class="sec-t">Senaste signaler</div><table><tr><th>Datum</th><th>Marknad</th><th>Utfall</th><th class="r">x5</th></tr>${r.trades.slice().reverse().map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">${esc(x.strategy_name)}</div></td><td>${esc(x.reason)}${x.bars ? ' · ' + x.bars + ' d' : ''}</td><td class="r ${x.ret['5'] >= 0 ? 'up' : 'dn'}">${pc(x.ret['5'])}</td></tr>`).join('')}</table>` : '';
   const ki = `<details class="more"><summary>Kända svagheter (${r.known_issues.length})</summary><ul class="ul">${r.known_issues.map(k => `<li class="small">${esc(k)}</li>`).join('')}</ul></details>`;
-  el.innerHTML = head + notes + sum + byc + vs + tr + ki;
+  el.innerHTML = head + '<div id="fwdRep"></div>' + notes + sum + byc + vs + tr + ki;
+  renderReplay();
+}
+S.fwdSince = localStorage.getItem('cc.fwd.since') || 'start';
+const REASON = s => String(s).startsWith('mål') ? 'Mål' : String(s).startsWith('stop') ? 'Stop' : s === 'tid' ? 'Tid ut' : s === 'öppen' ? 'Öppen' : s;
+async function renderReplay() {
+  const box = $('#fwdRep'); if (!box) return;
+  box.innerHTML = '<div class="skel"></div>';
+  let r; try { r = await api('/api/forward/replay?since=' + S.fwdSince); } catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  if (!$('#fwdRep')) return;
+  const k = r.kpi, opts = [['start', 'Sedan teststart'], ['90', '3 mån bakåt'], ['180', '6 mån bakåt'], ['365', '1 år bakåt']];
+  const kp = (lab, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="kl">${lab}</div><div class="kv2">${val}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
+  const rows = r.trades.map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">BULL X${x.lev} · ${esc(x.strategy_name)}</div></td><td class="r">${fmt(x.stake, 0)}</td>
+    <td>${REASON(x.reason)}${x.state === 'öppen' ? '' : ' · ' + x.bars + ' d'}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b></td></tr>`).join('');
+  box.innerHTML = `<div class="card"><h3><span>Köpkorten uppspelade i kronor</span><span class="badge">${esc(r.profile === 'jamn' ? 'profil Jämn' : 'profil Standard')}</span></h3>
+    <div class="seg small">${opts.map(([v, t]) => `<button data-fs="${v}" class="${S.fwdSince === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="small mut" style="margin:6px 0">Kapital ${fmt(r.capital, 0)} kr, risk ${fmt(r.risk_kr, 0)} kr per affär, högst ${r.max_positions} samtidiga positioner och ${fmt(r.max_open_risk, 0)} kr öppen risk, hävstång enligt köpkorten. Före teststart (${esc(r.start)}) är det in-sample: strategierna valdes på den historiken, så det visar beteende och inget löfte.</div>
+    ${r.before_start ? '<div class="warnbox">Bakåtblick, inte test: strategierna är valda på den här datan.</div>' : ''}
+    <div class="kpis">${kp('Resultat', kr(k.pnl), k.pnl >= 0 ? 'up' : 'dn', r.kpi.pnl_pct == null ? '' : (k.pnl_pct >= 0 ? '+' : '−') + fmt(Math.abs(k.pnl_pct), 1) + ' % av kapitalet')}${kp('Avslutade', k.closed, '', `${k.open} öppna`)}${kp('Vinst i', k.win == null ? '–' : fmt(k.win * 10, 0) + ' av 10')}${kp('Mål / stop / tid', `${k.targets} / ${k.stops} / ${k.timeouts}`)}${kp('Största nedgång', kr(k.max_drawdown), 'dn')}${kp('Öppet nu', kr(k.open_pnl), k.open_pnl >= 0 ? 'up' : 'dn')}</div>
+    <div class="small mut">${k.signals} köpsignaler, ${k.taken} fick plats. ${r.skipped.platser} hoppades över för att alla ${r.max_positions} platser var upptagna, ${r.skipped.risk} för total risk. Med dina regler och långa hållningstider blir det få affärer: platserna är flaskhalsen.</div>
+    ${equitySvg(r.curve)}
+    ${rows ? `<table><tr><th>Signal</th><th>Marknad</th><th class="r">Insats</th><th>Utfall</th><th class="r">Resultat</th></tr>${rows}</table>` : '<div class="mut small" style="padding:10px">Inga köpsignaler i perioden än.</div>'}</div>`;
+  box.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { S.fwdSince = b.dataset.fs; localStorage.setItem('cc.fwd.since', S.fwdSince); renderReplay(); });
 }
 async function renderEvents(el) {
   const [ev, nt] = await Promise.all([api('/api/events?limit=80'), api('/api/notify')]);
   const on = nt.channels && nt.channels.length;
-  const setup = on ? `<div class="notibox ok"> Mobilnotiser <b>på</b> (${esc(nt.channels.join(', '))}). Du får en notis när ett köpläge dyker upp eller när något du följer förändras. Inga belopp skickas.
+  const setup = on ? `<div class="notibox ok"> Mobilnotiser <b>på</b> (${esc(nt.channels.join(', '))}). Du får en notis när ett köpläge dyker upp, när målet är nått, vid stop och när tiden är slut. Köpnotisen innehåller produkt, insats och nivåer i kr, inga kontouppgifter.
       <div class="row"><button class="btn sec small" id="ntTest">Skicka testnotis</button><button class="btn sec small" id="ntGen">Byt kanalnamn</button></div>
       <div class="small mut" style="margin-top:6px">Kanal: <code>${esc(nt.topic || '(via Telegram)')}</code></div></div>`
     : `<div class="notibox"> <b>Få notis i mobilen när det är dags att köpa</b>

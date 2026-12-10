@@ -138,3 +138,16 @@ def test_jamn_profile_only_changes_bb_studs_levels(monkeypatch):
     assert std[0]["target_atr"] == 3.0
     assert (jamn[0]["stop_atr"], jamn[0]["target_atr"], jamn[0]["hold"]) == (3.0, 1.5, 20)
     assert jamn[1] == std[1]                                   # andra strategier påverkas inte
+
+
+def test_replay_sizes_by_risk_and_limits_slots(tdb, monkeypatch):
+    base = 1_700_000_000
+    def mk(i, ret3):
+        return {"name": f"A{i}", "cls": "aktier", "strategy": "bb_studs", "strategy_name": "Studs från nedre bandet", "signal_ts": base + i * 3600, "state": "stängd", "reason": "mål" if ret3 > 0 else "stop",
+                "bars": 3, "entry": 100.0, "exit_ts": base + 10 * 86400, "exit_px": 101.0, "hold": 20, "stop_atr": 3.0, "atr_pct": 2.0, "ret": {L: ret3 for L in forward.LEVS}}
+    fake = [mk(0, 0.10), mk(1, -0.20), mk(2, 0.10), mk(3, 0.10), mk(4, 0.10)]
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None: fake)
+    r = forward.replay(base - 1)
+    assert r["kpi"]["taken"] == 3 and r["skipped"]["platser"] == 2          # max 3 samtidiga positioner
+    stake = r["risk_kr"] / (3 * 3.0 * 2.0 / 100)                              # förlust vid stop = hävstång x stop-ATR x ATR%
+    assert abs(r["trades"][-1]["stake"] - stake) < 1e-6 and abs(r["kpi"]["pnl"] - (stake * 0.10 * 2 - stake * 0.20)) < 1e-6
