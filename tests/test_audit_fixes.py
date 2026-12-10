@@ -169,3 +169,34 @@ def test_export_backup_contains_user_data_and_is_valid_json(tmp_path, monkeypatc
         assert r.status_code == 200, r.text[:200]
         j = r.json()
         assert j["tables"]["trades"] and "attachment" in r.headers["content-disposition"]
+
+
+def test_prune_removes_old_rows_only(tdb):
+    import time
+    from analyst import db
+    old, new = int(time.time()) - 400 * 86400, int(time.time()) - 86400
+    for ts in (old, new):
+        db.x("INSERT INTO events(ts,kind,severity,message,dedupe) VALUES(?,?,?,?,?)", (ts, "k", "info", "m", f"d{ts}"))
+        db.x("INSERT INTO chat(ts,role,content) VALUES(?,?,?)", (ts, "user", "hej"))
+    out = db.prune()
+    assert out["events"] == 1 and out["chat"] == 1
+    assert db.one("SELECT COUNT(*) n FROM events")["n"] == 1
+
+
+def test_bad_symbol_is_paused_without_blocking_provider(monkeypatch):
+    import json, urllib.error
+    from analyst import marketdata as m
+    m.SYM_FAIL.clear(); m.HEALTH.ok("yahoo")
+    calls = {"n": 0}
+    def boom(url, timeout=15):
+        calls["n"] += 1
+        return json.dumps({"chart": {"result": None}}).encode()
+    monkeypatch.setattr(m, "_http", boom)
+    for _ in range(3):
+        try:
+            m.fetch_yahoo("XYZ.BAD", "1d")
+        except RuntimeError:
+            pass
+    assert calls["n"] == 1                                       # pausad efter första felet – inga fler anrop
+    assert not m.HEALTH.blocked("yahoo")                         # och hela leverantören blockeras inte
+    m.SYM_FAIL.clear()

@@ -171,6 +171,26 @@ def _finite(o):
     return o
 
 
+def prune(now: float | None = None) -> dict:
+    """Håller databasen liten (gratis-disk): gamla analyser, notislogg, chatt, produktkurser och händelser. Marknadsdata, affärer, positioner,
+    förslag och inställningar rörs aldrig."""
+    now = int(now or time.time())
+    day = 86400
+    out = {}
+    for tab, col, keep_days in (("analyses", "ts", 45), ("notify_log", "ts", 60), ("chat", "ts", 60), ("instrument_quotes", "ts", 45), ("events", "ts", 150)):
+        try:
+            with _lock:
+                out[tab] = conn().execute(f"DELETE FROM {tab} WHERE {col} < ?", (now - keep_days * day,)).rowcount
+        except Exception as e:  # noqa: BLE001 – tabellen kan saknas i äldre databaser
+            out[tab] = f"fel: {type(e).__name__}"
+    try:
+        with _lock:
+            conn().execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def dumps(o) -> str:
     try:
         return json.dumps(o, ensure_ascii=False, default=_default, allow_nan=False)

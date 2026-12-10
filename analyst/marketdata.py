@@ -86,7 +86,21 @@ def consistent_suffix(rows: list[dict], tf: str) -> tuple[list[dict], int]:
     return rows[cut:], cut
 
 
+SYM_FAIL: dict = {}      # symbol -> (antal fel i rad, pausad till)
+
+
+def _sym_fail(symbol: str) -> None:
+    n = SYM_FAIL.get(symbol, (0, 0))[0] + 1
+    if len(SYM_FAIL) > 2000:
+        SYM_FAIL.clear()
+    SYM_FAIL[symbol] = (n, time.time() + min(6 * 3600, 600 * 2 ** min(n - 1, 5)))
+
+
 def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
+    """En trasig symbol (404/tomt svar) pausas för sig – den ska inte sätta hela Yahoo i väntläge och svälta övriga tillgångar."""
+    until = SYM_FAIL.get(symbol, (0, 0))[1]
+    if time.time() < until:
+        raise RuntimeError(f"Yahoo: {symbol} pausad efter upprepade fel (försöker igen om {int((until - time.time()) / 60) + 1} min)")
     itv, dflt, _, _ = TF[tf]
     span = f"period1=0&period2={int(time.time()) + 86400}" if rng == "max" else f"range={rng or dflt}"   # range=max ger tyst grövre intervall
     url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol, safe="")
@@ -94,14 +108,17 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
     try:
         j = json.loads(_http(url))
     except urllib.error.HTTPError as e:
-        HEALTH.fail("yahoo", f"HTTP {e.code}", rate_limited=e.code == 429)
+        if e.code in (400, 404):
+            _sym_fail(symbol)
+        else:
+            HEALTH.fail("yahoo", f"HTTP {e.code}", rate_limited=e.code == 429)
         raise
     except Exception as e:  # noqa: BLE001
         HEALTH.fail("yahoo", f"{type(e).__name__}: {e}")
         raise
     res = (j.get("chart", {}).get("result") or [None])[0]
     if not res or not res.get("timestamp"):
-        HEALTH.fail("yahoo", f"tomt svar för {symbol}")
+        _sym_fail(symbol)
         raise RuntimeError(f"Yahoo: inget resultat för {symbol}")
     q = res["indicators"]["quote"][0]
     try:
@@ -118,6 +135,7 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
             "exchange": m.get("exchangeName"), "itype": m.get("instrumentType"), "tz": m.get("exchangeTimezoneName"),
             "reg_start": reg.get("start"), "reg_end": reg.get("end"), "delay_s": m.get("exchangeDataDelayedBy")}
     HEALTH.ok("yahoo")
+    SYM_FAIL.pop(symbol, None)
     return df, meta
 
 

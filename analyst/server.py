@@ -148,7 +148,12 @@ def job_forward():
 
 
 def job_calendar():
-    return events_cal.refresh()
+    r = events_cal.refresh()
+    try:
+        db.prune()
+    except Exception as e:  # noqa: BLE001
+        db.event("monitor_error", f"Städning av databasen misslyckades: {type(e).__name__}", "low", dedupe=f"prune:{int(time.time() // 86400)}")
+    return r
 
 
 @asynccontextmanager
