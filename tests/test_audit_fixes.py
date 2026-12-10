@@ -242,3 +242,65 @@ def test_replay_order_robustness(tdb, monkeypatch):
     assert r["order_mc"] and r["order_mc"]["runs"] == 24 and r["order_mc"]["p05"] <= r["order_mc"]["median"] <= r["order_mc"]["p95"]
     r2 = forward.replay(0, days=4000, _seed=3, _cmp=False)
     assert r2["order_mc"] is None and r2["kpi"]["taken"] > 0
+
+
+def test_buy_queue_passes_plain_values_not_query_defaults(tdb, monkeypatch):
+    """Regression: buy_queue anropade asset_playbook(aid) utan argument, så FastAPI:s Query(...)-objekt blev standardvärden och varje kandidat föll bort."""
+    from analyst import server, strategies
+    seen = {}
+    def fake_pb(aid, lev=None, stake=None, goal=None):
+        seen[aid] = (lev, stake, goal)
+        assert not hasattr(lev, "default") and not hasattr(stake, "default")
+        return {"sizing": {"stake": 4000.0, "risk_kr": 500.0}, "lev": 2, "stop_product_pct": 8.0}
+    monkeypatch.setattr(server, "asset_playbook", fake_pb)
+    monkeypatch.setattr(strategies, "signal_for", lambda aid: {"fires": True, "atr": 2.0, "entry": 100.0})
+    out = server.buy_queue("a,b,c,d")
+    assert [o["asset_id"] for o in out] == ["a", "b", "c", "d"] and set(seen) == {"a", "b", "c", "d"}
+    assert all(isinstance(v[1], float) for v in seen.values())
+
+
+def test_critical_alarm_is_never_given_up_while_channel_is_down(tdb, monkeypatch):
+    """Regression: STOP-larmet gavs upp efter 8 försök (~4 min) och skickades aldrig när kanalen kom tillbaka."""
+    from analyst import notify
+    monkeypatch.setattr(notify, "channels", lambda: ["ntfy"])
+    eid = db.event("stop_hit", "STOP NÅDD: X", "critical", dedupe="crit1")
+    t0 = time.time()
+    down = lambda *a, **k: [{"channel": "ntfy", "ok": False, "info": "nere"}]
+    monkeypatch.setattr(notify, "send", down)
+    for i in range(40):                                               # 40 försök över ~20 min med kanalen nere
+        notify.dispatch(now=t0 + i * 30)
+    assert db.one("SELECT notified FROM events WHERE id=?", (eid,))["notified"] == 0
+    tries = db.one("SELECT COUNT(DISTINCT ts) n FROM notify_log WHERE event_id=?", (eid,))["n"]
+    assert 3 <= tries < 20                                            # backoff, inte hamring
+    monkeypatch.setattr(notify, "send", lambda *a, **k: [{"channel": "ntfy", "ok": True, "info": "ok"}])
+    notify.dispatch(now=t0 + 40 * 30 + 700)
+    assert db.one("SELECT notified FROM events WHERE id=?", (eid,))["notified"] == 1
+
+
+def test_weekly_stats_ignores_trades_closed_in_the_running_week():
+    """Regression: affärer avslutade denna vecka klämdes in i sista färdiga veckan och gav falskt dålig 'sämsta vecka'."""
+    from analyst import forward
+    mon = ((1_700_000_000 + 3 * 86400) // (7 * 86400)) * (7 * 86400) - 3 * 86400
+    now = mon + 16 * 86400 + 3600                                         # onsdag i vecka 2: vecka 0 och 1 klara, vecka 2 pågår
+    closed = [{"exit_ts": mon + 86400, "pnl": 100.0}, {"exit_ts": mon + 8 * 86400, "pnl": 50.0}, {"exit_ts": mon + 16 * 86400, "pnl": -1000.0}]
+    w = forward.weekly_stats(closed, mon, now=now)
+    assert w["weeks"] == 2 and w["worst"] == 50.0 and abs(w["avg"] - 75.0) < 1e-9
+
+
+def test_sane_rows_widens_slightly_outside_close_but_rejects_garbage():
+    import pandas as pd
+    df = pd.DataFrame({"ts": [1, 2, 3, 4, 5], "o": [100, 100, 100, 100, 100], "h": [101, 101, 101, 101, 90], "l": [99, 99, 99, 99, 95], "c": [103, 100, 150, 100, 92], "v": [0] * 5})
+    d, rej = marketdata.sane_rows(df)
+    assert rej == 2 and list(d.ts) == [1, 2, 4]                           # c 150 (långt utanför) och h<l kastas, c 103 vid h 101 behålls
+    assert d.iloc[0].h == 103 and d.iloc[0].l == 99
+
+
+def test_cached_edge_survives_restart_via_saved_rows(tdb):
+    import time
+    from analyst import forward, strategies
+    forward._ECACHE.clear()
+    assert forward.cached_edge("index", "Månadsskifte") is None
+    db.set_setting("edge_cache", {"profile": strategies.profile_name(), "ts": int(time.time()), "rows": [
+        {"cls": "index", "name": "Månadsskifte", "excess": 0.002, "excess_ci": [-0.0004, 0.0045], "p": 0.047, "n": 100, "control": 0.001, "holm": False}]})
+    e = forward.cached_edge("index", "Månadsskifte")
+    assert e and e["ci"][0] < 0 and e["n"] == 100

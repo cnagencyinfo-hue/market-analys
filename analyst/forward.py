@@ -211,7 +211,9 @@ def _trades_cached(days: int, profile: str | None = None, selection: str = "expa
     profile = profile or strategies.profile_name()
     key = (days, int(time.time() // 3600), profile, selection)
     if key not in _HCACHE:
-        if len(_HCACHE) > 12:
+        for k in [k for k in _HCACHE if k[1] != key[1]]:           # gamla timmars poster rensas (annars fylls gränsen och värmda poster slängs mitt i jobbet)
+            del _HCACHE[k]
+        if len(_HCACHE) > 40:
             _HCACHE.clear()
         _HCACHE[key] = trades(int(time.time()) - days * 86400, profile=profile, selection=selection)
     return _HCACHE[key]
@@ -284,8 +286,15 @@ def time_to_target(cls: str, strategy_name: str, days: int = 1095) -> dict | Non
 
 def cached_edge(cls: str, strategy_name: str) -> dict | None:
     """Överskott mot slumpköp för klass+strategi ur beviskortets cache (beräknas aldrig här – ska inte blockera en förfrågan)."""
-    for v in _ECACHE.values():
+    prof = strategies.profile_name()
+    for k in sorted((k for k in _ECACHE if k[2] == prof), key=lambda k: -k[1])[:1]:         # senaste körningen för aktiv profil
+        v = _ECACHE[k]
         for r in v.get("rows", []):
+            if r["cls"] == cls and r["name"] == strategy_name:
+                return {"excess": r["excess"], "ci": list(r["excess_ci"]), "p": r["p"], "n": r["n"], "control": r["control"], "holm": r["holm"]}
+    sv = db.setting("edge_cache", None)
+    if isinstance(sv, dict) and sv.get("profile") == prof and time.time() - sv.get("ts", 0) < 3 * 86400:     # efter omstart: senast sparade värden
+        for r in sv.get("rows", []):
             if r["cls"] == cls and r["name"] == strategy_name:
                 return {"excess": r["excess"], "ci": list(r["excess_ci"]), "p": r["p"], "n": r["n"], "control": r["control"], "holm": r["holm"]}
     return None
@@ -340,7 +349,10 @@ def weekly_stats(closed: list[dict], first_ts, now: float | None = None, capital
     pnl = np.zeros(max(1, w1 - w0 + 1))
     n = np.zeros(len(pnl))
     for x in closed:
-        i = min(len(pnl) - 1, max(0, wk(x["exit_ts"]) - w0))
+        wi = wk(x["exit_ts"])
+        if wi > w1:                                          # avslutad i den pågående veckan: räknas när veckan är klar (inte in i sista färdiga veckan)
+            continue
+        i = max(0, wi - w0)
         pnl[i] += x["pnl"]
         n[i] += 1
     out = {"weeks": int(len(pnl)), "green": float((pnl > 0).mean()), "red": float((pnl < 0).mean()), "flat": float((pnl == 0).mean()), "avg": float(pnl.mean()), "median": float(np.median(pnl)),
@@ -544,4 +556,9 @@ def evidence_report(days: int = 4000) -> dict:
     if len(_ECACHE) > 6:
         _ECACHE.clear()
     _ECACHE[key] = out
+    try:                                                                  # spara de fyra raderna så att köpnotisens förbehåll finns även direkt efter en omstart
+        keep = {"profile": strategies.profile_name(), "ts": int(time.time()), "rows": [{k: r[k] for k in ("cls", "name", "excess", "excess_ci", "p", "n", "control", "holm")} for r in out["rows"]]}
+        db.set_setting("edge_cache", keep)
+    except Exception:                                                     # noqa: BLE001 – bara en bekvämlighet
+        pass
     return out

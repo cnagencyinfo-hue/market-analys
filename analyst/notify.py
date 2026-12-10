@@ -85,8 +85,12 @@ def dispatch(transport=None, now: float | None = None) -> dict:
             continue                                         # väntar tills tysta timmar slutat (inom 12 h-fönstret)
         if e["severity"] != "critical" and sent_h + counted >= MAX_PER_HOUR:
             continue                                         # taket gäller inte kritiska larm (STOP NÅDD) och de skickas först
-        if db.one("SELECT COUNT(*) n FROM notify_log WHERE event_id=? AND ok=0", (e["id"],))["n"] >= 8:
-            continue                                         # ger upp efter 8 misslyckade försök (kanal nere) i stället för att hamra och fylla loggen
+        fl = db.one("SELECT COUNT(DISTINCT ts) n, MAX(ts) last FROM notify_log WHERE event_id=? AND ok=0", (e["id"],))     # antal misslyckade försökstillfällen (inte kanalrader)
+        if e["severity"] == "critical":
+            if fl["n"] and now - (fl["last"] or 0) < min(600, 20 * 2 ** min(fl["n"], 5)):
+                continue                                     # kritiska larm ges aldrig upp inom 12 h-fönstret – bara växande paus mellan försök (max 10 min)
+        elif fl["n"] >= 8:
+            continue                                         # övriga ges upp efter 8 misslyckade försök (kanal nere) i stället för att hamra och fylla loggen
         title = {"buy_signal": "KÖP", "target_hit": "MÅL NÅTT", "stop_hit": "STOP NÅDD", "time_out": "TID UT"}.get(e["kind"]) or (e["kind"] or "händelse")
         res = send(title, e["message"], e["severity"], transport)
         for r in res:

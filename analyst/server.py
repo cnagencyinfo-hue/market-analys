@@ -756,7 +756,7 @@ def buy_queue(ids: str):
     cands = []
     for aid in [x for x in ids.split(",") if x][:12]:
         try:
-            p = asset_playbook(aid)
+            p = asset_playbook(aid, lev=None, stake=5000.0, goal=None)
         except HTTPException:
             continue
         sf = strategies.signal_for(aid) or {}
