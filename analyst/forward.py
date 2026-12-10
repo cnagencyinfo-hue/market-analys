@@ -280,6 +280,15 @@ def time_to_target(cls: str, strategy_name: str, days: int = 1095) -> dict | Non
     return {"median": float(np.median(hits)), "p75": float(np.quantile(hits, 0.75)), "n": len(hits), "of": len(closed), "hit_share": len(hits) / max(1, len(closed))}
 
 
+def cached_edge(cls: str, strategy_name: str) -> dict | None:
+    """Överskott mot slumpköp för klass+strategi ur beviskortets cache (beräknas aldrig här – ska inte blockera en förfrågan)."""
+    for v in _ECACHE.values():
+        for r in v.get("rows", []):
+            if r["cls"] == cls and r["name"] == strategy_name:
+                return {"excess": r["excess"], "ci": list(r["excess_ci"]), "p": r["p"], "n": r["n"], "control": r["control"], "holm": r["holm"]}
+    return None
+
+
 def track_record(cls: str, strategy_name: str, lev: int, days: int = 1095) -> dict | None:
     """Hur liknande lägen gått: samma klass och strategi, uppspelade över ~3 år med samma stop/mål/tid-regler och kostnader.
     Samma källa som Framåttestet, så siffrorna i köpkortet och i Framåttest alltid stämmer överens."""
@@ -299,7 +308,8 @@ def track_record(cls: str, strategy_name: str, lev: int, days: int = 1095) -> di
     return {"n": len(r), "lev": L, "win": float((r > 0).mean()), "mean": float(r.mean()), "median": float(np.median(r)), "pf": float(win / loss) if loss > 0 else None,
             "worst": float(r.min()), "p10": float(np.quantile(r, 0.10)), "per_week": float(len(r) / span_w), "from": datetime.fromtimestamp(int(ts.min()), timezone.utc).strftime("%Y-%m"),
             "years_pos": int(sum(1 for m in full if m > 0)), "years": len(full),
-            "ended": {"mål": sum(1 for s in reasons if s.startswith("mål")) / len(r), "stop": sum(1 for s in reasons if s.startswith("stop")) / len(r), "tid": sum(1 for s in reasons if s == "tid") / len(r)}}
+            "ended": {"mål": sum(1 for s in reasons if s.startswith("mål")) / len(r), "stop": sum(1 for s in reasons if s.startswith("stop")) / len(r), "tid": sum(1 for s in reasons if s == "tid") / len(r)},
+            "edge": cached_edge(cls, strategy_name)}
 
 
 def profile_compare(days: int = 1095) -> dict:

@@ -333,11 +333,17 @@ async function renderBuyBlock() {
   box.querySelectorAll('[data-bought]').forEach(b => b.onclick = async () => { const i = buys.find(x => x.id === b.dataset.bought), L = S.lev[i.id]; const p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`); boughtModal(i, p); });
 }
 const sg = v => (v >= 0 ? '+' : '−') + fmt(Math.abs(v) * 100, 1) + ' %';
+function edgeLine(g) {
+  if (!g) return '';
+  const f = v => (v >= 0 ? '+' : '−') + fmt(Math.abs(v) * 100, 2) + ' %', clear = g.ci && g.ci[0] > 0;
+  return `<div class="small ${clear ? '' : 'mut'}" style="margin-top:4px"><b>Mot slumpköp</b> (samma tillgång, samma stop/mål/tid, samma år): ${f(g.excess)} per affär (${f(g.ci[0])} till ${f(g.ci[1])}). ${clear ? 'Skilt från noll, men var försiktig – urvalet gjordes på samma historik.' : 'Går inte att skilja från noll: det mesta av vinsten kommer från att marknaden stigit, inte från signalen.'}</div>`;
+}
 function trackBlock(p) {
   const t = p.track; if (!t) return '';
   const e = t.ended;
   return `<div class="track"><div class="tr-h">Så gick liknande lägen <span class="mut">(${t.n} affärer sedan ${t.from}, x${t.lev}, efter kostnader)</span></div>
     <div class="tr-g"><div><span>Vinst i</span><b>${fmt(t.win * 10, 0)} av 10</b></div><div><span>Snitt per affär</span><b class="${t.mean >= 0 ? 'up' : 'dn'}">${sg(t.mean)}</b></div><div><span>1 av 10 sämre än</span><b class="dn">${sg(t.p10)}</b></div><div><span>Sämsta</span><b class="dn">${sg(t.worst)}</b></div></div>
+    ${edgeLine(t.edge)}
     <div class="small mut">Slutade: mål ${fmt(e['mål'] * 100, 0)} %, stop ${fmt(e.stop * 100, 0)} %, tidsgräns ${fmt(e.tid * 100, 0)} %. Positivt snitt ${t.years_pos} av ${t.years} år. Strategin valdes i efterhand, räkna med något sämre.</div></div>`;
 }
 const timingLine = p => p.timing ? `Förväntad tid till mål ca ${fmt(p.timing.median, 0)} dagar när det händer. Målet nås i ca ${fmt(p.timing.hit_share * 100, 0)} % av affärerna, annars avslutas de av stop eller tid.` : '';

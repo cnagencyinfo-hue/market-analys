@@ -226,3 +226,37 @@ Metoder: bootstrap-intervall (blockbootstrap), permutationstest (teckenvändning
 - **Hälsoregeln** (stäng av strategi efter 12 dåliga månader): affärer som kom efter ett dåligt trailing-år gav i snitt +0,62 % mot +0,73 % efter ett bra år. Aktier/Studs var till och med bättre efter dåligt år (+2,4 %). Regeln har inget bevisat värde, men är i dag inaktiv (alla fyra strategier har status OK). Den lämnas som varning.
 - **Regimblockeringar** (BLOCK i regime.py): nedtrendsblockeringen på aktier påverkar bara 18 av 3 484 affärer (snitt −1,3 %, för få för slutsats). Blockeringen av orolig marknad på index slår bort 339 affärer med snitt +0,5 % mot +0,64 % för tillåtna: skillnaden är inom osäkerhetsmarginalen, så blockeringen är oprövad (kostar ca en fjärdedel av indexsignalerna).
 - Marknadsstress (relativ volatilitet) som pausregel: ej monoton, se §17.
+
+## 18. Granskningsnatten: rättelser och ärligare bevis
+
+En oberoende genomgång (säkerhet, robusthet, backtest, gränssnitt) hittade tre fel som gjorde resultaten för snälla. Alla tre är rättade och mätta om.
+
+**1. Urvalet av tillgångar tittade på framtiden.** "Validerad" betydde positivt snitt över HELA historiken, och uppspelningen handlade bara validerade tillgångar. Nu får en tillgång handlas först när dess *egna tidigare avslutade affärer* (minst 15) har positivt snitt (`forward._qualified`, testat att historiken inte ändras när framtiden ändras). Kontouppspelning 2016→ (standardprofil, 3 platser, risk 1 %, med courtage): **+44,8 %** i stället för +68,6 % med efterhandsurval. Max nedgång −27 %. Det första talet är det som går att räkna med.
+
+**2. Courtage saknades.** Nu dras courtage (procent + minimum i kr, per sida, enligt inställningarna) per affär. Kostnadskänslighet i Framåttest: med courtage 0,25 % per sida +37 tkr, med minst 39 kr per sida +12 tkr av ca +45 tkr, och ca 97 kr extra per affär tar bort hela vinsten. **Små insatser med fast minimicourtage är förlustaffärer i förväg.**
+
+**3. Beviskortet testade mot noll, inte mot slump.** Slumpmässiga köp (var 5:e dag, samma stop/mål/tid) får också p < 0,001 i aktier, eftersom aktier stiger. Kortet mäter nu **överskott mot slumpköp i samma tillgång och samma år**, med klusterrobust p-värde per månad (inget golv som teckenvändning, vilket gjorde Holm-korrigering omöjlig). Resultat (affärer sedan 2015, x1 efter kostnader):
+
+| Grupp | Affärer | Snitt | Slumpköp | Överskott (95 %) | Dom |
+|---|---|---|---|---|---|
+| Index · Månadsskifte | 5 524 | +0,24 % | +0,02 % | +0,22 % (−0,02…+0,47) | indikation (p 0,04) |
+| Index · Studs | 1 157 | +0,50 % | +0,29 % | +0,21 % (−0,17…+0,59) | inget bevisat |
+| Råvaror · Djup dipp | 124 | +0,25 % | +0,18 % | +0,07 % | inget bevisat |
+| Aktier · Studs | 3 325 | +1,12 % | +1,16 % | −0,04 % (−0,77…+0,69) | inget bevisat |
+
+På dagsnivå är överskottet −0,18 % per signaldag (p 0,83). **Slutsats: Det som tidigare lästes som "bevisat" var till största delen marknadens uppgång (och överlevnadsbias i aktier). Enda gruppen med spår av verklig fördel är Månadsskifte på index.**
+
+### Walk-forward över alla 22 strategier × 36 utgångar × 3 klasser (3 168 kombinationer, `tools/walkforward.py`)
+Välj på 1980–2012 (IS), mät 2013→ (OOS), överskott mot matchad kontroll, klusterrobust p:
+- **Index:** Månadsskifte IS +0,32 % (z 3,4) → OOS +0,14 % (z 1,5, p 0,07). Fördelen finns kvar men halveras; stabil över delperioder och jämna/udda tillgångar (+0,14…+0,34 %). Av alla index-kombinationer har bara 29 % positivt OOS-överskott; snittet för IS-topp-10 är +0,08 %.
+- **Aktier:** den nuvarande huvudstrategin Studs 3/6/20 har överskott −0,21 % före 2013 och +0,24 % efter (p 0,22, intervallet innehåller noll i alla perioder). Dess +1 %/affär är marknadsdrift. Kortare varianter (Djup dipp 3/1/5: IS +0,44 %, OOS +0,22 %, p 0,09) har verkligt men **avtagande** överskott (+0,41 % före 2008, +0,62 % 2008–2014, +0,18 % 2015–19, +0,13 % 2020→).
+- **Råvaror:** inget överskott OOS för någon kombination (IS-toppen går negativt OOS).
+- Av 1 056 kombinationer per klass har 0 (aktier) / 1 (råvaror) / 18 (index) p < 0,05 OOS; 5 % förväntas av slump.
+
+### Andra rättelser från granskningen
+- Veckostatistik nu måndag–söndag och utan den pågående veckan (tidigare torsdag–onsdag).
+- Månadsskifte beräknas på börsens lokala dag och som "sista stapeln före en ny månad" (klarar helgdagar; NZ50 träffade 0 av 180 månadsskiften förut).
+- Slumpkontroll-texten per affär använder poolat överskott, inte månadsvikt (som gav 3–5 gånger för stora tal).
+- `track`-rutan i köpkortet visar överskott mot slumpköp, och köpnotisen varnar när fördelen inte kan skiljas från noll.
+
+**Att göra härnäst (inte gjort):** tillgångsfilter med punkt-i-tid-universum (överlevnadsbias), faktisk knock-out/Mini Future-modell, och att låta Framåttestet (live) avgöra om Månadsskifte håller.

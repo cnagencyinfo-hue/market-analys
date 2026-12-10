@@ -172,6 +172,8 @@ def evaluate(d: pd.DataFrame, i: int, cost_pct: float = 0.10, capital: float = 0
 
 
 def _plan(close, atr_v, sup, res, confirmed, cost_pct, capital, risk_pct):
+    if not (atr_v and atr_v == atr_v and atr_v > 0):                  # stillastående kurs (platt serie): undvik division med noll
+        atr_v = max(abs(close) * 0.001, 1e-9)
     s0 = sup[0][0] if sup else None
     pullback = (s0 + 0.3 * atr_v) if (s0 is not None and s0 < close - 0.3 * atr_v) else close - 1.0 * atr_v
     entry = close if confirmed else pullback  # bekräftad: entry nu; annars limit vid återtestnivån

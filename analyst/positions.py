@@ -146,8 +146,10 @@ def open_paper(md, asset_id: str, stake: float, instrument: dict | None = None, 
                order_type: str = "market", limit_price: float | None = None, note: str = "", override: bool = False) -> dict:
     cfg = load_config()
     acct = paper_account()
-    if stake <= 0:
-        raise ValueError("insats måste vara > 0")
+    if not isinstance(stake, (int, float)) or isinstance(stake, bool) or not math.isfinite(stake) or stake <= 0 or stake > 1e9:
+        raise ValueError("insats måste vara ett tal > 0")
+    if limit_price is not None and (not isinstance(limit_price, (int, float)) or not math.isfinite(limit_price) or limit_price <= 0):
+        raise ValueError("limit-pris måste vara ett tal > 0")
     free = acct["capital"] + _realized_total("paper") - _open_cost("paper")
     if stake > free + 1e-9:
         raise ValueError(f"insatsen {stake:,.0f} överstiger ledigt virtuellt kapital {free:,.0f}")
@@ -155,10 +157,16 @@ def open_paper(md, asset_id: str, stake: float, instrument: dict | None = None, 
     ins_d.setdefault("type", "plain")
     ins_d.setdefault("name", f"{md.asset(asset_id)['name']} (paper)" if ins_d["type"] == "plain" else f"Paper {ins_d['type']} x{ins_d.get('leverage', 1)}")
     ins_d["underlying_asset_id"] = asset_id
+    for k_ in ("leverage", "financing_level"):
+        v_ = ins_d.get(k_)
+        if v_ is not None and (isinstance(v_, bool) or not isinstance(v_, (int, float)) or not math.isfinite(v_) or v_ <= 0 or v_ > 1e9):
+            raise ValueError(f"{k_} måste vara ett tal > 0")
     if ins_d["type"] == "mini" and not ins_d.get("financing_level"):
         raise ValueError("mini-future kräver financing_level")
     if ins_d["type"] != "plain" and ins_d.get("leverage", 1) < 1:
         raise ValueError("hävstång måste vara ≥ 1")
+    if ins_d.get("leverage", 1) > 50:
+        raise ValueError("hävstång över 50 stöds inte")
     ins_id = get_or_create_instrument({**ins_d, "name": ins_d["name"] + ("" if "simulerad" in ins_d["name"] or ins_d["type"] == "plain" else " (simulerad)")})
     ins = db.one("SELECT * FROM instruments WHERE id=?", (ins_id,))
     snap = None
