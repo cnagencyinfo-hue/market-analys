@@ -275,3 +275,9 @@ Läsning: effekterna finns men har krympt till 0,05–0,13 % per vecka de senast
 
 ### 18c. Kontoresultat, ärligt
 Uppspelning sedan 2016 med ärligt urval, courtage och samma regler som köpnotiserna (hävstång sänks när förlust vid stop blir > 25 % av insatsen, bara en position per tillgång): +39,4 % på 10,9 år (≈ +3,1 %/år på kapitalet med 1 % risk per affär), max nedgång −22,8 %, Sharpe (vecko) 0,51. Det är i nivå med ett bredare aktieindex i risk/avkastning men med sämre nedgång i förhållande till vinsten, och sämre efter courtage vid små insatser. År med förlust: 2020, 2022, 2023, 2025. (Samma uppspelning utan live-reglerna gav +44,8 % / −27 %; regelföljsamheten kostade lite avkastning men sänkte nedgången.)
+
+### 18d. Kalendereffekter på index (51 index, 1 dags hållning, överskott mot tillgångens eget snitt, klusterrobust p)
+Testat: tradingdag 0–3 från månadens start, 0–4 från slutet, veckodag, månad. Delat före/efter 2013.
+- Sista handelsdagen i månaden: +0,19 % (före 2013, z 2,7) → **+0,09 % (efter, z 1,4, p 0,08)**. Enda effekten som finns kvar i båda delarna. Dag 1 från slutet gick från +0,11 % till −0,09 %.
+- Decembereffekten: +0,12 % före 2013 (z 3,3), −0,02 % efter. Veckodagar: ingen skillnad som håller (måndag +0,05 % efter 2013, p 0,05, bland 29 test).
+Slutsats: stöd för Månadsskifte som enda kalendereffekt, men effekten har halverats (≈ 0,1 % per dag, i nivå med spread på ett certifikat).
