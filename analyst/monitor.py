@@ -56,6 +56,9 @@ def check_positions(md) -> int:
         trusted = fr.get("state") in ("LIVE", "FÖRSENAD", "FÖRDRÖJD", "STÄNGD")          # larma aldrig på cachad/saknad kurs
         age = fr.get("age_s") or 0
         agetxt = f" (kursen är {age // 60} min gammal)" if age > 900 and fr.get("state") != "STÄNGD" else ""
+        chg = (v.get("underlying") or {}).get("change_pct")
+        if chg is not None and abs(chg) > 20:                                           # en felaktig kurs ska aldrig få dig att sälja i panik: larmet går ändå (kan vara på riktigt) men med uppmaning att kontrollera
+            agetxt += f" OBS: kursen har rört sig {chg:+.0f} % sedan igår, vilket är ovanligt – kontrollera kursen i din bank/Avanza innan du säljer"
         if v["mode"] == "real" and trusted and v.get("levels") and v.get("underlying", {}).get("price"):
             L, u, nm = v["levels"], v["underlying"]["price"], v["instrument"]["name"]
             if u >= L["t1"]:

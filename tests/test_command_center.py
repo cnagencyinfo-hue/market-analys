@@ -497,3 +497,20 @@ def test_input_hardening_nan_and_bruteforce(tmp_path, monkeypatch):
         assert False
     except ValueError:
         pass
+
+
+def test_stop_alarm_warns_on_extreme_move_but_still_fires(tdb):
+    """En orimlig kursrörelse (kan vara felkurs) ska inte tysta stoppalarmet men uppmana till kontroll."""
+    from analyst import monitor
+    class Spiky(FakeMD):
+        def quote(self, aid, force=False, cache_only=False):
+            q = super().quote(aid, force, cache_only)
+            q["change_pct"] = -35.0
+            return q
+    md = Spiky(price=100.0)
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "BULL GOLD X3", "instrument_type": "daily_leveraged", "leverage": 3,
+                                 "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": int(time.time()) - 60})
+    md.price = 60.0
+    monitor.check_positions(md)
+    ev = db.one("SELECT * FROM events WHERE kind='stop_hit'")
+    assert ev and ev["severity"] == "critical" and "kontrollera kursen" in ev["message"]
