@@ -167,6 +167,7 @@ Inget i videorna är verifierat (90 % positiva månader, +40 066 USD/år median,
 Förslaget bygger bara på det som visat värde i testerna: (1) hävstångstak per klass (index/aktier x3, råvaror x2) eftersom tillväxten i Lärlabbet vänder ned från ca x4, (2) ett steg lägre hävstång när den GARCH-liknande volatilitetsprognosen är >1,25× normal nivå (prognoskorrelation 0,75 mot 0,46 för konstant volatilitet), (3) insatsen räknas så att förlust vid stop ≈ risk_pct (standard 1 %) av kapitalet. Ingen riktningsprognos ingår – kalibreringen visade ingen sådan förmåga. Förslaget är ett underlag, inte rådgivning; orderläggning sker alltid manuellt.
 
 ## 13. ICT-begrepp på dagsdata och vad systemet faktiskt ger (2026-12-10)
+> **Obs:** siffrorna om "nuvarande systemet" (snitt +0,7 % per affär, +9…27 % per år) mäter mot noll, saknar courtage och använder tillgångsurval med framtidsinformation. De är överspelade av §18 (överskott mot slumpköp) och §18c/e (ärligt kontoresultat).
 Masterdokumentet (ICT, orderflow, options, macro, quant, Zanshin) testades så långt gratis data räcker. Dagsstaplar, 217 tillgångar, köp på signalstängning, 5 dagars hållning, mot slumpmässig baslinje:
 - **FVG-retest (long):** exceß −0,04 % (index) / −0,07 % (aktier). Ingen fördel.
 - **Sweep av topp (kort):** ingen fördel (−0,02…−0,12 %).
