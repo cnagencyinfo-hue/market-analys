@@ -395,8 +395,8 @@ async function renderProfile(set) {
   box.innerHTML = '<div class="mut small">Räknar profiler…</div>';
   let r; try { r = set ? await api('/api/profile', { method: 'POST', body: { profile: set } }) : await api('/api/profile'); } catch (e) { box.innerHTML = ''; return; }
   if (!Object.keys(r.profiles).length) { box.innerHTML = ''; return; }
-  const nm = { standard: 'Standard', jamn: 'Jämn' };
-  box.innerHTML = `<div class="profbox"><div class="tr-h">Handelsprofil <span class="mut">(samma signaler, olika mål. Uppspelning 3 år, x1, efter kostnader)</span></div><div class="profrow">${Object.entries(r.profiles).map(([k, v]) => `<button class="prof ${k === r.current ? 'on' : ''}" data-pf="${k}"><b>${nm[k] || k}</b><span>${esc(v.text)}</span><span>Alla strategier: vinst i <b>${fmt(v.win * 10, 0)} av 10</b>, snitt <b class="${v.mean >= 0 ? 'up' : 'dn'}">${sg(v.mean)}</b>, profit factor ${v.pf ? fmt(v.pf, 2) : '–'}, sämsta ${sg(v.worst)} (${v.n} affärer)</span>${v.year_pct != null ? `<span><b>På ditt kapital med dina regler: ${v.year_pct >= 0 ? '+' : '−'}${fmt(Math.abs(v.year_pct), 1)} % per år</b>, största nedgång ${fmt(Math.abs(v.mdd_pct), 1)} % av kapitalet</span>` : ''}${v.win_studs != null ? `<span>Bara Studs från nedre bandet: vinst i <b>${fmt(v.win_studs * 10, 0)} av 10</b>, snitt ${sg(v.mean_studs)} (${v.n_studs} affärer)</span>` : ''}</button>`).join('')}</div></div>`;
+  const nm = { standard: 'Standard', stabil: 'Stabil', jamn: 'Jämn' };
+  box.innerHTML = `<div class="profbox"><div class="tr-h">Handelsprofil <span class="mut">(samma signaler, olika stop och mål, efter kostnader)</span></div><div class="profrow">${Object.entries(r.profiles).map(([k, v]) => `<button class="prof ${k === r.current ? 'on' : ''}" data-pf="${k}"><b>${nm[k] || k}</b><span>${esc(v.text)}</span><span>Alla strategier: vinst i <b>${fmt(v.win * 10, 0)} av 10</b>, snitt <b class="${v.mean >= 0 ? 'up' : 'dn'}">${sg(v.mean)}</b>, profit factor ${v.pf ? fmt(v.pf, 2) : '–'}, sämsta ${sg(v.worst)} (${v.n} affärer)</span>${v.year_pct != null ? `<span><b>På ditt kapital sedan 2016 med dina regler: ${v.year_pct >= 0 ? '+' : '−'}${fmt(Math.abs(v.year_pct), 1)} % per år</b>, största nedgång ${fmt(Math.abs(v.mdd_pct), 1)} % av kapitalet</span>` : ''}${v.win_studs != null ? `<span>Bara Studs från nedre bandet: vinst i <b>${fmt(v.win_studs * 10, 0)} av 10</b>, snitt ${sg(v.mean_studs)} (${v.n_studs} affärer)</span>` : ''}</button>`).join('')}</div></div>`;
   box.querySelectorAll('[data-pf]').forEach(b => b.onclick = async () => { if (b.dataset.pf !== r.current) { await renderProfile(b.dataset.pf); S._listSig = null; renderBuyBlock(); } });
 }
 
@@ -711,7 +711,7 @@ async function renderReplay() {
   box.innerHTML = '<div class="skel"></div>';
   let r; try { r = await api('/api/forward/replay?since=' + S.fwdSince); } catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
   if (!$('#fwdRep')) return;
-  const k = r.kpi, opts = [['start', 'Sedan teststart'], ['90', '3 mån bakåt'], ['180', '6 mån bakåt'], ['365', '1 år bakåt'], ['all', 'Allt (2018→)']];
+  const k = r.kpi, opts = [['start', 'Sedan teststart'], ['90', '3 mån bakåt'], ['180', '6 mån bakåt'], ['365', '1 år bakåt'], ['all', 'Allt (2016→)']];
   const kp = (lab, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="kl">${lab}</div><div class="kv2">${val}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
   const rows = r.trades.map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">BULL X${x.lev} · ${esc(x.strategy_name)}</div></td><td class="r">${fmt(x.stake, 0)}</td>
     <td>${REASON(x.reason)}${x.state === 'öppen' ? '' : ' · ' + x.bars + ' d'}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b></td></tr>`).join('');

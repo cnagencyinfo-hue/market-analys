@@ -361,7 +361,7 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 .track .tr-g b{font-size:15px}
 
 .profbox{margin:14px 0;padding:10px 12px;border:1px solid var(--line,#2a3140);border-radius:8px}
-.profrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.profrow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:6px}
 .prof{text-align:left;padding:10px;border-radius:8px;border:1px solid var(--line,#2a3140);background:transparent;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:4px}
 .prof span{font-size:12px;opacity:.85}
 .prof.on{border-color:#6c7cff;background:rgba(108,124,255,.1)}

@@ -151,3 +151,9 @@ def test_replay_sizes_by_risk_and_limits_slots(tdb, monkeypatch):
     assert r["kpi"]["taken"] == 3 and r["skipped"]["platser"] == 2          # max 3 samtidiga positioner
     stake = r["risk_kr"] / (3 * 3.0 * 2.0 / 100)                              # förlust vid stop = hävstång x stop-ATR x ATR%
     assert abs(r["trades"][-1]["stake"] - stake) < 1e-6 and abs(r["kpi"]["pnl"] - (stake * 0.10 * 2 - stake * 0.20)) < 1e-6
+
+
+def test_stabil_profile_levels():
+    pk = {"strategy": "bb_studs", "stop_atr": 2.0, "target_atr": 3.0, "hold": 10}
+    a = strategies._alts(pk, "stabil")[0]
+    assert (a["stop_atr"], a["target_atr"], a["hold"]) == (3.0, 3.0, 5)
