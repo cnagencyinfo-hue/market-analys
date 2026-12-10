@@ -615,6 +615,29 @@ def health(cls: str, key: str) -> dict | None:
     return ((((table() or {}).get("class_evidence") or {}).get(cls) or {}).get(key) or {}).get("health")
 
 
+def _drop_partial(aid: str, rows: list[dict], now: float | None = None) -> list[dict]:
+    """Strategierna är definierade på *avslutade* dagsstaplar. Dagens pågående stapel (Yahoo levererar den medan börsen är öppen) får inte ge signal:
+    den kan försvinna till stängning (repaint) och gav annars köpnotis på ett läge som aldrig fanns. Kapar sista stapeln om den är pågående."""
+    if not rows:
+        return rows
+    import json as _json
+    from . import db
+    now = now or time.time()
+    last = rows[-1]["ts"]
+    try:
+        fm = db.one("SELECT json FROM feed_meta WHERE asset_id=? AND tf='1d'", (aid,))
+        meta = _json.loads(fm["json"]) if fm else {}
+    except Exception:  # noqa: BLE001
+        meta = {}
+    rs, re_ = meta.get("reg_start"), meta.get("reg_end")
+    if rs and re_:
+        partial = rs <= now < re_ and last >= rs - 3600
+    else:                                                   # ingen sessionsdata: stapel från idag (UTC) före 22:00 UTC räknas som pågående
+        d = time.gmtime(now)
+        partial = time.gmtime(last)[:3] == d[:3] and d.tm_hour < 22
+    return rows[:-1] if partial else rows
+
+
 def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
     """Ger någon av tillgångens strategier köpsignal på senaste stapeln? Returnerar plan i ATR-termer."""
     pk = for_asset(aid)
@@ -624,6 +647,7 @@ def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
     from .marketdata import consistent_suffix
     rows = rows or db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 700", (aid,))[::-1]
     rows, _ = consistent_suffix(rows, "1d")
+    rows = _drop_partial(aid, rows)
     if len(rows) < 300:
         return None
     a = arrays(rows)
@@ -660,7 +684,7 @@ def signal_for(aid: str) -> dict | None:
     from . import db
     last = db.one("SELECT MAX(ts) AS t FROM bars WHERE asset_id=? AND tf='1d'", (aid,))
     key = (last or {}).get("t")
-    key = (key, profile_name())
+    key = (key, profile_name(), int(time.time() // 900))    # 15-min-hink: dagens stapel kan gå från pågående till avslutad utan att få ny tidsstämpel
     hit = _SIG_CACHE.get(aid)
     if hit and hit[0] == key:
         return hit[1]
