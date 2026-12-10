@@ -186,3 +186,15 @@ Slutsats: med dagens strategier är förväntan måttlig och mycket volatil; mer
 ## 15. Nya kandidater och prioritering mellan samtidiga signaler (2026-12-10)
 **Kandidater** (klassnivå, inställning vald på första halvan, test på andra; överskott mot slumpkontroll per affär): Råvaror "Djup dipp på fem dagar" (1/3/3): +0,17 % → +0,58 %, t = 2,2 (svag; vald bland 4 strategier × 45 inställningar). Aktier/Index "Djup dipp" t = 5,6 / 5,5 men samma köp-svaghet-i-uppåttrend som Studs från nedre bandet (överlappar, ingen ny diversifiering). Råvaror Kapitulation/IBS/Inside bar och Aktier Säsong: inget. **Råvaror Djup dipp lades in** (11 råvaror valideras; hävstångstak 2×). Kontoeffekten är liten (platserna fylls av aktier först): 3,0 %/år, nedgång −31 %.
 **Prioritering** (viktigast): ca 20 signaler per dag konkurrerar om 3 platser. Av sju egenskaper vid signalen höll bara volatilitet (ATR %) och bandbredd i båda halvorna, mätt i R (utfall per riskenhet): rangkorrelation +0,10 (urval) / +0,10 (test), översta mot nedersta tredjedelen 0,16 → 0,23 R (test). Dipp-djup, RSI och 5-dagarsrörelse var inkonsekventa. Uppspelning på kontot med "mest volatila först" samma dag: **+5,3 %/år, nedgång −26 %** mot +3,0 %/år, −31 % med först-till-kvarn. Köpnotiser och köpkort använder samma prioritet. Egenskapen valdes efter att ha sett sju, så det är en indikation.
+
+## 16. Dag- och veckohandel (kort hållning)
+
+Testat: Studs från nedre bandet (bb_studs) med stop 1–3 ATR, mål 0,5–1,5 ATR och hållning 1–3 dagar. Uppspelning på kontot sedan 2019, 3 platser, mest volatila först, 100 000 kr, 1 % risk per affär. Mått per vecka, inte per år.
+
+- Vinstveckor: 44–53 % av veckorna. Ingen kombination ligger klart över hälften.
+- Snitt per vecka: −127 till +65 kr på 100 000 kr. Bäst är stop 3 ATR, mål 1 ATR, hållning 1 dag (+65 kr/vecka, 4,7 affärer/vecka, nedgång −22 %).
+- Stop 1 ATR förlorar pengar i alla kombinationer (−80 till −127 kr/vecka). Stop 3 ATR är bäst, i linje med tidigare test.
+- Andelen vinstaffärer stiger med lägre mål (upp till 68 %) men pengarna gör inte det. Samma mönster som i §14.
+- Dagsdata (48 dagar 5-min, 588 dagar timdata) visade ingen kantlinje för ORB/VWAP. Riktig daghandel går inte att validera med gratisdata.
+
+Slutsats: veckohandel med dessa signaler är i praktiken jämnt, med små plusvärden efter kostnader. Ingen kort profil läggs till eftersom Stabil (stop 3, mål 3, 5 dagar) ligger på samma nivå. Appen visar nu vecko-mått: plusveckor, snitt, sämsta vecka och sämsta fyra veckor.
