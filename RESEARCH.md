@@ -317,3 +317,14 @@ Slutsats: inget regimfilter läggs in. Det stärker huvudbilden i §18: strategi
 
 ### 18i. Konfidensintervall på snittet per vecka (kontoresultatet)
 Blockbootstrap (block om 4 veckor, 2 000 dragningar) på veckoresultaten i uppspelningen visas nu bredvid "Snitt per vecka". Exempel på 3 års historik (156 veckor, 100 000 kr): snitt +88 kr/vecka, 95 % intervall −89 … +232 kr. Intervallet innehåller noll: även med positivt snitt går det inte att statistiskt skilja kontoresultatet från "ingen edge" på 3 år. Det är samma budskap som order-Monte Carlo (§18e) och bevisprövningen (§17): resultatet är inte bevisat, bara inte motbevisat.
+
+### 18j. Natt mot dag: köpa på stängning och sälja på öppning (dagsdata 2016→, klusterrobust p per månad)
+Snitt per natt (stängning→nästa öppning) respektive per dag (öppning→stängning), alla tillgångar i klassen, dagar med |rörelse| < 30 %:
+
+| Klass | Affärer | Natt | Dag | Natt − dag |
+|---|---|---|---|---|
+| Index (51) | 138 239 | +0,034 % (p < 0,001) | +0,007 % (p 0,22) | +0,026 % (p 0,001) |
+| Aktier (151) | 412 943 | +0,041 % (p < 0,001) | +0,021 % (p 0,03) | +0,020 % (p 0,11) |
+| Råvaror (15) | 41 238 | +0,058 % (p < 0,001) | −0,008 % (p 0,68) | +0,066 % (p < 0,001) |
+
+Det är den välkända "nattdriften": nästan hela uppgången sker mellan stängning och öppning. Men **den går inte att tjäna pengar på här**: +0,03…0,06 % per natt är en tiondel av vad en enda sida spread kostar i en BULL-produkt (0,1–0,3 %), och en daglig rundtur betalar spread två gånger plus finansiering. Dessutom är "öppning" i dagsdata för kontantindex ofta första notering och kan innehålla mekaniska effekter. Slutsats: statistiskt tydlig, ekonomiskt oanvändbar för manuell handel; ingen strategi läggs till. Verktyg: `tools/overnight_check.py`.
