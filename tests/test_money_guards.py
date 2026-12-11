@@ -335,3 +335,16 @@ def test_plan_and_manual_quote_validation(tdb):
         positions.add_manual_quote(1, float("nan"))
     with pytest.raises(ValueError):
         positions.add_manual_quote(1, 10.0, ts=int(time.time()) + 86400)
+
+
+def test_delayed_alarm_for_closed_position_is_not_sent(tdb, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "hemlig-topic-123456789012345")
+    monkeypatch.setattr(notify, "QUIET", (24, 0))
+    md = FakeMD(price=90.0)
+    v = _real_with_plan(md)
+    monitor.check_positions(md)
+    db.x("UPDATE events SET ts=ts-7200 WHERE kind='stop_hit'")                    # larmet blev försenat (kanalen var nere)
+    db.x("UPDATE positions SET state='closed' WHERE id=?", (v["id"],))             # och positionen hann stängas
+    sent = []
+    notify.dispatch(lambda url, data, headers: sent.append(data), now=time.time())
+    assert not sent and db.one("SELECT notified FROM events WHERE kind='stop_hit'")["notified"] == 1

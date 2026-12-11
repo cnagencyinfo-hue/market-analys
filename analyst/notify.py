@@ -87,6 +87,11 @@ def dispatch(transport=None, now: float | None = None) -> dict:
             continue                                         # väntar tills tysta timmar slutat (inom 12 h-fönstret)
         if e["severity"] != "critical" and sent_h + counted >= MAX_PER_HOUR:
             continue                                         # taket gäller inte kritiska larm (STOP NÅDD) och de skickas först
+        if e["kind"] in ("stop_hit", "target_hit", "time_out") and e["position_id"] and now - e["ts"] > 3600:
+            op = db.one("SELECT state FROM positions WHERE id=?", (e["position_id"],))
+            if not op or op["state"] != "open":                  # försenat larm för en position som redan är stängd/borttagen: skicka inte (vilseledande), markera som hanterat
+                db.x("UPDATE events SET notified=1 WHERE id=?", (e["id"],))
+                continue
         fl = db.one("SELECT COUNT(DISTINCT ts) n, MAX(ts) last FROM notify_log WHERE event_id=? AND ok=0", (e["id"],))     # antal misslyckade försökstillfällen (inte kanalrader)
         if fl["n"] and 0 <= now - (fl["last"] or 0) < min(600, 20 * 2 ** min(fl["n"], 5)):
             continue                                         # inga larm ges upp inom 12 h-fönstret (MÅL NÅTT/TID UT skapas bara en gång): växande paus mellan försök, max 10 min
