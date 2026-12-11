@@ -80,7 +80,7 @@ def buy_message(asset_id: str, a: dict) -> str:
     if lp:
         r = next((x for x in lp["rows"] if x["lev"] == lp["recommended"]), None)
         if r and lp["recommended"] > 1:
-            return base + f" Rekommenderad hävstång x{r['lev']}: stop ≈ −{r['loss_at_stop_pct']:.0f} % och mål ≈ +{r['gain_t1_pct']:.0f} % i produkten."
+            return base + f" Hävstång enligt dina regler x{r['lev']}: stop ≈ −{r['loss_at_stop_pct']:.0f} % och mål ≈ +{r['gain_t1_pct']:.0f} % i produkten."
         return base + " Ingen hävstång passar dina regler – använd x1 eller avstå."
     return base
 

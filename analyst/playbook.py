@@ -202,7 +202,7 @@ def run(asset_ids: list[str] | None = None, progress=None) -> dict:
             first[cls], last[cls] = min(first[cls], int(a["ts"][0])), max(last[cls], int(a["ts"][-1]))
     out = {"ok": True, "ts": int(time.time()), "scenarios": scen, "assets": n_assets, "classes": {}, "levs": list(LEVS), "seconds": round(time.time() - t0),
            "grid": {"stops": STOPS, "targets": TARGETS, "holds": HOLDS},
-           "note": "Urval på första 60 % av tiden, redovisning på sista 40 %, efter spread, slippage, finansiering och avgift. Alla veckor, ingen timing – snittet motsvarar i huvudsak marknadens vanliga uppgång (ca 0,15 % på 4 dagar) gånger hävstången, inte bevisad träffsäkerhet. Aktieurvalet är dagens storbolag (överlevnadsbias). Affärer överlappar mellan marknader och är inte oberoende."}
+           "note": "Urval på första 60 % av tiden, redovisning på sista 40 %, efter spread, slippage, finansiering och avgift, men före courtage, skatt och valuta. Alla veckor, ingen timing – snittet motsvarar i huvudsak marknadens vanliga uppgång (ca 0,15 % på 4 dagar) gånger hävstången, inte bevisad träffsäkerhet. Aktieurvalet är dagens storbolag (överlevnadsbias). Affärer överlappar mellan marknader och är inte oberoende."}
     for cls, regs in acc.items():
         if not n_assets[cls]:
             continue

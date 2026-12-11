@@ -3,7 +3,7 @@ from __future__ import annotations
 
 ICON = {"MÖJLIG ENTRY": "", "BEVAKA": "", "AVVAKTA": "", "KÖP INTE": ""}
 ADVICE = {
-    "MÖJLIG ENTRY": "Analysen har fått tillräcklig bekräftelse. Handla endast enligt plan med stop-loss på plats.",
+    "MÖJLIG ENTRY": "Signalerna stämmer med reglerna. Det är inget råd och ingen prognos; följ din egen plan med stop-loss på plats.",
     "BEVAKA": "Tillgången närmar sig en intressant nivå – invänta bekräftad köpsignal innan entry.",
     "AVVAKTA": "Inget attraktivt läge just nu (risk/reward eller signaler räcker inte).",
     "KÖP INTE": "Risken är för hög just nu.",

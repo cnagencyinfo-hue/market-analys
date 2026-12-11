@@ -66,7 +66,7 @@ def test_buy_signal_event_has_a_concrete_instruction_and_no_amounts(tdb):
     assert ev and ev["severity"] == "high" and ev["proposal_id"] == p["id"]                 # high => skickas som mobilnotis
     m = ev["message"]
     assert "KÖPLÄGE" in m and "100,00" in m and "95,00" in m and "110,00" in m             # svenskt talformat
-    assert "hävstång x5" in m and "−25 %" in m and "+50 %" in m and "kr" not in m          # inga belopp i notiser
+    assert "ävstång enligt dina regler x5" in m and "−25 %" in m and "+50 %" in m and "kr" not in m          # inga belopp i notiser
 
 
 def test_buy_signal_only_for_entry_and_when_bevaka_upgrades(tdb):

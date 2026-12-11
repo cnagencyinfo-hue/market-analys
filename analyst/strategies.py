@@ -738,5 +738,5 @@ def evidence_text(pk: dict, key: str | None = None) -> str:
         cl = f"För {cls} som helhet låg strategin {sv(ce['excess'] * 100)} % per affär över slumpmässiga köp i månadsmedel (t = {ce['t']:.1f}; {ce['from']}–{ce['to']}: {sv(ce['first_half'] * 100)} % första halvan, {sv(ce['second_half'] * 100)} % andra).{po} Siffran är osäker och ska inte läsas som en prognos. "
     else:
         cl = ""
-    warn = "Ärligt: valdes efter att vi sett resultatet bland 22 strategier (indikation, inte bevis)" + (", och aktieurvalet är dagens storbolag (överlevnadsbias)" if cls == "aktier" else "") + ". Följ upp med övningsaffärer."
+    warn = "Ärligt: valdes efter att vi sett resultatet bland 22 strategier (indikation, inte bevis)" + (", och aktieurvalet är dagens storbolag (överlevnadsbias)" if cls == "aktier" else "") + ". Månadsviktade siffror ovan är överdrivna jämfört med den rena framåtmätningen (fliken Bevis, överskott mot slump efter urvalet är mycket mindre och ofta noll). Följ upp med övningsaffärer."
     return mine + cl + warn

@@ -242,7 +242,7 @@ En oberoende genomgång (säkerhet, robusthet, backtest, gränssnitt) hittade tr
 
 | Grupp | Affärer | Snitt | Slumpköp | Överskott (95 %) | Dom |
 |---|---|---|---|---|---|
-| Index · Månadsskifte | 5 524 | +0,24 % | +0,02 % | +0,22 % (−0,02…+0,47) | indikation (p 0,04) |
+| Index · Månadsskifte | 5 524 | +0,24 % | +0,02 % | +0,22 % (−0,02…+0,47) | indikation (p 0,048, okorrigerat för att fyra grupper testats) |
 | Index · Studs | 1 157 | +0,50 % | +0,29 % | +0,21 % (−0,17…+0,59) | inget bevisat |
 | Råvaror · Djup dipp | 124 | +0,25 % | +0,18 % | +0,07 % | inget bevisat |
 | Aktier · Studs | 3 325 | +1,12 % | +1,16 % | −0,04 % (−0,77…+0,69) | inget bevisat |
@@ -274,7 +274,7 @@ Köp de sämsta (reversal) eller bästa (momentum) i förra veckans/årets rango
 | samma, köp måndag | | +0,32 % | +0,46 / +0,46 / **+0,09 / +0,13** |
 | 151 aktier | Momentum 12–1 | +0,30 % (z 5,5) | +0,48 / +0,21 / +0,20 / +0,20 |
 | 15 råvaror | Reversal, momentum | ≈ 0 / negativt | – |
-Läsning: effekterna finns men har krympt till 0,05–0,13 % per vecka de senaste 15 åren. Aktiesiffrorna är dessutom uppblåsta av överlevnadsbias (dagens storbolag; "höga volatiliteten vann" +0,36 %/vecka är ett typiskt tecken). Efter spread och courtage på ett certifikat (ca 0,1–0,3 % per rundtur) återstår ingenting. Ingen ny strategi läggs till.
+Läsning: effekterna finns men har krympt till 0,05–0,13 % per vecka de senaste 15 åren. Aktiesiffrorna är dessutom uppblåsta av överlevnadsbias (dagens storbolag; "höga volatiliteten vann" +0,36 %/vecka är ett typiskt tecken). Efter spread och courtage på ett certifikat (ca 0,3 % per rundtur) återstår ingenting. Ingen ny strategi läggs till.
 
 ### 18c. Kontoresultat, ärligt
 Uppspelning sedan 2016 med ärligt urval, courtage och samma regler som köpnotiserna (hävstång sänks när förlust vid stop blir > 25 % av insatsen, bara en position per tillgång): +39,4 % på 10,9 år (≈ +3,1 %/år på kapitalet med 1 % risk per affär), max nedgång −22,8 %, Sharpe (vecko) 0,51. *(Efter att insatsen även räknar spread och courtage i förlusten vid stop, §18e: +41,0 %, −22,5 %, Sharpe 0,56.)* Det är i nivå med ett bredare aktieindex i risk/avkastning men med sämre nedgång i förhållande till vinsten, och sämre efter courtage vid små insatser. År med förlust: 2020, 2022, 2023, 2025. (Samma uppspelning utan live-reglerna gav +44,8 % / −27 %; regelföljsamheten kostade lite avkastning men sänkte nedgången.)
@@ -298,7 +298,7 @@ Uppspelningen tar köplägen först-till-kvarn och prioriterar mest volatila til
 | Största nedgång (mitten) | −21 200 |
 | Med efterhandsurval av tillgångar (inte upprepbart) | +45 800 |
 
-Slutsats: resultatet är positivt i alla körningar, men systemets egen prioritering ligger över slumpspannet (över 95:e percentilen). Antingen är "volatilast först" en verklig fördel (stora rörelser ger mer per riskerad krona) eller så är det ett utfall av ett enda spår; det går inte att avgöra på 10,9 år och 451 affärer. En försiktig förväntan är **ca +24 % på 10,9 år (≈2 %/år)** med spann +13…+38 %, och +41 % om prioriteringen är en verklig fördel. Siffran visas i appen (Framåttest → uppspelningen, "Hur mycket är tur i turordningen?").
+Slutsats: resultatet är positivt i alla körningar, men systemets egen prioritering ligger över slumpspannet (över 95:e percentilen). Antingen är "volatilast först" en verklig fördel (stora rörelser ger mer per riskerad krona) eller så är det ett utfall av ett enda spår; det går inte att avgöra på 10,9 år och 451 affärer. Historiskt spann vid slumpad turordning: ca +10…+40 % på 10,9 år (mitten ca +24…+28 %; senaste omkörning +28 %, spann +9,9…+39,7 %), systemets egen prioritering ca +40 %. Spannet är historiskt, ingen prognos. Siffran visas i appen (Framåttest → uppspelningen, "Hur mycket är tur i turordningen?").
 
 ### 18f. Rättelse av p-värden (efter regressionsgranskningen)
 Klusterrobusta p-värden använder nu Student-t med (antal månader − 1) frihetsgrader i stället för normalfördelning (simulering under nollhypotesen: 3 kluster gav 11 % falska positiva, 5 kluster 9 %). Effekt på beviskortet: index/Månadsskifte +0,21 % (−0,04…+0,45 %), p = 0,049 ⇒ domen sänkt till **svag indikation** (intervallet korsar noll). Övriga grupper oförändrat "inget bevisat". Per tillgång: 13 av 206 under 5 % (10,3 väntat), 0 efter Holm.
@@ -311,7 +311,7 @@ Tilläggskontroll av "volatilast först" (alla stängda affärer, tredjedelar ef
 ### 18h. Regimfilter (över/under 200-dagarssnitt, låg/hög volatilitet) – nollresultat (2026-12-11)
 Fråga: förbättras överskottet mot slumpkontroll om signalerna bara tas i ett visst marknadsläge? Testat för de strategier som hade ≥150 affärer efter 2013 i alla regimer (index 8, aktier 8, råvaror 6 strategier), tre utgångskombinationer (stop/mål/tid 2/3/10, 1/2/5, 2/6/20), klusterrobust p per månad.
 
-**Första körningen var vilseledande.** Mot en kontroll som inte var matchad på regim såg "under 200-snittet" och "hög volatilitet" fantastiska ut (index +0,48 %/+0,25 % per affär, 100 % av strategierna positiva). Det var ett artefakt: även slumpköp studsar mer under snittet och i orolig marknad, så regimen i sig ger "överskott" mot en kontroll som blandar alla lägen. När kontrollen matchas på samma år **och** samma regim försvinner effekten: medelöverskottet är −0,4…+0,2 % per affär, 12–50 % av strategierna är positiva, och **0 av 834 test klarar Holm**. Ingen regim är konsekvent bättre än någon annan.
+**Första körningen var vilseledande.** Mot en kontroll som inte var matchad på regim såg "under 200-snittet" och "hög volatilitet" fantastiska ut (index +0,48 %/+0,25 % per affär, 100 % av strategierna positiva). Det var ett artefakt: även slumpköp studsar mer under snittet och i orolig marknad, så regimen i sig ger "överskott" mot en kontroll som blandar alla lägen. När kontrollen matchas på samma år **och** samma regim försvinner effekten: medelöverskottet är −0,7…+0,2 % per affär, 12–50 % av strategierna är positiva, och **0 av 834 test klarar Holm**. Ingen regim är konsekvent bättre än någon annan.
 
 Slutsats: inget regimfilter läggs in. Det stärker huvudbilden i §18: strategiernas utfall följer till stor del marknadsläget (som slumpköp också gör), och det som återstår som överskott är litet. Lärdom för alla framtida tester: kontrollen måste matchas på det man filtrerar på.
 
@@ -327,4 +327,4 @@ Snitt per natt (stängning→nästa öppning) respektive per dag (öppning→st�
 | Aktier (151) | 412 943 | +0,041 % (p < 0,001) | +0,021 % (p 0,03) | +0,020 % (p 0,11) |
 | Råvaror (15) | 41 238 | +0,058 % (p < 0,001) | −0,008 % (p 0,68) | +0,066 % (p < 0,001) |
 
-Det är den välkända "nattdriften": nästan hela uppgången sker mellan stängning och öppning. Men **den går inte att tjäna pengar på här**: +0,03…0,06 % per natt är en tiondel av vad en enda sida spread kostar i en BULL-produkt (0,1–0,3 %), och en daglig rundtur betalar spread två gånger plus finansiering. Dessutom är "öppning" i dagsdata för kontantindex ofta första notering och kan innehålla mekaniska effekter. Slutsats: statistiskt tydlig, ekonomiskt oanvändbar för manuell handel; ingen strategi läggs till. Verktyg: `tools/overnight_check.py`.
+Det är den välkända "nattdriften": nästan hela uppgången sker mellan stängning och öppning. Men **den går inte att tjäna pengar på här**: +0,03…0,06 % per natt är en tiondel av vad en hel rundtur spread kostar i en BULL-produkt (ca 0,3 %), och en daglig rundtur betalar spread två gånger plus finansiering. Dessutom är "öppning" i dagsdata för kontantindex ofta första notering och kan innehålla mekaniska effekter. Slutsats: statistiskt tydlig, ekonomiskt oanvändbar för manuell handel; ingen strategi läggs till. Verktyg: `tools/overnight_check.py`.

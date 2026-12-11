@@ -10,14 +10,14 @@ trendlinjer, utbrotts-/bekräftelsenivåer), osäkerhetskon och scenarier, förs
 positioner (PAPER och VERKLIGA helt åtskilda), statistik och AI-chat med klickbara nivåreferenser.
 Se `ARCHITECTURE.md`. **Ingen automatisk orderläggning finns.** Verkliga affärer görs manuellt hos mäklaren och registreras här.
 
-**Viktigt – bevis:** kör fliken *Bevis → Kör bevistest* innan du litar på signalerna. På 10 års historik (guld, silver, Nasdaq 100, S&P 500;
-173 out-of-sample-affärer) hade reglerna **ingen bevisad fördel** (snitt +0,05R mot +0,19R för slumpade entries, p≈0,90) och med x15 var medianaffären −22 %.
+**Viktigt – bevis:** kör fliken *Bevis → Kör bevistest* innan du litar på signalerna. På 11 tillgångar/ca 10 år (294 out-of-sample-affärer, RESEARCH §1)
+hade reglerna **ingen bevisad fördel** (snitt +0,06R mot +0,15R för slumpade entries, p 0,84) och med x15 var medianaffären −24 till −29 %.
 Dashboarden visar detta som *EJ BEVISAD* i toppraden tills ett test klarar det förhandsbestämda kriteriet. Dina egna siffror kan skilja sig – kör testet själv.
 
-Nytt: hävstångsmedveten planering (flik *Hävstång*), gap/föregående dag (flik *Gap*), risk- och förlustgränser (*Risk*), händelsekalender, mobilnotiser
-(ntfy/Telegram via `.env`), handelsjournal och beredskapschecklista.
+Flikar: *Översikt* (köpläge, plankort, dina positioner), *Diagram*, *Historik*, *Lärlabb*, *Framåttest* (uppspelning av alla köpläge sedan start, veckostatistik), *Notiser* och *Bevis*. Hävstångs- och riskplanering (insats, stop, förlustgränser, händelsekalender) finns i plankortet och i risk-grindarna; mobilnotiser via ntfy.
 
-**Nybörjarvy (standard, läget Enkelt):** startsida *Idag* med marknadsstämning, de hetaste, nästa stora nyhet och en kom-igång-checklista; klartextruta med risknivå och räkneexempel ("köper du för 10 000 kr kan du förlora ca X kr / vinna ca Y kr"); knappar *Bevaka*, *Öva med låtsaspengar* och *Förklara det här för mig*; enkel övningsruta utan hävstång; åtta korta lektioner under *Lär dig*; ordförklaringar vid facktermer; ett rensat diagram. *Avancerat* visar allt.
+
+**Vy:** startsida *Idag* med marknadsstämning och köpläge; klartextruta med risknivå och räkneexempel; ordförklaringar vid facktermer. Läget Enkelt/Avancerat finns inte längre – allt visas i en vy.
 
 **Kompakt analys med hävstång i fokus:** analysrutan är en rad om läget, en rad om planen, ett räkneexempel och en hävstångstabell (x2–x15, markerar högsta nivå som passar dina regler); allt längre ligger bakom *Förklara mer*. Kortet *Vad historien visar* (`/api/asset/{id}/history`) räknar från lagrade dagsdata: avkastning 1/3/5/10 år, största fall och återhämtningstid, trend, säsongsmönster (märkta svaga när de kan vara slump) och hur daglig hävstång hade gått.
 
@@ -67,9 +67,9 @@ Proaktiv körning via cron (vardagar efter börsstängning):
 ## Nytt: köpläge, plankort och mobilnotiser
 - Hetlistan har flikar (Råvaror/Index/Aktier), visar bara aktiva (knapp *Visa inaktiva*), skylt **KÖPLÄGE NU / BEVAKA / VÄNTA – nyhet**, online/stängd och minikurva.
 - *Så gör du*-kortet: hävstång, insats, stop-loss (nivå + % + kr), mål, hålltid, strategi och en målräknare ("jag vill tjäna 2 000 kr").
-- Mobilnotis vid köpläge: fliken Notiser → *Skapa min kanal* → installera appen ntfy och prenumerera på kanalnamnet. Inga belopp skickas.
+- Mobilnotis vid köpläge: fliken Notiser → *Skapa min kanal* → installera appen ntfy och prenumerera på kanalnamnet. Notisen innehåller produkt, insats och nivåer i kr, inga kontouppgifter.
 - Bara marknader som är öppna (online) visas; stängda dyker upp igen när de öppnar. Reglage: *inaktiva*, *stängda*.
-- 22 strategier testade mot slumpkontroll (`analyst/strategies.py`, RESEARCH.md §6). Bara de med mätbart överskott på klassnivå (Bollinger-studs på index/aktier, månadsskifte på index) ger KÖPLÄGE NU; råvaror har ingen. Notis med produkt, stop, mål och realistisk förväntan.
+- 22 strategier testade mot slumpkontroll (`analyst/strategies.py`, RESEARCH.md §6). Fyra kombinationer ger KÖPLÄGE NU (Studs: index och aktier, Månadsskifte: index, Djup dipp: råvaror). Ingen är bevisad mot slumpköp; bara Månadsskifte på index är en svag indikation (RESEARCH §18). Notis med produkt, stop, mål och realistisk förväntan.
 - AI-chatten är en flytande knapp (🤖) som öppnas/stängs, valet minns.
 - Förberäknad spelbok: `analyst/static_data/playbook.json.gz` (se RESEARCH.md §5). Hämta ny djup data: `scripts/fetch_extra.py`.
 
@@ -87,8 +87,8 @@ MACD-vändning · utbrott över 20-dagars högsta · volym · överköpt/utsträ
 Stop = under närmaste stöd (1–3 ATR), mål = motståndsnivå eller ATR-baserat tak. R/R netto ≥ 2 krävs för `MÖJLIG ENTRY`.
 
 ## Begränsningar
-Dagsdata; ingen intradag. Backtesten är liten och in-sample – den visar inte framtida avkastning.
-Ingen hänsyn till gap över stop, skatt, valuta eller korrelation mellan förslag. Ej finansiell rådgivning.
+Främst dagsdata; intradagsinsamling finns men är för kort (ca 48 dagar) för att säga något om dagshandel. Backtesten är liten och delvis in-sample – den visar inte framtida avkastning.
+Stopp/mål i uppspelningen är gapmedvetna, men skatt, valuta och korrelation mellan förslag ingår inte. Ej finansiell rådgivning.
 
 ## 📊 Historik
 
