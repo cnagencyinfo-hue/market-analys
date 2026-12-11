@@ -1,13 +1,14 @@
 # Granskning av hela systemet (natten 10–11 december)
 
-Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/strategikorrekthet, gränssnitt) + en regressionsgranskning av ändringarna. Allt hittat har verifierats med skript eller test innan det rättades. Detaljrapporterna ligger i RESEARCH.md §17–§18 och i testerna (`tests/test_audit_fixes.py`, `tests/test_stats.py`).
+Natten 10–11 december: fyra oberoende huvudgenomgångar (säkerhet, robusthet/dataintegritet, backtest-/strategikorrekthet, gränssnitt), därefter nio regressions-/specialgranskningsomgångar (mutationstest av testsviten, kaos-/felsimulering, säkerhet omgång 2 och slutlig, prestanda på 512 MB/0,5 CPU, ärlighetsgranskning av alla siffror och formuleringar, förhandsobduktion av hela handelsflödet). Omgångarna 3–9 hittade upprepade gånger fel i mina egna rättningar; de är rättade och har fått tester. Allt hittat har verifierats med skript eller test innan det rättades. Detaljrapporterna ligger i RESEARCH.md §17–§18 och i testerna (`tests/test_audit_fixes.py`, `tests/test_money_guards.py`, `tests/test_stats.py`).
 
 ## 1. Det viktigaste (läs detta)
 
 1. **Matematiken säger: det finns ingen bevisad fördel i aktiesignalerna.** När man mäter mot slumpköp (samma tillgång, samma stop/mål/tid, samma år) är överskottet för Aktier/Studs −0,04 % per affär (intervall −0,77…+0,69). Det som såg ut som "bevisat" var marknadens uppgång plus överlevnadsbias (dagens storbolag). Enda gruppen med spår av verklig fördel: **Månadsskifte på index** (+0,21 % per affär, p 0,048–0,049, okorrigerat för att fyra grupper testats, med korrekt t-fördelning, intervall −0,04…+0,45 % ⇒ "svag indikation"; efter 2013 halverad till ca +0,14 %). Se RESEARCH §18.
 2. **Kontoresultatet var för snällt på tre sätt (rättat):** tillgångsurvalet tittade på framtiden, courtage saknades och beviskortet testade mot noll i stället för mot slump. Ärlig uppspelning 2016→ med courtage 0,069 % (minst 1 kr): **ca +40 % på 10,9 år (ca +3,2 %/år på kapitalet vid 1 % risk), max nedgång ca −23 %, Sharpe ca 0,56–0,59** (siffran räknas live och driver med datauppdateringar; en omkörning senare gav +43 %). Med minimicourtage 39 kr per sida faller det till ca +9 tkr av 100 tkr kapital: *små insatser med fast minimicourtage är förlustaffärer i förväg.* Turordningskontroll (24 körningar med slumpad prioritet vid platsbrist): mitten ca +24…+28 %, spann ca +10…+40 %, alltid plus (historiskt spann, ingen prognos); systemets egen prioritering (ca +40 %) ligger i övre kanten och kan vara verklig fördel eller tur. RESEARCH §18e.
 3. **Dagshandel på intraday-data går inte att bedöma** (bara 48 dagar data). Veckohandel via tvärsnittseffekter (reversal/momentum) har krympt till 0,05–0,13 % per vecka, under spread och courtage.
-4. Appen lägger aldrig ordrar och visar inte påhittad data. Det är fortfarande sant och verifierat.
+4. **Deflated Sharpe (ny metod):** efter avdrag för att 22 strategier prövats är sannolikheten att kontots veckovinst är > 0 bara ca 8 % på 3 år (70 % utan avdrag). Resultatet går alltså inte att skilja från tur ännu (RESEARCH §18k). Det är skälet till att appen ska användas med små insatser, övningsläge och uppföljning tills Framåttest har fler veckor.
+5. Appen lägger aldrig ordrar och visar inte påhittad data. Det är fortfarande sant och verifierat.
 
 ## 2. Vad som är bra
 
