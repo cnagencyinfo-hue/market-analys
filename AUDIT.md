@@ -64,6 +64,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Stoppalarm | En felaktig kurs (±20 % på en dag) kunde få dig att sälja i panik | **Rättat**: larmet går ändå men med uppmaning att kontrollera kursen |
 | Säkerhet (omgång 2, pentest) | Främling kunde låsa ägarens inloggning (40 felaktiga token → 429 även för rätt token); `since=abc` gav 500; råa Python-fel i svar; XFF styrbar lokalt; logout-kaka med andra attribut | **Rättat**: rätt token släpps alltid in, ogiltig indata ger 400, XFF används bara i publikt läge. Inga kritiska/höga fynd; default-deny, CSRF, CSP, SQL-parametrar, SSRF-citering och ReDoS höll. Kvar (info): `csv`-källa i config kan läsa filer/URL (ej nåbar via API), Actions pinnade till major-tagg, beroenden utan hash |
 | Research | Regimfilter (200-dagarssnitt, volatilitet) såg ut att ge +0,2…+0,5 %/affär | **Avfärdat**: artefakt av omatchad kontroll; med regimmatchad kontroll 0 av 834 test klarar Holm (RESEARCH §18h) |
+| Matematik | Snitt per vecka visades utan osäkerhet | **Tillagt**: 95 %-intervall (blockbootstrap) i uppspelningen; på 3 år −89…+232 kr/vecka ⇒ går inte att skilja från noll (RESEARCH §18i) |
 
 ## 4. Vad som kan gå fel (riskbild)
 

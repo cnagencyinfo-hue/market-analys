@@ -434,3 +434,12 @@ def test_valid_token_never_locked_out_and_bad_input_is_400(tmp_path, monkeypatch
         assert c.get("/api/forward/replay?since=abc", cookies=ck, headers=h).status_code == 400
         r = c.post("/api/capital", cookies=ck, headers=h, json={"capital": "notnum"})
         assert r.status_code == 400 and "could not convert" not in r.text
+
+
+def test_weekly_stats_has_bootstrap_ci_that_contains_the_mean():
+    from analyst import forward
+    mon = 4 * 86400 + 2 * 7 * 86400 * 52                      # en måndag
+    closed = [{"exit_ts": mon + w * 7 * 86400 + 86400, "pnl": (100.0 if w % 3 else -80.0)} for w in range(60)]
+    w = forward.weekly_stats(closed, mon, now=mon + 62 * 7 * 86400)
+    lo, hi = w["avg_ci"]
+    assert lo < w["avg"] < hi

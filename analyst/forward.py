@@ -358,6 +358,11 @@ def weekly_stats(closed: list[dict], first_ts, now: float | None = None, capital
     out = {"weeks": int(len(pnl)), "green": float((pnl > 0).mean()), "red": float((pnl < 0).mean()), "flat": float((pnl == 0).mean()), "avg": float(pnl.mean()), "median": float(np.median(pnl)),
            "worst": float(pnl.min()), "best": float(pnl.max()), "trades_per_week": float(n.mean()), "worst4": float(np.convolve(pnl, np.ones(4), "valid").min()) if len(pnl) >= 4 else None,
            "sharpe": float(pnl.mean() / pnl.std(ddof=1) * np.sqrt(52)) if len(pnl) >= 20 and pnl.std(ddof=1) > 0 else None}
+    if len(pnl) >= 40:                                   # 95 % konfidensintervall för snittet per vecka (blockbootstrap, 4 veckor): säger om snittet går att skilja från 0
+        from . import stats as _st
+        ci = _st.bootstrap_ci(pnl, block=4, n_boot=2000)
+        if ci:
+            out["avg_ci"] = [float(ci[0]), float(ci[1])]
     if capital and len(pnl) >= 40:                       # Monte Carlo: slumpa fram nya kvartal/halvår ur de faktiska veckorna (block om 4 veckor)
         from . import stats
         out["mc"] = {str(h): stats.drawdown_mc(pnl / capital, h, 1.0, n_paths=3000, ruin=0.2, block=4) for h in (4, 13, 26)}
