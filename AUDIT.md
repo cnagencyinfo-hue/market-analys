@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 202 automatiska tester.
+- 205 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -51,6 +51,15 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Regression | Cache-thrash: värmejobbet slängde sina egna poster, tunga svar i förfrågan | **Rättat** (rensa gamla timmar, större tak, 15 min svarscache) |
 | Statistik | Klusterrobust p för generöst vid få kluster (11 % falska positiva vid 3 kluster); "indikation" trots intervall över noll | **Rättat**: Student-t med k−1 frihetsgrader; domen "svag indikation" när intervallet korsar noll |
 | Övrigt | Månadsskifte missades efter sommartidsskifte+helg; radera enda affär lämnade förslaget som VERKLIG; symbolpaus per tidsram; senaste produktkurs prunades; falsk "nätverksfel"-banner vid renderfel | **Rättat** (alla med test) |
+| Pengar (oberoende penge-granskning, 15 fynd, alla reproducerade) | Mini-future räknades som x1 ⇒ riskgrindarna släppte igenom x20-produkt | **Rättat**: hävstång härleds ur finansieringsnivån (köp + paper) |
+| Pengar | BEAR-produkt med köpplan gav omvända MÅL/STOP-larm | **Rättat**: kombinationen avvisas |
+| Pengar | Stoppalarm uteblev tyst när kursen saknades/var gammal; position utan plan fick inga larm | **Rättat**: egna push-larm "kan inte följa stop" och "ingen plan/stop" |
+| Pengar | MÅL NÅTT/TID UT kunde försvinna för alltid efter 4 min kanalavbrott | **Rättat**: inga larm ges upp inom 12 h (växande paus) |
+| Pengar | Fantomvinst +500 kr vid radering av felregistrerat köp (olika sortering i beräkning och kontroll) | **Rättat**: samma ordning (köp före sälj vid samma minut), test |
+| Pengar | Två öppna positioner i samma produkt efter radering; negativ/orimlig hävstång accepterades; paper-stängning med negativt antal | **Rättat** |
+| Pengar | Öppen risk räknades mot planens entry i stället för faktisk ingång (−42 % för låg) | **Rättat** |
+| Pengar | Köp-push och grindar tillät dubbel position i samma tillgång; dubbla pushar per händelse | **Rättat** |
+| Pengar | Insatsen räknade inte courtage och (i uppspelningen) inte spread i förlusten vid stop | **Rättat**; köpkortet visar nu att förlusten kan bli ca 50 % större med hävstång (dagligt ombalanserade certifikat slits av svängningar: 40–46 % av stopp förlorar mer än antaget, p95 ≈ +46 %) |
 | Stoppalarm | En felaktig kurs (±20 % på en dag) kunde få dig att sälja i panik | **Rättat**: larmet går ändå men med uppmaning att kontrollera kursen |
 
 ## 4. Vad som kan gå fel (riskbild)
@@ -74,6 +83,8 @@ Bootstrap-intervall (block), permutationstest, **klusterrobust p-värde** (per m
 - Punkt-i-tid-universum för aktier (historiska indexmedlemmar) eller redovisa alla aktietal som överskott mot kontroll.
 - Faktisk knock-out/Mini Future-modell med barriär och finansieringsnivå.
 - Intradagsdata är för kort (48 dagar) för att säga något om dagshandel.
+- Förlustgränserna per dag/vecka betyder 0 = av (inte "inga förluster"); radering av en förlustaffär släpper en dagsspärr. Överväg att kräva bekräftelse.
+- Förlust vid stop för dagligt ombalanserade certifikat är större än modellen (path-beroende slitage); nu bara varning, ingen exakt modell.
 - Pinna GitHub Actions till commit-SHA (kunde inte slås upp härifrån). Lås exakta beroenden med lockfile.
 - Städa bort död UI-kod (renderJournal, renderProposals m.fl.).
 - Mark-to-market-nedgång (nu mäts nedgång vid avslut).
