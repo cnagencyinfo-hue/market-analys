@@ -87,6 +87,7 @@ def consistent_suffix(rows: list[dict], tf: str) -> tuple[list[dict], int]:
 
 
 SYM_FAIL: dict = {}      # (symbol, tf) -> (antal fel i rad, pausad till)
+NET_FAIL: dict = {}      # symbol -> tid för senaste nät-/timeoutfel
 
 
 def _sym_fail(symbol: str, tf: str = "1d", net: bool = False) -> None:
@@ -96,6 +97,13 @@ def _sym_fail(symbol: str, tf: str = "1d", net: bool = False) -> None:
         SYM_FAIL.clear()
     # nät-/timeoutfel är oftast övergående: kort paus (≤ 2 min) så att bevakningen är tillbaka direkt när nätet är det; 400/404/tomt svar = trasig symbol: lång paus
     SYM_FAIL[k] = (n, time.time() + (min(120, 20 * 2 ** min(n - 1, 3)) if net else min(6 * 3600, 600 * 2 ** min(n - 1, 5))))
+    if net:                                                               # nätfel: eget glidande fönster (10 olika symboler på 5 min), oberoende av hur kort pausen är
+        now_ = time.time()
+        NET_FAIL[symbol] = now_
+        for k_ in [k_ for k_, t_ in list(NET_FAIL.items()) if now_ - t_ > 300]:
+            NET_FAIL.pop(k_, None)
+        if len(NET_FAIL) >= 10:
+            HEALTH.fail("yahoo", "många symboler svarar inte samtidigt (nätfel/timeout)")
     if len({k_[0] for k_, v in list(SYM_FAIL.items()) if v[1] > time.time()}) >= 10:     # många olika symboler samtidigt = källan har ändrats/ligger nere, inte enskilda dåliga symboler
         HEALTH.fail("yahoo", "många symboler svarar inte samtidigt (nät/404/tomt)")
 
@@ -388,7 +396,8 @@ class MarketData:
         elif plausible(rows[-1]["c"]):
             price, ts = rows[-1]["c"], rows[-1]["ts"]                  # tidsstämpeln följer med kursen: en gammal stapelkurs blir inte "färsk"
         else:                                                          # ingen trovärdig kurs: hellre INGEN kurs (bevakningen varnar "kan inte följa stop") än gårdagens kurs märkt LIVE
-            return {"asset_id": asset_id, "price": None, "freshness": {**use["freshness"], "state": "NO_DATA", "label": "OTROVÄRDIG KURS"}}
+            raw = mp if (isinstance(mp, (int, float)) and math.isfinite(mp) and mp > 0) else (rows[-1]["c"] if rows[-1]["c"] > 0 else None)
+            return {"asset_id": asset_id, "price": None, "raw_price": raw, "freshness": {**use["freshness"], "state": "NO_DATA", "label": "OTROVÄRDIG KURS"}}
         prev = None
         if drows:
             rs = meta.get("reg_start") or d["meta"].get("reg_start")

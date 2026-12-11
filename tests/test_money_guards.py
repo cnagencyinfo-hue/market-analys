@@ -372,7 +372,7 @@ def test_fallback_alarm_is_not_repeated_every_cycle(tdb, monkeypatch):
     import sqlite3
     monitor._DIRECT_SENT.clear()
     sent = []
-    monkeypatch.setattr(notify, "send", lambda *a, **k: sent.append(a) or [])
+    monkeypatch.setattr(notify, "send", lambda *a, **k: sent.append(a) or [{"channel": "ntfy", "ok": True}])
     real = db.event
     monkeypatch.setattr(db, "event", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("full")))
     for _ in range(5):
@@ -406,3 +406,45 @@ def test_only_latest_delayed_stop_alarm_per_position_is_sent_with_age_note(tdb, 
     sent = []
     notify.dispatch(lambda url, data, headers: sent.append(data.decode()), now=now)
     assert len(sent) == 1 and "P2" in sent[0] and "kontrollera nuvarande kurs" in sent[0]
+
+
+def test_implausible_price_below_stop_still_raises_critical(tdb):
+    import json
+    now = int(time.time())
+    rs, re_ = now - 3600 * 5, now + 3600 * 3
+    with db.tx() as c:
+        c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','1d',?,100,101,99,100,0,'t',?)", (rs - 86400, now))
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','1d',?,?,'t')", (json.dumps({"reg_start": rs, "reg_end": re_}), now))
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','5m',?,?,'t')", (json.dumps({"price": 5.0, "price_ts": now, "reg_start": rs, "reg_end": re_}), now))
+        c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','5m',?,40,41,4,5,0,'t',?)", (now // 300 * 300, now))
+    md = marketdata.MarketData()
+    q = md.quote("gold", cache_only=True)
+    assert q["price"] is None and q["raw_price"] == 5.0                                     # −95 %: utanför ×0,1 ⇒ otrovärdig
+    positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "B", "instrument_type": "daily_leveraged", "leverage": 3,
+                                       "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": now - 600})
+    monitor.check_positions(md)
+    e = db.one("SELECT severity,message FROM events WHERE kind='stop_hit'")
+    assert e and e["severity"] == "critical" and "orimlig" in e["message"]
+
+
+def test_fallback_send_failure_is_retried_next_cycle(tdb, monkeypatch):
+    import sqlite3
+    monitor._DIRECT_SENT.clear()
+    calls = []
+    monkeypatch.setattr(notify, "send", lambda *a, **k: calls.append(1) or [{"channel": "ntfy", "ok": False}])
+    monkeypatch.setattr(db, "event", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("full")))
+    for _ in range(3):
+        monitor._alarm("stop_hit", "STOP NÅDD: X", "critical", dedupe="k")
+    assert len(calls) == 3                                                                    # misslyckat utskick spärrar inte nästa försök
+
+
+def test_network_failures_flag_provider_even_with_short_pauses():
+    marketdata.SYM_FAIL.clear()
+    marketdata.NET_FAIL.clear()
+    marketdata.HEALTH.ok("yahoo")
+    for i in range(10):
+        marketdata._sym_fail(f"S{i}", "5m", net=True)
+    assert marketdata.HEALTH.get("yahoo")["fails"] >= 1 and marketdata.HEALTH.get("yahoo")["err"]
+    marketdata.SYM_FAIL.clear()
+    marketdata.NET_FAIL.clear()
+    marketdata.HEALTH.ok("yahoo")

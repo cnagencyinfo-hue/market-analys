@@ -59,11 +59,12 @@ def _alarm(kind: str, msg: str, sev: str, asset_id=None, proposal_id=None, posit
     except Exception:  # noqa: BLE001
         key = dedupe or f"{kind}:{msg[:60]}"
         if kind in ("stop_hit", "target_hit", "time_out", "stop_blind") and time.time() - _DIRECT_SENT.get(key, 0) > 3600:
-            _DIRECT_SENT[key] = time.time()
-            if len(_DIRECT_SENT) > 500:
-                _DIRECT_SENT.clear()
             try:
-                notify.send({"stop_hit": "STOP NÅDD", "target_hit": "MÅL NÅTT", "time_out": "TID UT"}.get(kind, kind), msg + " (larmet kunde inte sparas – databasen är inte skrivbar)", sev)
+                res = notify.send({"stop_hit": "STOP NÅDD", "target_hit": "MÅL NÅTT", "time_out": "TID UT"}.get(kind, kind), msg + " (larmet kunde inte sparas – databasen är inte skrivbar)", sev)
+                if any(r.get("ok") for r in (res or [])):                    # spärren gäller bara lyckade utskick: misslyckas det försöker nästa varv igen
+                    _DIRECT_SENT[key] = time.time()
+                    if len(_DIRECT_SENT) > 500:
+                        _DIRECT_SENT.clear()
             except Exception:  # noqa: BLE001
                 pass
         return None
@@ -98,6 +99,11 @@ def check_positions(md) -> int:
             _alarm("stop_blind", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: appen kan inte följa stop just nu (underliggande kursen är "
                      f"{'saknad' if not (v.get('underlying') or {}).get('price') else str(age // 60) + ' min gammal'}). Kontrollera stop och kurs själv hos Avanza.", "high", v["asset_id"], v["proposal_id"], v["id"],
                      dedupe=f"blind:{v['id']}:{_day()}")
+        und = v.get("underlying") or {}
+        stop_p = ((v.get("plan") or {}).get("plan") or {}).get("stop")
+        if v["mode"] == "real" and not und.get("price") and und.get("raw_price") and stop_p and und["raw_price"] <= stop_p:      # kursen ser orimlig ut men ligger under stop: kan vara en verklig krasch – larma ändå (kritiskt), med uppmaning att kontrollera
+            _alarm("stop_hit", f"STOP? {v['instrument']['name']}: kursen {und['raw_price']:.2f} är under stop {stop_p:.2f}, men den ser orimlig ut (datafel eller extrem rörelse). Kontrollera kursen i din bank/Avanza nu.",
+                   "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"imp:{v['id']}:{datetime.now(timezone.utc):%Y%m%d%H}")
         if v["mode"] == "real" and not v.get("plan"):
             _alarm("no_plan", f"Position #{v['id']} {v['asset']} har ingen plan med stop: appen kan inte larma vid stop/mål. Sätt ett eget stop hos Avanza.", "high", v["asset_id"], None, v["id"], dedupe=f"noplan:{v['id']}")
         if v["mode"] == "real" and trusted and v.get("levels") and v.get("underlying", {}).get("price"):
