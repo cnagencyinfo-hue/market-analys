@@ -372,6 +372,17 @@ async function chartBuy() {
   catch (e) { manualBuyModal(id); }
 }
 $('#chBuy').onclick = chartBuy;
+async function tvOpen(iv = '15') {
+  const root = $('#modalRoot');
+  try {
+    const t = await api(`/api/tv/${encodeURIComponent(S.assetId)}?interval=${encodeURIComponent(iv)}`);
+    const btn = (v, l) => `<button class="btn ${v === iv ? '' : 'sec'} small" data-iv="${v}">${l}</button>`;
+    root.innerHTML = `<div class="back"><div class="tvbox"><div class="tvtop"><b>${esc(t.symbol)}</b>${btn('5', '5 min')}${btn('15', '15 min')}${btn('60', '1 tim')}${btn('D', 'Dag')}<span class="mut small">TradingView – bara visning (för råvaror/index kan det vara spot/CFD-pris, lite annat än terminen). Larm och stop-bevakning använder appens egna kurser.</span><a class="btn sec small" href="${esc(t.page)}" target="_blank" rel="noopener noreferrer">Öppna i TradingView ↗</a><button class="btn small" id="tvClose">Stäng</button></div><iframe class="tvframe" src="${esc(t.embed)}" title="TradingView" referrerpolicy="no-referrer" allowfullscreen></iframe></div></div>`;
+    root.querySelectorAll('[data-iv]').forEach(b => b.onclick = () => tvOpen(b.dataset.iv));
+    $('#tvClose').onclick = () => root.innerHTML = '';
+  } catch (e) { alert('TradingView har inget gratisdiagram för den här tillgången – använd appens eget diagram.'); }
+}
+$('#chTv').onclick = () => tvOpen('15');
 function boughtModal(i, p) {
   const z = p.sizing, name = localStorage.getItem('cc.prod.' + i.id) || `BULL ${i.name.split(' ')[0].toUpperCase()} X${p.lev}`;
   const gain = z.stake * p.t1_product_pct / 100, loss = z.stake * p.stop_product_pct / 100;

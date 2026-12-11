@@ -243,7 +243,7 @@ async def guard(request: Request, call_next):
     path = request.url.path
     resp.headers["Cache-Control"] = "no-cache" if path.startswith("/static/") else "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
+    resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src https://s.tradingview.com; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["X-Frame-Options"] = "DENY"
     return resp
@@ -674,6 +674,17 @@ def export_backup():
         rows = db.q(f"SELECT * FROM {t}" + (" ORDER BY id DESC LIMIT 2000" if t == "events" else ""))
         out["tables"][t] = rows
     return J(out, headers={"Content-Disposition": f'attachment; filename="command-center-backup-{time.strftime("%Y%m%d-%H%M", time.gmtime())}.json"'})
+
+
+@app.get("/api/tv/{asset_id}")
+def tv_chart(asset_id: str, interval: str = "15"):
+    """Adress till det gratis inbäddade TradingView-diagrammet för tillgången (bara visning – analys och larm använder egna datakällor)."""
+    from . import tv
+    a = db.one("SELECT yahoo FROM assets WHERE id=?", (asset_id,))
+    sym = tv.symbol(a["yahoo"]) if a else None
+    if not sym:
+        raise HTTPException(404, "TradingView har inget gratisdiagram för den här tillgången")
+    return {"symbol": sym, "embed": tv.embed_url(sym, interval), "page": tv.page_url(sym)}
 
 
 @app.get("/api/venue")

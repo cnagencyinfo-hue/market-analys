@@ -413,3 +413,8 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
   .seg button{flex:1 1 auto}
 }
 @media (max-width:640px){ #pages{-webkit-mask-image:linear-gradient(to right,#000 88%,transparent);mask-image:linear-gradient(to right,#000 88%,transparent);padding-right:18px} }
+
+.tvbox{background:var(--p1);border:1px solid var(--bd);border-radius:12px;width:96vw;height:90vh;display:flex;flex-direction:column;overflow:hidden}
+.tvtop{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--bd)}
+.tvtop .small.mut{flex:1 1 200px}
+.tvframe{flex:1;width:100%;border:0;background:#0b0e14}

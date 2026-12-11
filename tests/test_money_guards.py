@@ -826,3 +826,17 @@ def test_tradable_requires_open_venue_open_underlying_and_fresh_quote(tdb):
     r = hours.tradable(_FakeMD(), "ft", now=dt.datetime(2026, 12, 11, 18, 0, tzinfo=Z))
     assert not r["ok"] and "17:25" in r["reasons"][0]
     assert hours.tradable(_FakeMD(), "ft", now=dt.datetime(2026, 12, 11, 16, 0, tzinfo=Z))["ok"]
+
+
+def test_tradingview_symbols_cover_whole_watchlist_and_endpoint(tdb):
+    import json
+    import pathlib
+    from analyst import tv
+    w = json.loads((pathlib.Path(__file__).resolve().parents[1] / "config.json").read_text(encoding="utf-8"))["watchlist"]
+    # 217 av 224 har en symbol som provladdats i webbläsare; sju index finns inte gratis i TradingViews widget (hellre inget diagram än ett trasigt)
+    assert sorted(x["id"] for x in w if not tv.symbol(x.get("yahoo"))) == sorted(["xixic", "xatx", "xks11", "xnz50", "xnsei", "xklse", "xmxx"])
+    assert tv.symbol("VOLV-B.ST") == "OMXSTO:VOLV_B" and tv.symbol("BRK-B") == "BRK.B" and tv.symbol("^GSPC") == "OANDA:SPX500USD" and tv.symbol("GC=F") == "OANDA:XAUUSD"
+    assert not any(v.startswith(("COMEX:", "NYMEX:", "CBOT:", "CME_MINI:", "ICEUS:")) for v in list(tv.FUT.values()) + list(tv.INDEX.values()))   # blockerade i gratisvyn
+    assert tv.symbol("???") is None and tv.symbol(None) is None
+    u = tv.embed_url("NASDAQ:NDX", "bogus")
+    assert u.startswith("https://s.tradingview.com/widgetembed/") and "interval=15" in u and "NASDAQ%3ANDX" in u
