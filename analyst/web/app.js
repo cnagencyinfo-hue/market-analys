@@ -654,11 +654,11 @@ const ST = { OK: 'OK', MANUELL: 'manuell kurs', GAMMAL: 'gammal kurs', SAKNAS: '
 function planBlock(p) {
   const L = p.levels, u = p.underlying?.price, e = p.underlying?.entry || L.entry, lev = p.instrument.type !== 'plain' ? p.instrument.leverage : 1;
   const frac = u != null ? Math.max(0, Math.min(1, (u - L.stop) / (L.t1 - L.stop))) : null;
-  const hold = p.plan?.plan?.horizon_bars, days = Math.floor((Date.now() / 1000 - p.opened_at) / 86400);
+  const hold = p.plan?.plan?.horizon_bars, days = Math.floor((Date.now() / 1000 - p.opened_at) / 86400 * 5 / 7);
   const est = u != null && e ? (u / e - 1) * 100 * lev : null, chg = S.overview?.assets.find(x => x.id === p.asset_id)?.change_pct;
   return `<div class="planbox"><div class="plan-row"><span class="dn">Stop ${fmt(L.stop)}</span><span class="mut">Entry ${fmt(e)}</span><span class="up">Mål ${fmt(L.t1)}</span></div>
     ${frac != null ? `<div class="plan-bar"><i style="width:${(frac * 100).toFixed(0)}%"></i></div>` : ''}
-    <div class="small mut">${hold ? `Dag ${days}. Ge upp efter dag ${hold} oavsett resultat${days >= hold ? ' – tiden är slut, sälj' : ''}` : ''}</div>
+    <div class="small mut">${hold ? `Handelsdag ca ${days}. Ge upp efter ${hold} handelsdagar oavsett resultat${days >= hold ? ' – tiden är slut, sälj' : ''}` : ''}</div>
     ${chg != null && lev > 1 ? `<div class="small mut">Idag beräknat <b class="${chg >= 0 ? 'up' : 'dn'}">${pct(chg * lev)}</b> (underliggande ${pct(chg)} × ${lev}). Visar Avanza 0,00 % har produkten inte uppdaterats.</div>` : ''}
     ${est != null && lev > 1 ? `<div class="small mut">Produkten ca <b class="${est >= 0 ? 'up' : 'dn'}">${est >= 0 ? '+' : ''}${fmt(est, 1)} %</b> (uppskattning, x${lev}).</div>` : ''}</div>`;
 }
@@ -671,7 +671,7 @@ function posCard(p) {
   ${p.state === 'PENDING' ? `<div class="warnbox">${esc(p.status_text)}</div>` : `
   <div class="kv"><div>Antal<b>${fmt(p.qty, 4)}</b></div><div>Snittkurs<b>${fmt(p.avg_cost, 4)}</b></div><div>Investerat<b>${fmt(p.invested)}</b></div>
    <div>${closed ? 'Realiserat' : 'Orealiserat'}<b class="${((closed ? p.realized : pnl) ?? 0) >= 0 ? 'up' : 'dn'}">${closed ? fmt(p.realized) : pnl == null ? 'ej visad' : fmt(pnl) + ' (' + pct(p.unrealized_pct) + ')'}</b></div></div>
-  <div class="small mut">Produktkurs: <b>${pr.price != null ? fmt(pr.price, 4) : '–'}</b> <span class="badge">${ST[pr.status] || pr.status}</span>${pr.ts ? ' · ' + dt(pr.ts) : ''} · underliggande ${fmt(p.underlying?.price)} (${pct(p.underlying?.move_pct)} sedan entry)</div>
+  <div class="small mut">Produktkurs: <b>${pr.price != null ? fmt(pr.price, 4) : '–'}</b> <span class="badge">${ST[pr.status] || pr.status}</span>${pr.ts ? ' · ' + dt(pr.ts) : ''} · underliggande ${fmt(p.underlying?.price)}${(() => { const f = p.underlying?.freshness; if (!f) return ''; const bad = ['CACHAD', 'NO_DATA'].includes(f.state) || (f.age_s || 0) > 900 && f.state !== 'STÄNGD'; return ` <span class="badge ${bad ? 'dn' : ''}" title="${esc(f.note || '')}">${esc(f.label || f.state)}${f.age_s > 300 ? ' · ' + Math.round(f.age_s / 60) + ' min gammal' : ''}</span>`; })()} (${pct(p.underlying?.move_pct)} sedan entry)</div>
   <div class="small mut">Realiserat hittills ${fmt(p.realized)} · avgifter ${fmt(p.fees_total)}</div>`}
   ${(p.warnings || []).map(w => w.startsWith('Ingen tillförlitlig kurs') ? '<div class="small mut">Ange produktkursen för exakt värde.</div>' : `<div class="warnbox">${esc(w)}</div>`).join('')}
   ${p.levels ? planBlock(p) : ''}

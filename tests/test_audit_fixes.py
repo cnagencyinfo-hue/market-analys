@@ -25,7 +25,7 @@ def test_critical_alarm_sent_first_and_exempt_from_hourly_cap(tdb, monkeypatch):
     noon = time.time()
     monkeypatch.setattr(notify, "QUIET", (24, 0))
     notify.dispatch(lambda url, data, headers: sent.append(data.decode()), now=noon)
-    assert sent[0].startswith("STOP NÅDD")
+    assert sent[0] == "X"                                          # kritiskt först (rubriken STOP NÅDD står i titeln, inte dubbelt i texten)
     assert len(sent) == 13                                         # 12 vanliga + 1 kritisk
 
 

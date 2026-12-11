@@ -421,6 +421,24 @@ def register_real(md, d: dict) -> dict:
         g = risk.gate("real", d["asset_id"], qty * price, lv, lp)
         # position finns redan i räkningen; ta bort 'max positioner' och öppen risk-dubbelräkning vid efterregistrering
         rule_warn = [b for b in g["blocks"] if "Max antal samtidiga" not in b and "öppen risk skulle" not in b and "exponering skulle" not in b and "redan en öppen position" not in b]
+        try:                                                                       # tilläggsköp: gränserna gäller hela positionen och alla positioner, inte bara den här affären
+            nb = db.one("SELECT COUNT(*) n FROM trades WHERE position_id=? AND side='buy'", (pid,))["n"]
+            if nb > 1:
+                if d.get("plan") or d.get("proposal_id"):
+                    old_stop = (json.loads(pl)["plan"]["stop"]) if pl else None
+                    rule_warn.append("Tilläggsköp: positionens ursprungliga plan gäller fortfarande" + (f" (stop {old_stop:g})" if old_stop else "") + " – en ny plan i det här köpet ändrar den inte.")
+                ls = risk.limits_status("real")
+                prof = ls["profile"]
+                if prof.get("max_leveraged_exposure") and ls["exposure"] > prof["max_leveraged_exposure"] + 1e-9:
+                    rule_warn.append(f"Total hävstångsexponering {ls['exposure']:,.0f} kr > din gräns {prof['max_leveraged_exposure']:,.0f} kr.".replace(",", " "))
+                if prof.get("max_open_risk") and ls["open_risk"] > prof["max_open_risk"] + 1e-9:
+                    rule_warn.append(f"Total öppen risk {ls['open_risk']:,.0f} kr > din gräns {prof['max_open_risk']:,.0f} kr.".replace(",", " "))
+                cc = _calc(pid)
+                pos_risk = cc["open_cost"] * (min(1.0, lp / 100) if lp is not None else 1.0)
+                if prof.get("max_loss_per_trade") and pos_risk > prof["max_loss_per_trade"] + 1e-9:
+                    rule_warn.append(f"Hela positionens förlust vid stop ≈ {pos_risk:,.0f} kr > din gräns per affär {prof['max_loss_per_trade']:,.0f} kr.".replace(",", " "))
+        except Exception:  # noqa: BLE001 – extrakontrollen får aldrig förhindra att affären loggas
+            pass
         if rule_warn:
             db.event("rule_breach", f"Registrerad affär bryter mot dina regler: {' | '.join(rule_warn)}", "high", d["asset_id"], d.get("proposal_id"), pid, dedupe=f"rb:{pid}:{ts}")
     db.event("real_trade", f"Verklig affär registrerad: {side} {qty:g} @ {price:g} (position #{pid}) – manuellt gjord hos mäklare", "info",
@@ -618,7 +636,7 @@ def _plan_status(md, out, plan, p_u, ins, pos):
         out["analysis_holds"] = {"holds": bool(valid), "status": an["status"], "text":
                                  ("Ursprungsanalysen håller fortfarande (upptrend/aktivt läge)." if valid else
                                   "Förutsättningarna har försvagats: " + "; ".join(an["against"][:2]))}
-        if not valid:
+        if not valid and not pos["strategy"]:                                         # strategipositioner följer strategins egen plan (stop/mål/tid), inte motorns trendanalys
             out["hints"].append({"sev": "high", "text": out["analysis_holds"]["text"]})
         if an["rsi"] > 70 and an.get("sma50") and an["close"] > an["sma50"] + 2.5 * an["atr"]:
             out["hints"].append({"sev": "medium", "text": f"Överköpt (RSI {an['rsi']:.0f}) och utsträckt över SMA50 – risk för återgång; exit-läge värt att överväga."})
@@ -700,7 +718,7 @@ def _plan_vs(v: dict) -> dict:
     risk = e - st
     ue = v.get("underlying_entry")
     ux = sells[-1]["underlying_price"] if sells else None
-    return {"position_id": v["id"], "asset": v["asset"], "planned_rr": pl["rr_net"], "planned_entry": e, "planned_stop": st, "planned_t1": pl["t1"],
+    return {"position_id": v["id"], "asset": v["asset"], "planned_rr": pl.get("rr_net"), "planned_entry": e, "planned_stop": st, "planned_t1": pl["t1"],
             "actual_underlying_entry": ue, "actual_underlying_exit": ux,
             "underlying_result_R": ((ux - ue) / risk) if (ux and ue and risk > 0) else None,
             "realized_pnl": v["realized"], "instrument_return_pct": (v["realized"] / sum(t["qty"] * t["price"] + t["fees"] for t in buys) * 100) if buys else None}

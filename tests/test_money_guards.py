@@ -152,7 +152,7 @@ def test_critical_alarm_ignores_hourly_cap_even_when_cap_is_used_up(tdb, monkeyp
     db.event("stop_hit", "STOP NÅDD: Y", "critical", dedupe="s2")
     sent = []
     notify.dispatch(lambda url, data, headers: sent.append(data.decode()), now=now)
-    assert len(sent) == 1 and sent[0].startswith("STOP NÅDD")                                # vanligt larm hålls, kritiskt går igenom
+    assert len(sent) == 1 and sent[0] == "Y"                                # vanligt larm hålls, kritiskt går igenom
 
 
 def test_dispatch_stops_after_two_failed_sends(tdb, monkeypatch):
@@ -646,3 +646,72 @@ def test_weekly_stats_has_deflated_sharpe_that_shrinks_with_trials():
     closed = [{"exit_ts": now - (80 - i) * 7 * 86400 + 3600, "pnl": 50.0 + (i % 5) * 40 - 60 * (i % 3 == 0)} for i in range(80)]
     w = forward.weekly_stats(closed, closed[0]["exit_ts"] - 86400, now=now)
     assert w["dsr"]["prob_after_22_trials"] <= w["dsr"]["prob_single"] <= 1.0
+
+
+def _held_position(now, entry=100, stop=95, t1=110):
+    return positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "B", "instrument_type": "daily_leveraged", "leverage": 3,
+                                              "plan": {"entry": entry, "stop": stop, "t1": t1, "hold_days": 10}, "ts": now - 3600})
+
+
+def _feed(now, price, last_low=None, last_high=None, age=0, rs=None, re_=None, state_fetch=None):
+    import json
+    rs = now - 3 * 3600 if rs is None else rs
+    re_ = now + 3 * 3600 if re_ is None else re_
+    db.x("DELETE FROM bars"); db.x("DELETE FROM feed_meta")
+    with db.tx() as c:
+        c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','1d',?,100,101,99,100,0,'t',?)", (rs - 86400, now))
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','1d',?,?,'t')", (json.dumps({"reg_start": rs, "reg_end": re_}), now))
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','5m',?,?,'t')", (json.dumps({"price": price, "price_ts": now - age, "reg_start": rs, "reg_end": re_}), now))
+        t0 = (now - age) // 300 * 300
+        c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','5m',?,?,?,?,?,0,'t',?)",
+                  (t0 - 600, price, last_high or price, last_low or price, price, now))
+        c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','5m',?,?,?,?,?,0,'t',?)", (t0, price, price, price, price, now))
+
+
+def test_wick_below_stop_alarms_even_if_price_recovered(tdb):
+    now = int(time.time())
+    _held_position(now)
+    _feed(now, 101.0, last_low=94.0)                                                          # lågt 94 < stop 95, nu 101
+    monitor.check_positions(marketdata.MarketData())
+    ev = db.q("SELECT message,severity FROM events WHERE kind='stop_hit'")
+    assert len(ev) == 1 and ev[0]["severity"] == "critical" and "intradag" in ev[0]["message"] and "Din plan säger: sälj" in ev[0]["message"]
+    monitor.check_positions(marketdata.MarketData())
+    assert len(db.q("SELECT 1 FROM events WHERE kind='stop_hit'")) == 1                       # en gång per dag
+
+
+def test_wick_above_target_alarms_target(tdb):
+    now = int(time.time())
+    _held_position(now)
+    _feed(now, 104.0, last_high=111.0)
+    monitor.check_positions(marketdata.MarketData())
+    assert len(db.q("SELECT 1 FROM events WHERE kind='target_hit'")) == 1
+
+
+def test_dead_feed_over_a_weekday_night_is_blind_even_though_market_looks_closed(tdb, monkeypatch):
+    now = int(time.time())
+    _held_position(now)
+    monkeypatch.setattr(monitor.time, "gmtime", lambda *a: time.struct_time((2026, 12, 9, 12, 0, 0, 2, 343, 0)))        # onsdag
+    _feed(now, 100.0, age=20 * 3600, rs=now - 30 * 3600, re_=now - 24 * 3600)                  # sessionsfönstret ligger gammalt: market_open=False
+    monkeypatch.setattr(marketdata.MarketData, "quote", lambda self, aid, **k: {"asset_id": aid, "price": 100.0, "ts": now - 20 * 3600, "freshness": {"state": "CACHAD", "age_s": 20 * 3600, "market_open": False}, "prev_close": 100.0, "change_pct": 0.0})
+    monitor.check_positions(marketdata.MarketData())
+    assert db.q("SELECT 1 FROM events WHERE kind='stop_blind'")
+
+
+def test_stats_work_for_closed_strategy_position_without_rr_net(tdb):
+    now = int(time.time())
+    positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "S", "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": now - 7200})
+    positions.register_real(FakeMD(), {"side": "sell", "asset_id": "gold", "qty": 10, "price": 52, "instrument_name": "S", "ts": now - 3600})
+    s = positions.stats(FakeMD(), "real")
+    assert s and s["n_closed"] >= 1 if "n_closed" in s else s is not None
+
+
+def test_addon_buy_warns_about_total_exposure_and_ignored_plan(tdb):
+    from analyst import risk
+    risk.save_profile({"max_leveraged_exposure": 20000.0, "max_loss_per_trade": 1000.0, "max_open_risk": 100000.0})
+    now = int(time.time())
+    md = FakeMD()
+    base = {"side": "buy", "asset_id": "gold", "qty": 100, "price": 100, "instrument_name": "B", "instrument_type": "daily_leveraged", "leverage": 3, "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}}
+    positions.register_real(md, {**base, "ts": now - 3600})
+    v = positions.register_real(md, {**base, "qty": 90, "ts": now - 600, "plan": {"entry": 100, "stop": 97, "t1": 110, "hold_days": 10}})
+    w = " ".join(v["rule_warnings"])
+    assert "ursprungliga plan" in w and "exponering" in w

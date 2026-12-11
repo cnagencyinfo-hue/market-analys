@@ -99,10 +99,11 @@ def check_positions(md) -> int:
         chg = (v.get("underlying") or {}).get("change_pct")
         if chg is not None and abs(chg) > 20:                                           # en felaktig kurs ska aldrig få dig att sälja i panik: larmet går ändå (kan vara på riktigt) men med uppmaning att kontrollera
             agetxt += f" OBS: kursen har rört sig {chg:+.0f} % sedan igår, vilket är ovanligt – kontrollera kursen i din bank/Avanza innan du säljer"
-        if v["mode"] == "real" and fr.get("market_open") is not False and (not trusted or age > 1800 or not (v.get("underlying") or {}).get("price")):     # även en "pålitlig" men gammal kurs gör bevakningen blind
+        dead_feed = fr.get("state") in ("CACHAD", "NO_DATA") and age > 36000 and time.gmtime().tm_wday < 5          # källan har tigit i över 10 h en vardag: sessionstiderna i cachen är gamla, "marknaden stängd" kan inte längre tros
+        if v["mode"] == "real" and (fr.get("market_open") is not False or dead_feed) and (not trusted or age > 1800 or not (v.get("underlying") or {}).get("price")):     # även en "pålitlig" men gammal kurs gör bevakningen blind
             _alarm("stop_blind", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: appen kan inte följa stop just nu (underliggande kursen är "
                      f"{'saknad' if not (v.get('underlying') or {}).get('price') else str(age // 60) + ' min gammal'}). Kontrollera stop och kurs själv hos Avanza.", "high", v["asset_id"], v["proposal_id"], v["id"],
-                     dedupe=f"blind:{v['id']}:{_day()}")
+                     dedupe=f"blind:{v['id']}:{_day()}:{time.gmtime().tm_hour // 6}")
         und = v.get("underlying") or {}
         stop_p = ((v.get("plan") or {}).get("plan") or {}).get("stop")
         raw, ref_ = und.get("raw_price"), und.get("ref_price")
@@ -120,10 +121,25 @@ def check_positions(md) -> int:
             if u >= L["t1"]:
                 n += bool(_alarm("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}.{agetxt} Din plan säger: ta ut vinsten (sälj).", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
             elif u <= L["stop"]:
-                n += bool(_alarm("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}{agetxt}. Din plan säger: sälj.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}:{_day()}"))
+                n += bool(_alarm("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}{agetxt}. Din plan säger: sälj.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}:{_day()}:{int(max(0.0, (L['stop'] - u) / L['stop'] * 100) // 3)}"))
             hold = ((v.get("plan") or {}).get("plan") or {}).get("horizon_bars")
             if hold and time.time() - v["opened_at"] > hold * 86400 * 7 / 5 + 86400:
                 n += bool(_alarm("time_out", f"TID UT: {nm}. Målet nåddes inte inom {hold} dagar. Din plan säger: sälj oavsett resultat.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
+        if v["mode"] == "real" and v.get("levels"):                                      # kursen kan ha rört stop/mål mellan två kontroller (nedtid, kallstart, hastig svängning) och sedan återhämtat sig: kolla 5-minutersstaplarna sedan köpet
+            try:
+                L = v["levels"]
+                since = max(int(v["opened_at"]) - 300, int(time.time()) - 86400)
+                w = db.one("SELECT MIN(l) lo, MAX(h) hi FROM bars WHERE asset_id=? AND tf='5m' AND ts>=?", (v["asset_id"], since))
+                nm_ = v["instrument"]["name"]
+                if w and w["lo"] is not None and L.get("stop") and w["lo"] <= L["stop"] and not (und.get("price") and und["price"] <= L["stop"]):
+                    n += bool(_alarm("stop_hit", f"STOP NÅDD (intradag): {nm_}. Kursen var som lägst {w['lo']:.2f}, under stop {L['stop']:.2f}, sedan köpet (nu {und['price']:.2f}). Din plan säger: sälj. Kontrollera kursen hos Avanza." if und.get("price") else
+                                     f"STOP NÅDD (intradag): {nm_}. Kursen var som lägst {w['lo']:.2f}, under stop {L['stop']:.2f}, sedan köpet. Din plan säger: sälj. Kontrollera kursen hos Avanza.",
+                                     "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"wkstp:{v['id']}:{_day()}"))
+                elif w and w["hi"] is not None and L.get("t1") and w["hi"] >= L["t1"] and not (und.get("price") and und["price"] >= L["t1"]):
+                    n += bool(_alarm("target_hit", f"MÅL NÅTT (intradag): {nm_}. Kursen nådde {w['hi']:.2f}, över målet {L['t1']:.2f}, sedan köpet. Din plan säger: ta ut vinsten (sälj). Kontrollera kursen hos Avanza.",
+                                     "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
+            except Exception:  # noqa: BLE001 – extrakontrollen får aldrig stoppa bevakningen
+                pass
         if v["mode"] == "real" and v.get("price", {}).get("status") in ("SAKNAS", "GAMMAL"):
             _alarm("price_missing", f"Verklig position #{v['id']} {v['instrument']['name']}: produktkurs {v['price']['status'].lower()} – ingen avkastning kan visas",
                      "medium", v["asset_id"], None, v["id"], dedupe=f"pm:{v['id']}:{_day()}")
