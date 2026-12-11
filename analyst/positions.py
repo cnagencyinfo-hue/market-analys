@@ -435,7 +435,7 @@ def register_real(md, d: dict) -> dict:
                     rule_warn.append(f"Total öppen risk {ls['open_risk']:,.0f} kr > din gräns {prof['max_open_risk']:,.0f} kr.".replace(",", " "))
                 cc = _calc(pid)
                 pos_risk = cc["open_cost"] * (min(1.0, lp / 100) if lp is not None else 1.0)
-                if prof.get("max_loss_per_trade") and pos_risk > prof["max_loss_per_trade"] + 1e-9:
+                if lp is not None and prof.get("max_loss_per_trade") and pos_risk > prof["max_loss_per_trade"] + 1e-9:
                     rule_warn.append(f"Hela positionens förlust vid stop ≈ {pos_risk:,.0f} kr > din gräns per affär {prof['max_loss_per_trade']:,.0f} kr.".replace(",", " "))
         except Exception:  # noqa: BLE001 – extrakontrollen får aldrig förhindra att affären loggas
             pass

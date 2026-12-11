@@ -715,3 +715,29 @@ def test_addon_buy_warns_about_total_exposure_and_ignored_plan(tdb):
     v = positions.register_real(md, {**base, "qty": 90, "ts": now - 600, "plan": {"entry": 100, "stop": 97, "t1": 110, "hold_days": 10}})
     w = " ".join(v["rule_warnings"])
     assert "ursprungliga plan" in w and "exponering" in w
+
+
+def test_wick_ignores_implausible_bars_and_uses_own_target_key(tdb):
+    now = int(time.time())
+    _held_position(now)
+    _feed(now, 104.0, last_high=300.0)                                                        # datafel: stapel 3× över kurs
+    monitor.check_positions(marketdata.MarketData())
+    assert not db.q("SELECT 1 FROM events WHERE kind='target_hit'")
+    _feed(now, 101.0, last_low=52.0)                                                          # −48 % på 5 min: datafel, inget kritiskt larm
+    monitor.check_positions(marketdata.MarketData())
+    assert not db.q("SELECT 1 FROM events WHERE kind='stop_hit'")
+    _feed(now, 104.0, last_high=111.0)                                                        # trovärdig topp: larm med eget nyckelnamn
+    monitor.check_positions(marketdata.MarketData())
+    assert db.one("SELECT dedupe FROM events WHERE kind='target_hit'")["dedupe"].startswith("wktgt:")
+    _feed(now, 111.0)                                                                         # senare riktig målträff larmar fortfarande
+    monitor.check_positions(marketdata.MarketData())
+    assert len(db.q("SELECT 1 FROM events WHERE kind='target_hit'")) == 2
+
+
+def test_wick_before_purchase_does_not_count(tdb):
+    now = int(time.time())
+    _held_position(now, entry=100, stop=99.7, t1=110)
+    _feed(now, 100.5, last_low=99.0)                                                          # lågt i stapeln före köpet (köp 3600 s sedan; staplar skapas vid nu)
+    db.x("UPDATE bars SET ts=? WHERE tf='5m' AND l=99.0", ((now - 3600) // 300 * 300,))
+    monitor.check_positions(marketdata.MarketData())
+    assert not db.q("SELECT 1 FROM events WHERE kind='stop_hit'")
