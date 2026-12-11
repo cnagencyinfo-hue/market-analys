@@ -242,7 +242,7 @@ def test_replay_order_robustness(tdb, monkeypatch):
     fake = [{"signal_ts": base + (i // 3) * 86400 * 2, "exit_ts": base + (i // 3) * 86400 * 2 + 5 * 86400, "state": "stängd", "reason": "mål", "bars": 5, "hold": 5, "cls": "index", "asset_id": f"a{i}", "name": f"A{i}",
              "strategy_name": "s", "strategy": "s", "atr_pct": float(rng.uniform(0.5, 3)), "stop_atr": 2.0, "target_atr": 3.0, "entry": 100.0, "exit_px": 101.0,
              "ret": {1: 0.01, 2: 0.02, 3: 0.03, 5: 0.05, 10: 0.1}} for i in range(90)]
-    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": fake)
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding", **k: fake)
     r = forward.replay(0, days=4000)
     assert r["order_mc"] and r["order_mc"]["runs"] == 24 and r["order_mc"]["p05"] <= r["order_mc"]["median"] <= r["order_mc"]["p95"]
     r2 = forward.replay(0, days=4000, _seed=3, _cmp=False)

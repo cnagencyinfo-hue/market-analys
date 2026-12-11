@@ -57,6 +57,22 @@ class ProviderHealth:
 
 
 HEALTH = ProviderHealth()
+_HELD_TRY: dict = {}
+
+
+def _held_bypass(name: str, asset_id: str) -> bool:
+    """Globalt Yahoo-uppehåll (429/många fel) får inte göra att en tillgång du HAR en verklig position i står på gammal kurs i minuter: den får ett
+    enskilt försök var 45:e sekund. Övriga tillgångar väntar ut uppehållet."""
+    if name != "yahoo":
+        return False
+    try:
+        held = db.one("SELECT 1 x FROM positions WHERE mode='real' AND state='open' AND asset_id=? LIMIT 1", (asset_id,))
+    except Exception:  # noqa: BLE001
+        return False
+    if not held or time.time() - _HELD_TRY.get(asset_id, 0) < 45:
+        return False
+    _HELD_TRY[asset_id] = time.time()
+    return True
 
 
 def _http(url: str, timeout: int = 15) -> bytes:
@@ -338,7 +354,7 @@ class MarketData:
                     if a["stooq"] and tf in ("1d", "1wk"):
                         srcs.append(("stooq", lambda: fetch_stooq(a["stooq"], tf)))
                 for name, fn in srcs:
-                    if name != "csv" and HEALTH.blocked(name):
+                    if name != "csv" and HEALTH.blocked(name) and not _held_bypass(name, asset_id):
                         errors.append(f"{name}: pausad efter fel")
                         continue
                     try:
@@ -380,7 +396,7 @@ class MarketData:
     def quote(self, asset_id: str, force: bool = False, cache_only: bool = False) -> dict:
         """Senaste pris + dagsförändring mot förra stängda dagskursen. Hämtar små 1d/5m-anrop."""
         d = self.get_bars(asset_id, "1d", cache_only=cache_only, limit=5)
-        b5 = self.get_bars(asset_id, "5m", force=force, rng="1d", cache_only=cache_only)
+        b5 = self.get_bars(asset_id, "5m", force=force, rng="1d", cache_only=cache_only, limit=5)
         use = b5 if b5["bars"] else d
         rows = use["bars"]
         if not rows:

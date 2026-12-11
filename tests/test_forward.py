@@ -124,7 +124,7 @@ def test_time_to_target_uses_only_target_hits(monkeypatch):
     from analyst import forward
     mk = lambda reason, bars: {"state": "stängd", "cls": "aktier", "strategy_name": "S", "reason": reason, "bars": bars}
     fake = [mk("mål", b) for b in (4, 6, 8, 10, 12)] + [mk("stop", 2)] * 5 + [mk("tid", 20)] * 10
-    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": fake)
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding", **k: fake)
     t = forward.time_to_target("aktier", "S")
     assert t["median"] == 8 and t["n"] == 5 and t["of"] == 20 and abs(t["hit_share"] - 0.25) < 1e-9
     assert forward.time_to_target("index", "S") is None
@@ -146,7 +146,7 @@ def test_replay_sizes_by_risk_and_limits_slots(tdb, monkeypatch):
         return {"name": f"A{i}", "asset_id": f"a{i}", "cls": "aktier", "strategy": "bb_studs", "strategy_name": "Studs från nedre bandet", "signal_ts": base + i * 3600, "state": "stängd", "reason": "mål" if ret3 > 0 else "stop",
                 "bars": 3, "entry": 100.0, "exit_ts": base + 10 * 86400, "exit_px": 101.0, "hold": 20, "stop_atr": 3.0, "atr_pct": 2.0, "ret": {L: ret3 for L in forward.LEVS}}
     fake = [mk(0, 0.10), mk(1, -0.20), mk(2, 0.10), mk(3, 0.10), mk(4, 0.10)]
-    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": fake)
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding", **k: fake)
     r = forward.replay(base - 1)
     assert r["kpi"]["taken"] == 3 and r["skipped"]["platser"] == 2          # max 3 samtidiga positioner
     import math

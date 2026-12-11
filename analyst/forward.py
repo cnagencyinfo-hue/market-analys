@@ -209,21 +209,38 @@ _HCACHE: dict = {}
 _HLOCK = threading.Lock()
 
 
-def _trades_cached(days: int, profile: str | None = None, selection: str = "expanding") -> list:
+_KLOCKS: dict = {}
+
+
+def _trades_cached(days: int, profile: str | None = None, selection: str = "expanding", compute: bool = True) -> list | None:
+    """Uppspelningen kostar 8–60 CPU-s. En (gammal) cachad version lämnas ut direkt medan EN tråd räknar om (single-flight); utan cache väntar
+    de andra på den som räknar i stället för att starta egna (annars staplas 6 kopior vid varje timskifte på en liten server).
+    compute=False: räkna aldrig här (bevakningsloopen får inte blockeras av en uppspelning) – ge None om inget finns."""
     profile = profile or strategies.profile_name()
-    key = (days, int(time.time() // 3600), profile, selection)
-    with _HLOCK:                                                       # bakgrundsjobbet och API-trådarna delar cachen: utan lås kan två trådar rensa/iterera samtidigt
+    key = (days, profile, selection)
+    hour = int(time.time() // 3600)
+    with _HLOCK:                                                       # bakgrundsjobbet och API-trådarna delar cachen
         hit = _HCACHE.get(key)
-    if hit is not None:
-        return hit
-    res = trades(int(time.time()) - days * 86400, profile=profile, selection=selection)
-    with _HLOCK:
-        for k in [k for k in list(_HCACHE) if k[1] != key[1]]:           # gamla timmars poster rensas (annars fylls gränsen och värmda poster slängs mitt i jobbet)
-            _HCACHE.pop(k, None)
-        if len(_HCACHE) > 40:
-            _HCACHE.clear()
-        _HCACHE[key] = res
-    return res
+        klock = _KLOCKS.setdefault(key, threading.Lock())
+    if hit is not None and hit[0] == hour:
+        return hit[1]
+    if not compute:
+        return hit[1] if hit else None
+    if not klock.acquire(blocking=hit is None):                        # någon annan räknar redan: ge den gamla versionen direkt
+        return hit[1]
+    try:
+        with _HLOCK:
+            hit2 = _HCACHE.get(key)
+        if hit2 is not None and hit2[0] == hour:                       # färdigräknad medan vi väntade på låset
+            return hit2[1]
+        res = trades(int(time.time()) - days * 86400, profile=profile, selection=selection)
+        with _HLOCK:
+            if len(_HCACHE) >= 40:
+                _HCACHE.clear()
+            _HCACHE[key] = (hour, res)
+        return res
+    finally:
+        klock.release()
 
 
 def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 5) -> dict:
@@ -279,12 +296,15 @@ def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 
             "curve": curve, "months": [months[m] for m in sorted(months)],
             "by_class": grp(lambda x: x["cls"]), "by_strategy": grp(lambda x: x["strategy_name"]),
             "trades": [{"name": x["name"], "cls": x["cls"], "strategy_name": x["strategy_name"], "signal_ts": x["signal_ts"], "exit_ts": x.get("exit_ts"), "state": x["state"], "reason": x["reason"],
-                        "bars": x["bars"], "entry": x["entry"], "exit_px": x.get("exit_px"), "pnl": pnl(x), "ret": x["ret"][lev]} for x in taken[::-1][:300]]}
+                        "bars": int(x["bars"]), "entry": x["entry"], "exit_px": x.get("exit_px"), "pnl": pnl(x), "ret": x["ret"][lev]} for x in taken[::-1][:300]]}
 
 
-def time_to_target(cls: str, strategy_name: str, days: int = 1095) -> dict | None:
+def time_to_target(cls: str, strategy_name: str, days: int = 1095, compute: bool = True) -> dict | None:
     """Hur många handelsdagar det brukat ta att nå målet (bara affärer som nådde målet) för just den här klassen/strategin."""
-    closed = [x for x in _trades_cached(days) if x["state"] == "stängd" and x["cls"] == cls and x["strategy_name"] == strategy_name]
+    allx = _trades_cached(days, compute=compute)
+    if allx is None:
+        return None
+    closed = [x for x in allx if x["state"] == "stängd" and x["cls"] == cls and x["strategy_name"] == strategy_name]
     hits = sorted(x["bars"] for x in closed if str(x["reason"]).startswith("mål") and x.get("bars"))
     if len(hits) < 5:
         return None

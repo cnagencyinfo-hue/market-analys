@@ -8,6 +8,8 @@ services:
     startCommand: python3 -m analyst.server
     healthCheckPath: /healthz
     envVars:
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       - key: PYTHON_VERSION
         value: 3.12.7
       - key: ANALYST_PUBLIC

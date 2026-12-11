@@ -230,7 +230,7 @@ def check_strategy_signals(md) -> int:
         pk, sf, z, row, L = c["pk"], c["sf"], c["z"], c["row"], c["lev"]
         prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (utan hävstång)"
         gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
-        tm = forward.time_to_target(playbook.asset_class(c["grp"]), sf["name"])
+        tm = forward.time_to_target(playbook.asset_class(c["grp"]), sf["name"], compute=False)
         tt = f"Förväntad tid till mål ca {tm['median']:.0f} dagar (nås i ca {tm['hit_share'] * 100:.0f} % av fallen). " if tm else ""
         edge = forward.cached_edge(playbook.asset_class(c["grp"]), sf["name"])
         en = (" Obs: strategin har inte visat någon fördel mot slumpköp (vinsten är mest marknadens uppgång) – ta den som en möjlighet, inte en säker signal." if edge and edge["ci"][0] <= 0

@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS research_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, t
 CREATE TABLE IF NOT EXISTS notify_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, event_id INTEGER, channel TEXT, ok INTEGER, info TEXT);
 CREATE INDEX IF NOT EXISTS ix_pos ON positions(mode, state);
 CREATE INDEX IF NOT EXISTS ix_prop ON proposals(asset_id, engine_state);
+CREATE INDEX IF NOT EXISTS ix_trades_pos ON trades(position_id);
+CREATE INDEX IF NOT EXISTS ix_iq ON instrument_quotes(instrument_id, ts);
+CREATE INDEX IF NOT EXISTS ix_notify_ev ON notify_log(event_id);
+CREATE INDEX IF NOT EXISTS ix_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS ix_analyses_asset ON analyses(asset_id, ts);
+CREATE INDEX IF NOT EXISTS ix_positions_asset ON positions(asset_id);
 """
 
 _local = threading.local()
@@ -90,6 +96,9 @@ def conn() -> sqlite3.Connection:
     return c
 
 
+_DEDUPED = None
+
+
 def init() -> None:
     with _lock:
         c = conn()
@@ -97,7 +106,10 @@ def init() -> None:
         cols = {r["name"] for r in c.execute("PRAGMA table_info(events)")}
         if "notified" not in cols:  # migration
             c.execute("ALTER TABLE events ADD COLUMN notified INTEGER DEFAULT 0")
-        dedupe_daily_bars(c)
+        global _DEDUPED
+        if _DEDUPED != str(config.DB_PATH):                                    # tar ~1 s på stora databaser och init() körs två gånger vid start
+            dedupe_daily_bars(c)
+            _DEDUPED = str(config.DB_PATH)
 
 
 def dedupe_daily_bars(c) -> int:
@@ -184,6 +196,11 @@ def prune(now: float | None = None) -> dict:
                                (now - keep_days * day,)).rowcount
         except Exception as e:  # noqa: BLE001 – tabellen kan saknas i äldre databaser
             out[tab] = f"fel: {type(e).__name__}"
+    try:                                                                       # 5-/15-minutersstaplar äldre än 120 dagar (dagsdata rörs aldrig): annars växer disken ~50 MB/månad och snabbkurslässningen blir långsammare
+        with _lock:
+            out["bars_intraday"] = conn().execute("DELETE FROM bars WHERE tf IN ('1m','5m','15m') AND ts < ?", (now - 120 * day,)).rowcount
+    except Exception as e:  # noqa: BLE001
+        out["bars_intraday"] = f"fel: {type(e).__name__}"
     try:
         with _lock:
             conn().execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()

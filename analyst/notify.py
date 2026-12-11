@@ -47,7 +47,7 @@ def channels() -> list[str]:
 
 def _post(url: str, data: bytes, headers: dict) -> None:
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    urllib.request.urlopen(req, timeout=15).read()
+    urllib.request.urlopen(req, timeout=6).read()
 
 
 def send(title: str, message: str, severity: str = "high", transport=None) -> list[dict]:

@@ -218,7 +218,7 @@ def test_replay_fee_is_two_sided_and_pnl_uses_chosen_leverage_once(tdb, monkeypa
     from analyst import forward
     from analyst.config import load_config
     base = 1_700_000_000
-    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": _fake_trades(base, 1))
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding", **k: _fake_trades(base, 1))
     r = forward.replay(base - 1, _cmp=False)
     t = r["trades"][-1]
     cp = load_config()["paper"]
@@ -230,7 +230,7 @@ def test_replay_fee_is_two_sided_and_pnl_uses_chosen_leverage_once(tdb, monkeypa
 def test_replay_skips_when_total_risk_or_exposure_exceeded(tdb, monkeypatch):
     from analyst import forward
     base = 1_700_000_000
-    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": _fake_trades(base, 4))
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding", **k: _fake_trades(base, 4))
     risk.save_profile({"max_positions": 10, "max_open_risk": 0.0001, "max_leveraged_exposure": 1e9})                # ryms inte ens en affärs risk
     r = forward.replay(base - 1, _cmp=False)
     assert r["kpi"]["taken"] == 0 and r["skipped"]["risk"] == 4
@@ -530,3 +530,53 @@ def test_loss_limit_halt_survives_deleting_the_losing_trade(tdb, monkeypatch):
     positions.delete_real_trade(md, sell)
     st = risk.limits_status("real")
     assert st["halted"] and "ligger kvar" in st["halts"][0]                                  # att radera förlusten häver inte dagsspärren
+
+
+def test_trades_cache_single_flight_and_stale_while_revalidate(monkeypatch):
+    import threading
+    from analyst import forward
+    forward._HCACHE.clear(); forward._KLOCKS.clear()
+    calls = []
+    gate = threading.Event()
+
+    def slow(since, profile=None, selection="expanding"):
+        calls.append(1)
+        gate.wait(5)
+        return [{"n": len(calls)}]
+    monkeypatch.setattr(forward, "trades", slow)
+    monkeypatch.setattr(forward.strategies, "profile_name", lambda: "p")
+    gate.set()
+    assert forward._trades_cached(365) == [{"n": 1}]
+    assert forward._trades_cached(365, compute=False) == [{"n": 1}]
+    key = (365, "p", "expanding")
+    forward._HCACHE[key] = (-1, [{"n": 0}])                                                   # gammal timme
+    gate.clear()
+    out = []
+    t = threading.Thread(target=lambda: out.append(forward._trades_cached(365)))
+    t.start(); time.sleep(0.3)
+    assert forward._trades_cached(365) == [{"n": 0}]                                          # andra tråden får gamla värdet direkt, räknar inte om
+    assert forward._trades_cached(365, compute=False) == [{"n": 0}]
+    gate.set(); t.join(5)
+    assert len(calls) == 2 and out[0] == [{"n": 2}]
+    forward._HCACHE.clear()
+    assert forward._trades_cached(7, compute=False) is None                                   # bevakningsloopen räknar aldrig själv
+
+
+def test_prune_drops_old_intraday_bars_but_never_daily(tdb):
+    now = int(time.time())
+    with db.tx() as c:
+        for tf, ts in (("5m", now - 200 * 86400), ("5m", now - 10 * 86400), ("1d", now - 3000 * 86400)):
+            c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold',?,?,1,1,1,1,0,'t',?)", (tf, ts, now))
+    db.prune(now)
+    left = sorted((r["tf"], r["ts"]) for r in db.q("SELECT tf,ts FROM bars WHERE asset_id='gold'"))
+    assert ("1d", now - 3000 * 86400) in left and ("5m", now - 10 * 86400) in left and ("5m", now - 200 * 86400) not in left
+
+
+def test_held_asset_bypasses_global_yahoo_pause_but_rate_limited(tdb):
+    now = int(time.time())
+    positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 1, "price": 10, "instrument_name": "H", "ts": now - 60})
+    marketdata._HELD_TRY.clear()
+    assert marketdata._held_bypass("yahoo", "gold") is True                                  # första försöket släpps igenom
+    assert marketdata._held_bypass("yahoo", "gold") is False                                 # sedan högst ett per 45 s
+    assert marketdata._held_bypass("yahoo", "silver") is False                               # ej innehavd tillgång väntar ut uppehållet
+    assert marketdata._held_bypass("stooq", "gold") is False
