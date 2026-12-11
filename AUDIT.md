@@ -109,6 +109,7 @@ Bootstrap-intervall (block), permutationstest, **klusterrobust p-värde** (per m
 - Förlustgränserna per dag/vecka betyder 0 = av (inte "inga förluster"); (radering av en förlustaffär häver numera inte dags-/veckospärren – den sparas när gränsen nåtts; höjer du gränsen släpps den).
 - Förlust vid stop för dagligt ombalanserade certifikat är större än modellen (path-beroende slitage); nu bara varning, ingen exakt modell.
 - Pinna GitHub Actions till commit-SHA (kunde inte slås upp härifrån). Lås exakta beroenden med lockfile.
+- Kallstart: Framåttest-, Historik- och Profil-sidorna kan ta 1–2 minuter första gången efter en omstart (uppspelningen värms av ett bakgrundsjobb; mätt 55–125 s på 4 kärnor medan startjobben körs). Därefter är de snabba. Ingen pile-up längre, men sidan visar bara "laddar".
 - Mark-to-market-nedgång (nu mäts nedgång vid avslut).
 
 ## 7. Det här måste du göra själv
