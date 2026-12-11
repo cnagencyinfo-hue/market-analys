@@ -95,7 +95,7 @@ def _sym_fail(symbol: str, tf: str = "1d") -> None:
     if len(SYM_FAIL) > 2000:
         SYM_FAIL.clear()
     SYM_FAIL[k] = (n, time.time() + min(6 * 3600, 600 * 2 ** min(n - 1, 5)))
-    if sum(1 for v in SYM_FAIL.values() if v[1] > time.time()) >= 10:     # många olika symboler samtidigt = källan har ändrats/ligger nere, inte enskilda dåliga symboler
+    if len({k[0] for k, v in SYM_FAIL.items() if v[1] > time.time()}) >= 10:     # många olika symboler samtidigt = källan har ändrats/ligger nere, inte enskilda dåliga symboler
         HEALTH.fail("yahoo", "många symboler svarar 404/tomt samtidigt")
 
 

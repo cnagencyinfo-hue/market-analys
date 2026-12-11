@@ -333,7 +333,7 @@ def profile_compare(days: int = 1095) -> dict:
             continue
         rs = np.array([x["ret"][1] for x in cl if x["strategy"] == "bb_studs"])
         w, l = r[r > 0].sum(), -r[r < 0].sum()
-        rp = replay(0, profile=name, days=4000)                              # hela historiken (2018→): 3-årsperioden är för gynnsam
+        rp = replay(0, profile=name, days=4000, _cmp=False)                              # hela historiken (2018→): 3-årsperioden är för gynnsam
         out[name] = {"weekly": rp["weekly"], "year_pct": rp["kpi"]["pnl_pct"] / max(1.0, (time.time() - (rp["first_ts"] or time.time())) / 86400 / 365) if rp["kpi"]["pnl_pct"] is not None else None, "year_win": rp["kpi"]["win"], "mdd_pct": rp["kpi"]["max_drawdown"] / rp["capital"] * 100 if rp["capital"] else None, "n": len(r), "win": float((r > 0).mean()), "win_studs": float((rs > 0).mean()) if len(rs) >= 20 else None, "mean_studs": float(rs.mean()) if len(rs) >= 20 else None, "n_studs": len(rs), "mean": float(r.mean()), "pf": float(w / l) if l > 0 else None, "worst": float(r.min()), "text": strategies.PROFILE_TEXT[name]}
     return {"current": strategies.profile_name(), "profiles": out}
 
@@ -404,7 +404,7 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
         L = max(cands)
         stop_loss = L * x["stop_atr"] * x["atr_pct"] / 100                     # förlust vid stop som andel av insatsen (utan gap)
         spr = (float(cfgp.get("lev_spread_pct", 0.3)) if L > 1 else float(cfgp.get("spread_pct", 0.1))) + 2 * float(cfgp.get("slippage_pct", 0.05))     # som köpkortet: spread/slip ingår i förlusten vid stop
-        stake = risk.stake_for(risk_kr, max(2.0, stop_loss * 100 + spr), L, prof)     # samma storleksregel som köpnotiserna (avrundar nedåt, respekterar exponeringstaket)
+        stake = risk.stake_for(risk_kr, max(2.0, stop_loss * 100 + spr), L, prof, fees=(fee_pct, min_fee))     # samma storleksregel som köpnotiserna (avrundar nedåt, respekterar exponeringstaket)
         if len(live) >= maxp:
             skipped["platser"] += 1
             continue

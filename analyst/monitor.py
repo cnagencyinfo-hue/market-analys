@@ -46,22 +46,22 @@ def check_positions(md) -> int:
         except Exception as e:  # noqa: BLE001
             db.event("monitor_error", f"Position #{r['id']}: kunde inte följas ({e})", "medium", dedupe=f"err:{r['id']}:{_day()}")
             continue
+        fr = (v.get("underlying") or {}).get("freshness") or {}
+        trusted = fr.get("state") in ("LIVE", "FÖRSENAD", "FÖRDRÖJD", "STÄNGD")          # larma aldrig på cachad/saknad kurs
         for h in v["hints"]:
-            if v["mode"] == "real" and h["text"].startswith(("Underliggande (", "Target 1 (", "Target 2 (")):
+            if v["mode"] == "real" and trusted and h["text"].startswith(("Underliggande (", "Target 1 (", "Target 2 (")):
                 continue                                                                          # MÅL NÅTT / STOP NÅDD skickas redan som egna larm: ingen dubbel push
             key = hashlib.md5(re.sub(r"[\d.,]+", "#", h["text"]).encode()).hexdigest()[:8]        # utan siffror: priset ändras varje tick men tipset är detsamma
             sev_h = SEV[h["sev"]] if v["mode"] == "real" else "info"                                  # övningspositioner pushar aldrig (tydlig åtskillnad mot riktiga)
             if db.event("position_hint", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: {h['text']}", sev_h, v["asset_id"],
                         v["proposal_id"], v["id"], dedupe=f"hint:{v['id']}:{key}:{_day()}"):
                 n += 1
-        fr = (v.get("underlying") or {}).get("freshness") or {}
-        trusted = fr.get("state") in ("LIVE", "FÖRSENAD", "FÖRDRÖJD", "STÄNGD")          # larma aldrig på cachad/saknad kurs
         age = fr.get("age_s") or 0
         agetxt = f" (kursen är {age // 60} min gammal)" if age > 900 and fr.get("state") != "STÄNGD" else ""
         chg = (v.get("underlying") or {}).get("change_pct")
         if chg is not None and abs(chg) > 20:                                           # en felaktig kurs ska aldrig få dig att sälja i panik: larmet går ändå (kan vara på riktigt) men med uppmaning att kontrollera
             agetxt += f" OBS: kursen har rört sig {chg:+.0f} % sedan igår, vilket är ovanligt – kontrollera kursen i din bank/Avanza innan du säljer"
-        if v["mode"] == "real" and not trusted and (age > 1800 or not (v.get("underlying") or {}).get("price")):
+        if v["mode"] == "real" and not trusted and fr.get("market_open") is not False and (age > 1800 or not (v.get("underlying") or {}).get("price")):
             db.event("stop_blind", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: appen kan inte följa stop just nu (underliggande kursen är "
                      f"{'saknad' if not (v.get('underlying') or {}).get('price') else str(age // 60) + ' min gammal'}). Kontrollera stop och kurs själv hos Avanza.", "high", v["asset_id"], v["proposal_id"], v["id"],
                      dedupe=f"blind:{v['id']}:{_day()}")

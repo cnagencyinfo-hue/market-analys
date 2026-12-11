@@ -391,3 +391,27 @@ def test_monitor_blind_stop_no_plan_and_no_duplicate_hint_push(tdb):
     positions.register_real(md2, {"side": "buy", "asset_id": "silver", "qty": 1, "price": 10, "instrument_name": "X", "ts": int(time.time()) - 60})
     monitor.check_positions(md2)
     assert db.one("SELECT 1 x FROM events WHERE kind='no_plan'")
+
+
+def test_stop_hint_still_pushed_when_price_is_cached_and_bear_can_be_sold(tdb):
+    """Regression omgång 2: tipset 'under stop' filtrerades bort även när stop_hit inte kunde larma (cachad kurs); BEAR-positioner gick inte att sälja."""
+    import pytest
+    from test_command_center import FakeMD
+    from analyst import positions, monitor
+    class Cached(FakeMD):
+        def quote(self, aid, force=False, cache_only=False):
+            q = super().quote(aid, force, cache_only)
+            q["freshness"] = {**q["freshness"], "state": "CACHAD", "age_s": 600, "label": "CACHAD"}
+            return q
+    md = Cached(price=100.0)
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "BULL GOLD X3", "instrument_type": "daily_leveraged", "leverage": 3,
+                                 "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": int(time.time()) - 60})
+    md.price = 90.0
+    monitor.check_positions(md)
+    assert db.one("SELECT 1 x FROM events WHERE kind='position_hint' AND severity='critical'")          # larmet finns kvar även om stop_hit är spärrat
+    assert not db.one("SELECT 1 x FROM events WHERE kind='stop_hit'")
+    # BEAR: registrera utan plan, sälj med proposal_id/instrument_id ska gå
+    md2 = FakeMD(price=100.0)
+    v = positions.register_real(md2, {"side": "buy", "asset_id": "silver", "qty": 10, "price": 20, "instrument_name": "BEAR SILVER X2", "instrument_type": "daily_leveraged", "direction": -1, "leverage": 2, "ts": int(time.time()) - 600})
+    positions.register_real(md2, {"side": "sell", "asset_id": "silver", "qty": 10, "price": 21, "instrument_id": v["instrument"]["id"], "direction": -1, "ts": int(time.time()) - 60, "proposal_id": None})
+    assert positions._calc(v["id"])["open_qty"] == 0

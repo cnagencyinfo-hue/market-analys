@@ -351,7 +351,7 @@ def register_real(md, d: dict) -> dict:
         raise ValueError("tidpunkten är orimligt gammal")
     if d.get("direction", 1) not in (1, -1):
         raise ValueError("direction måste vara 1 (BULL/lång) eller -1 (BEAR/kort)")
-    if d.get("direction", 1) == -1 and (d.get("plan") or d.get("proposal_id")):
+    if d.get("direction", 1) == -1 and (d.get("plan") or d.get("proposal_id")) and side == "buy" and not d.get("instrument_id"):
         raise ValueError("planerna i appen är för köp (BULL). En BEAR-produkt kan inte följa en köpplan – registrera den utan plan.")
     if d.get("plan"):
         pp = d["plan"]

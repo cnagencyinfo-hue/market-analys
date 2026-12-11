@@ -313,14 +313,16 @@ def sizing_inputs() -> tuple[float, float]:
     return cap, pct
 
 
-def stake_for(risk_kr: float, loss_at_stop_pct: float, lev: float, prof: dict | None = None, default: float = 5000.0) -> float:
+def stake_for(risk_kr: float, loss_at_stop_pct: float, lev: float, prof: dict | None = None, default: float = 5000.0, fees: tuple | None = None) -> float:
     """Insats så att förlusten vid stop = risk_kr, avrundad NEDÅT till 10 kr (uppåt-avrundning gav förlust några ören över gränsen och blockerade
     ~45 % av giltiga signaler) och aldrig över exponeringsgränsen (insats × hävstång ≤ max_leveraged_exposure)."""
     prof = prof or profile()
     stake = risk_kr / (loss_at_stop_pct / 100) if loss_at_stop_pct and loss_at_stop_pct > 0 else default
     if loss_at_stop_pct and loss_at_stop_pct > 0:                      # courtage köp + sälj ingår i förlusten vid stop: insatsen minskas så att förlust + courtage ≈ risk_kr
-        pc = load_config()["paper"]
-        fp, mf = float(pc.get("fee_pct", 0.069)), float(pc.get("min_fee", 1.0))
+        if fees is None:
+            pc = load_config()["paper"]
+            fees = (float(pc.get("fee_pct", 0.069)), float(pc.get("min_fee", 1.0)))
+        fp, mf = fees
         s1 = risk_kr / ((loss_at_stop_pct + 2 * fp) / 100)
         stake = s1 if s1 * fp / 100 >= mf else max(0.0, (risk_kr - 2 * mf) / (loss_at_stop_pct / 100))
     cap = float(prof.get("max_leveraged_exposure") or 0)
@@ -349,7 +351,8 @@ def sizing(asset_id: str, cls: str, lp: dict, stake_default: float, capital: flo
     max_loss = capital * risk_pct / 100
     stake = stake_for(max_loss, row["loss_at_stop_pct"], lev, default=stake_default)
     wanted = max_loss / (row["loss_at_stop_pct"] / 100) if row["loss_at_stop_pct"] > 0 else stake
-    if stake < wanted - 10:
+    cap_exp = float(profile().get("max_leveraged_exposure") or 0)
+    if stake < wanted - 10 and cap_exp and stake * lev >= cap_exp - 10 * lev - 1e-6:          # bara när exponeringstaket verkligen är det som begränsar (courtage drar ner insatsen lite i alla fall)
         why.append(f"insatsen sänkt från {wanted:,.0f} till {stake:,.0f} kr för att hålla hävstångsexponeringen under din gräns".replace(",", " "))
     risk_kr = stake * row["loss_at_stop_pct"] / 100 if row["loss_at_stop_pct"] > 0 else max_loss
     return {"lev": lev, "stake": stake, "risk_kr": min(max_loss, risk_kr), "risk_pct": risk_pct, "capital": capital, "vol": vs, "why": why}

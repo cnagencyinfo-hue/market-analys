@@ -79,7 +79,7 @@ def dispatch(transport=None, now: float | None = None) -> dict:
     hour = datetime.fromtimestamp(now, SE).hour
     quiet = hour >= QUIET[0] or hour < QUIET[1]
     pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND ts>? ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, id", (now - 12 * 3600,))
-    sent = counted = 0
+    sent = counted = failed = 0
     for e in pend:
         if quiet and e["severity"] != "critical":
             continue                                         # väntar tills tysta timmar slutat (inom 12 h-fönstret)
@@ -92,6 +92,10 @@ def dispatch(transport=None, now: float | None = None) -> dict:
         res = send(title, e["message"], e["severity"], transport)
         for r in res:
             db.x("INSERT INTO notify_log(ts,event_id,channel,ok,info) VALUES(?,?,?,?,?)", (int(now), e["id"], r["channel"], 1 if r["ok"] else 0, r.get("info")))
+        if not any(r["ok"] for r in res):
+            failed += 1
+            if failed >= 2:                                  # kanalen verkar nere: fler försök i samma varv bara blockerar bevakningen (kritiska larm har redan gått först)
+                break
         if any(r["ok"] for r in res):
             db.x("UPDATE events SET notified=1 WHERE id=?", (e["id"],))
             sent += 1
