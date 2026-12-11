@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 254 automatiska tester.
+- 255 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -105,7 +105,7 @@ Bootstrap-intervall (block), permutationstest, **klusterrobust p-värde** (per m
 - Punkt-i-tid-universum för aktier (historiska indexmedlemmar) eller redovisa alla aktietal som överskott mot kontroll.
 - Faktisk knock-out/Mini Future-modell med barriär och finansieringsnivå.
 - Intradagsdata är för kort (48 dagar) för att säga något om dagshandel.
-- Förlustgränserna per dag/vecka betyder 0 = av (inte "inga förluster"); radering av en förlustaffär släpper en dagsspärr. Överväg att kräva bekräftelse.
+- Förlustgränserna per dag/vecka betyder 0 = av (inte "inga förluster"); (radering av en förlustaffär häver numera inte dags-/veckospärren – den sparas när gränsen nåtts; höjer du gränsen släpps den).
 - Förlust vid stop för dagligt ombalanserade certifikat är större än modellen (path-beroende slitage); nu bara varning, ingen exakt modell.
 - Pinna GitHub Actions till commit-SHA (kunde inte slås upp härifrån). Lås exakta beroenden med lockfile.
 - Mark-to-market-nedgång (nu mäts nedgång vid avslut).

@@ -515,3 +515,18 @@ def test_bear_instrument_cannot_follow_buy_plan_even_by_instrument_id(tdb):
     with pytest.raises(ValueError, match="BEAR"):
         positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 1, "price": 10, "instrument_id": iid,
                                            "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": now - 10})
+
+
+def test_loss_limit_halt_survives_deleting_the_losing_trade(tdb, monkeypatch):
+    from analyst import risk, events_cal
+    monkeypatch.setattr(events_cal, "blackout", lambda *a, **k: None)
+    risk.save_profile({"daily_loss_limit": 800, "cooldown_losses": 99})
+    now = int(time.time())
+    md = FakeMD()
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "A", "ts": now - 900})
+    positions.register_real(md, {"side": "sell", "asset_id": "gold", "qty": 10, "price": 10, "instrument_name": "A", "ts": now - 600})   # −900 kr
+    assert risk.limits_status("real")["halted"]
+    sell = db.one("SELECT id FROM trades WHERE side='sell'")["id"]
+    positions.delete_real_trade(md, sell)
+    st = risk.limits_status("real")
+    assert st["halted"] and "ligger kvar" in st["halts"][0]                                  # att radera förlusten häver inte dagsspärren
