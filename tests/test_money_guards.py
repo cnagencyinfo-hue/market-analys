@@ -1,0 +1,245 @@
+"""Tester som tillkom efter mutationsgranskningen: varje test låser en pengakritisk gräns som tidigare kunde ändras utan att något test märkte det."""
+import time
+from datetime import datetime
+
+import numpy as np
+import pytest
+
+from analyst import db, events_cal, marketdata, monitor, notify, positions, risk, stats, strategies
+from test_command_center import FakeMD, tdb  # noqa: F401  (fixture)
+
+
+def _buy(md, asset="gold", qty=10, price=100.0, name="P", **k):
+    return positions.register_real(md, {"side": "buy", "asset_id": asset, "qty": qty, "price": price, "instrument_name": name, "ts": int(time.time()) - 300, **k})
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    monkeypatch.setattr(events_cal, "blackout", lambda *a, **k: None)
+    risk.save_profile({"daily_loss_limit": 0, "weekly_loss_limit": 0, "cooldown_losses": 99, "max_loss_pct_of_stake": 100, "max_leverage": 5})
+
+
+def test_gate_blocks_max_loss_per_trade(tdb, quiet):
+    risk.save_profile({"max_loss_per_trade": 500, "max_open_risk": 100000, "max_leveraged_exposure": 1e6})
+    g = risk.gate("real", "gold", stake=10000, lev=1, loss_at_stop_pct=10)             # 1 000 kr risk > 500
+    assert not g["allowed"] and any("gräns per affär" in b for b in g["blocks"])
+    assert risk.gate("real", "gold", stake=10000, lev=1, loss_at_stop_pct=5)["allowed"]  # exakt 500 = på gränsen: tillåtet
+
+
+def test_gate_total_open_risk_counts_existing_positions_fully_when_no_plan(tdb, quiet):
+    md = FakeMD()
+    _buy(md, "gold", 10, 100.0)                                                          # 1 000 kr utan plan = hela insatsen räknas som risk
+    risk.save_profile({"max_loss_per_trade": 100000, "max_open_risk": 1500, "max_leveraged_exposure": 1e6})
+    st = risk.limits_status("real")
+    assert st["open_risk"] == pytest.approx(1000.0, abs=5)                                # öppet köpvärde (ev. courtage) – ingen plan ⇒ total förlust antas
+    g = risk.gate("real", "nq", stake=1000, lev=1, loss_at_stop_pct=60)                  # 1 000 + 600 > 1 500
+    assert not g["allowed"] and any("Total öppen risk" in b for b in g["blocks"])
+    assert not any("Total öppen risk" in b for b in risk.gate("real", "nq", stake=1000, lev=1, loss_at_stop_pct=40)["blocks"])   # 1 400 ≤ 1 500
+
+
+def test_open_risk_scales_with_leverage_when_plan_exists(tdb, quiet):
+    md = FakeMD()
+    _buy(md, "gold", 10, 100.0, name="BULL X5", instrument_type="daily_leveraged", leverage=5, plan={"entry": 100, "stop": 90, "t1": 120, "hold_days": 10})
+    st = risk.limits_status("real")
+    cost = positions._calc(db.one("SELECT id FROM positions")["id"])["open_cost"]
+    assert st["open_risk"] == pytest.approx(cost * 0.5, rel=1e-6)                         # 10 % mot stop × hävstång 5 = 50 % av insatsen
+    assert st["exposure"] == pytest.approx(cost * 5, rel=1e-6)
+
+
+def test_gate_exposure_includes_leverage(tdb, quiet):
+    risk.save_profile({"max_leveraged_exposure": 10000, "max_loss_per_trade": 1e6, "max_open_risk": 1e6})
+    g = risk.gate("real", "gold", stake=4000, lev=3, loss_at_stop_pct=5)                  # 12 000 > 10 000
+    assert not g["allowed"] and any("Hävstångsexponering" in b for b in g["blocks"])
+    assert risk.gate("real", "gold", stake=3000, lev=3, loss_at_stop_pct=5)["allowed"]    # exakt 9 000 ≤ 10 000
+
+
+def test_gate_leverage_limit_boundary(tdb, quiet):
+    risk.save_profile({"max_leverage": 5})
+    assert not risk.gate("real", "gold", stake=1000, lev=6)["allowed"]
+    assert not any("överstiger din gräns" in b for b in risk.gate("real", "gold", stake=1000, lev=5)["blocks"])
+
+
+def test_daily_limit_triggers_exactly_at_limit_and_week_starts_on_monday(tdb, monkeypatch):
+    md = FakeMD()
+    monkeypatch.setattr(events_cal, "blackout", lambda *a, **k: None)
+    risk.save_profile({"daily_loss_limit": 0, "weekly_loss_limit": 0, "cooldown_losses": 99})
+    sun = datetime(2026, 12, 6, 12, 0, tzinfo=risk.SE).timestamp()                        # söndag
+    mon = datetime(2026, 12, 7, 12, 0, tzinfo=risk.SE).timestamp()                        # måndag
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "S", "ts": int(sun) - 3600})
+    positions.register_real(md, {"side": "sell", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "S", "ts": int(sun)})
+    st = risk.limits_status("real", now=mon + 3600)
+    assert st["week_pnl"] == 0 and st["day_pnl"] == 0                                     # söndagens förlust hör till föregående vecka
+    st = risk.limits_status("real", now=sun + 3600)
+    loss = -st["week_pnl"]
+    assert loss > 400
+    risk.save_profile({"weekly_loss_limit": loss, "daily_loss_limit": loss})
+    st = risk.limits_status("real", now=sun + 3600)
+    assert st["halted"] and len(st["halts"]) == 2                                          # förlust exakt lika med gränsen stoppar (>=)
+
+
+def test_zero_result_trade_breaks_loss_streak(tdb, monkeypatch):
+    md = FakeMD()
+    risk.save_profile({"cooldown_losses": 1, "cooldown_hours": 24, "daily_loss_limit": 0, "weekly_loss_limit": 0})
+    monkeypatch.setattr(events_cal, "blackout", lambda *a, **k: None)
+    t = int(time.time())
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "Z1", "ts": t - 900, "fees": 0})
+    positions.register_real(md, {"side": "sell", "asset_id": "gold", "qty": 10, "price": 90, "instrument_name": "Z1", "ts": t - 800, "fees": 0})
+    positions.register_real(md, {"side": "buy", "asset_id": "nq", "qty": 10, "price": 100, "instrument_name": "Z2", "ts": t - 700, "fees": 0})
+    positions.register_real(md, {"side": "sell", "asset_id": "nq", "qty": 10, "price": 100, "instrument_name": "Z2", "ts": t - 600, "fees": 0})
+    assert risk.limits_status("real")["loss_streak"] == 0                                  # senaste affären gick exakt 0 ⇒ ingen förlustföljd
+
+
+def test_stake_for_minimum_courtage(tdb):
+    prof = {"max_leveraged_exposure": 0}
+    # litet belopp: courtaget är minimicourtage 39 kr per sida ⇒ (100 − 78) / 5 % = 440
+    assert risk.stake_for(100, 5, 1, prof, fees=(0.069, 39)) == 440.0
+    assert risk.stake_for(100, 5, 1, prof, fees=(0.0, 0.0)) == 2000.0
+
+
+# --------------------------------------------------------------------------- monitor
+def _real_with_plan(md):
+    return positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "BULL GOLD X3", "instrument_type": "daily_leveraged", "leverage": 3,
+                                        "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": int(time.time()) - 60})
+
+
+def test_stop_and_target_trigger_exactly_at_level(tdb):
+    md = FakeMD(price=95.0)
+    _real_with_plan(md)
+    monitor.check_positions(md)
+    assert db.one("SELECT 1 x FROM events WHERE kind='stop_hit'")                           # kurs == stop ⇒ larm
+    db.x("DELETE FROM events")
+    md.price = 110.0
+    monitor.check_positions(md)
+    assert db.one("SELECT 1 x FROM events WHERE kind='target_hit'")                         # kurs == mål ⇒ larm
+
+
+@pytest.mark.parametrize("state", ["CACHE", "NO_DATA"])
+def test_no_stop_alarm_on_untrusted_price_but_blind_warning(tdb, state):
+    md = FakeMD(price=90.0, state=state)
+    q0 = md.quote
+    md.quote = lambda aid, **k: {**q0(aid, **k), "freshness": {"state": state, "label": state, "age_s": 3 * 3600}}      # kursen är 3 timmar gammal
+    _real_with_plan(md)
+    monitor.check_positions(md)
+    assert not db.q("SELECT 1 FROM events WHERE kind IN ('stop_hit','target_hit')")
+    assert db.one("SELECT 1 x FROM events WHERE kind='stop_blind'")
+
+
+def test_paper_position_hints_never_push(tdb, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "hemlig-topic-123456789012345")
+    md = FakeMD(price=100.0)
+    v = positions.open_paper(md, "gold", 5000, order_type="market")
+    monkeypatch.setattr(positions, "hints", lambda *a, **k: [{"key": "x", "sev": "high", "text": "test"}], raising=False)
+    md.price = 80.0
+    monitor.check_positions(md)
+    sev = [r["severity"] for r in db.q("SELECT severity FROM events WHERE kind='position_hint'")]
+    assert all(s == "info" for s in sev)
+    sent = []
+    monkeypatch.setattr(notify, "QUIET", (24, 0))
+    notify.dispatch(lambda url, data, headers: sent.append(data), now=time.time())
+    assert not sent and v["mode"] == "paper"
+
+
+# --------------------------------------------------------------------------- notiser
+def test_critical_alarm_ignores_hourly_cap_even_when_cap_is_used_up(tdb, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "hemlig-topic-123456789012345")
+    monkeypatch.setattr(notify, "QUIET", (24, 0))
+    now = time.time()
+    for i in range(notify.MAX_PER_HOUR):                                                    # taket är redan förbrukat av vanliga larm den senaste timmen
+        eid = db.event("position_hint", f"gammalt {i}", "high", dedupe=f"old{i}")
+        db.x("INSERT INTO notify_log(ts,event_id,channel,ok,info) VALUES(?,?,?,?,?)", (int(now) - 60, eid, "ntfy", 1, ""))
+        db.x("UPDATE events SET notified=1 WHERE id=?", (eid,))
+    db.event("position_hint", "ny vanlig", "high", dedupe="newhigh")
+    db.event("stop_hit", "STOP NÅDD: Y", "critical", dedupe="s2")
+    sent = []
+    notify.dispatch(lambda url, data, headers: sent.append(data.decode()), now=now)
+    assert len(sent) == 1 and sent[0].startswith("STOP NÅDD")                                # vanligt larm hålls, kritiskt går igenom
+
+
+def test_dispatch_stops_after_two_failed_sends(tdb, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "hemlig-topic-123456789012345")
+    monkeypatch.setattr(notify, "QUIET", (24, 0))
+    for i in range(5):
+        db.event("position_hint", f"h{i}", "high", dedupe=f"f{i}")
+    calls = []
+
+    def boom(url, data, headers):
+        calls.append(1)
+        raise OSError("nere")
+    notify.dispatch(boom, now=time.time())
+    assert len(calls) == 2                                                                 # kanalen verkar nere: avbryt efter två försök
+
+
+def test_backoff_between_attempts_is_capped_at_ten_minutes(tdb, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "hemlig-topic-123456789012345")
+    monkeypatch.setattr(notify, "QUIET", (24, 0))
+    now = time.time()
+    eid = db.event("stop_hit", "STOP NÅDD: Z", "critical", dedupe="bo")
+    for k in range(8):                                                                    # åtta misslyckade tillfällen ⇒ 20·2^5 = 640 s skulle överstiga taket
+        db.x("INSERT INTO notify_log(ts,event_id,channel,ok,info) VALUES(?,?,?,?,?)", (int(now) - 700 + k, eid, "ntfy", 0, "fel"))
+    sent = []
+    notify.dispatch(lambda url, data, headers: sent.append(data), now=now)                 # senaste försöket för 692 s sedan > 600 s tak ⇒ nytt försök
+    assert len(sent) == 1
+
+
+# --------------------------------------------------------------------------- statistik / data
+def test_cluster_p_needs_at_least_three_clusters_and_uses_small_sample_correction():
+    assert stats.cluster_p(np.arange(6.0), [1, 1, 1, 2, 2, 2]) is None
+    x = np.array([1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0])
+    g = [1, 1, 2, 2, 3, 3, 4, 4]
+    cp = stats.cluster_p(x, g)
+    sums = np.array([2.0, 4.0, 6.0, 8.0])
+    k, n = 4, len(x)
+    se = np.sqrt(k / (k - 1) * np.sum((sums - x.mean() * 2) ** 2)) / n
+    assert cp["z"] == pytest.approx(x.mean() / se, rel=1e-6)
+
+
+def test_sane_rows_rejects_zero_low_and_widens_to_close():
+    import pandas as pd
+    df = pd.DataFrame({"ts": [1, 2], "o": [9.0, 100.0], "h": [10.0, 101.0], "l": [0.0, 97.0], "c": [9.0, 96.0], "v": 0.0})
+    d, rej = marketdata.sane_rows(df)
+    assert rej == 1 and list(d.ts) == [2] and d.l.iloc[0] == 96.0 and d.c.iloc[0] == 96.0   # l=0 kastas; c<l vidgar låg till stängningen
+
+
+def test_drop_partial_without_session_data_uses_utc_day_and_22h_rule(tdb):
+    import calendar
+    midday = calendar.timegm((2026, 12, 9, 15, 0, 0))
+    rows = [{"ts": midday - 86400 * (3 - i) - 3600 * 5, "o": 1, "h": 1, "l": 1, "c": 1} for i in range(4)]       # sista stapeln stämplad idag (UTC) 10:00
+    assert len(strategies._drop_partial("nometa", rows, now=midday)) == 3                    # kl 15 UTC samma dag ⇒ pågående
+    assert len(strategies._drop_partial("nometa", rows, now=midday + 9 * 3600)) == 4          # efter 22 UTC ⇒ stängd
+
+
+def _fake_trades(base, n, ret=0.10, cls="aktier", atr_pct=2.0):
+    return [{"name": f"A{i}", "asset_id": f"a{i}", "cls": cls, "strategy": "bb_studs", "strategy_name": "x", "signal_ts": base + i * 3600, "state": "stängd", "reason": "mål",
+             "bars": 3, "entry": 100.0, "exit_ts": base + 10 * 86400, "exit_px": 101.0, "hold": 20, "stop_atr": 3.0, "atr_pct": atr_pct, "ret": {L: ret for L in (1, 2, 3, 5, 10, 15, 20)}}
+            for i in range(n)]
+
+
+def test_replay_fee_is_two_sided_and_pnl_uses_chosen_leverage_once(tdb, monkeypatch):
+    from analyst import forward
+    from analyst.config import load_config
+    base = 1_700_000_000
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": _fake_trades(base, 1))
+    r = forward.replay(base - 1, _cmp=False)
+    t = r["trades"][-1]
+    cp = load_config()["paper"]
+    fee = 2 * max(t["stake"] * float(cp.get("fee_pct", 0.069)) / 100, float(cp.get("min_fee", 1.0)))
+    assert r["fees_total"] == pytest.approx(fee)
+    assert t["pnl"] == pytest.approx(t["stake"] * 0.10 - fee)                              # ret är redan per insats vid vald hävstång: ingen extra multiplikation
+
+
+def test_replay_skips_when_total_risk_or_exposure_exceeded(tdb, monkeypatch):
+    from analyst import forward
+    base = 1_700_000_000
+    monkeypatch.setattr(forward, "_trades_cached", lambda days, profile=None, selection="expanding": _fake_trades(base, 4))
+    risk.save_profile({"max_positions": 10, "max_open_risk": 0.0001, "max_leveraged_exposure": 1e9})                # ryms inte ens en affärs risk
+    r = forward.replay(base - 1, _cmp=False)
+    assert r["kpi"]["taken"] == 0 and r["skipped"]["risk"] == 4
+    risk.save_profile({"max_positions": 10, "max_open_risk": 1e9, "max_leveraged_exposure": 1})                     # exponeringstak 1 kr: stake_for kapar till 0, men taket får inte ignoreras
+    r2 = forward.replay(base - 1, _cmp=False)
+    assert r2["kpi"]["taken"] + r2["skipped"]["exponering"] + r2["skipped"]["risk"] + r2["skipped"]["platser"] + r2["skipped"].get("samma tillgång", 0) == 4
+    risk.save_profile({"max_positions": 10, "max_open_risk": 1e9, "max_leveraged_exposure": 1e9})
+    one = forward.replay(base - 1, _cmp=False)["trades"][-1]
+    cap = one["stake"] * one["lev"] * 1.5                                                                           # ryms en affär men inte två
+    risk.save_profile({"max_positions": 10, "max_open_risk": 1e9, "max_leveraged_exposure": cap})
+    r3 = forward.replay(base - 1, _cmp=False)
+    assert r3["kpi"]["taken"] == 1 and r3["skipped"]["exponering"] == 3
