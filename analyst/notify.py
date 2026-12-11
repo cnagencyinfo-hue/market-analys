@@ -102,7 +102,7 @@ def dispatch(transport=None, now: float | None = None) -> dict:
         fl = db.one("SELECT COUNT(DISTINCT ts) n, MAX(ts) last FROM notify_log WHERE event_id=? AND ok=0", (e["id"],))     # antal misslyckade försökstillfällen (inte kanalrader)
         if fl["n"] and 0 <= now - (fl["last"] or 0) < min(600, 20 * 2 ** min(fl["n"], 5)):
             continue                                         # inga larm ges upp inom 12 h-fönstret (MÅL NÅTT/TID UT skapas bara en gång): växande paus mellan försök, max 10 min
-        title = {"buy_signal": "KÖP", "target_hit": "MÅL NÅTT", "stop_hit": "STOP NÅDD", "time_out": "TID UT"}.get(e["kind"]) or (e["kind"] or "händelse")
+        title = {"buy_signal": "KÖPLÄGE", "target_hit": "MÅL NÅTT", "stop_hit": "STOP NÅDD", "time_out": "TID UT"}.get(e["kind"]) or (e["kind"] or "händelse")
         msg = e["message"]
         if now - e["ts"] > 900:                              # försenat larm: säg det, så att ingen tror att kursen är aktuell
             msg += f" [larm från {datetime.fromtimestamp(e['ts'], SE):%d/%m %H:%M} – kontrollera nuvarande kurs]"

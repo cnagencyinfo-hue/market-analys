@@ -165,16 +165,22 @@ def limits_status(mode: str, now: float | None = None) -> dict:
     halts = []
     # Spärren ska inte kunna hävas genom att radera förlustaffären: när gränsen väl nåtts sparas den för dagen/veckan
     dkey, wkey = f"halt_day:{mode}:{day0:%Y-%m-%d}", f"halt_week:{mode}:{week0:%Y-%m-%d}"
-    if prof["daily_loss_limit"] and -day_pnl >= prof["daily_loss_limit"] and not db.setting(dkey):
-        db.set_setting(dkey, {"pnl": day_pnl, "ts": now})
-    if prof["weekly_loss_limit"] and -week_pnl >= prof["weekly_loss_limit"] and not db.setting(wkey):
-        db.set_setting(wkey, {"pnl": week_pnl, "ts": now})
-    if prof["daily_loss_limit"] and (-day_pnl >= prof["daily_loss_limit"] or -(db.setting(dkey) or {"pnl": 0})["pnl"] >= prof["daily_loss_limit"]):
-        hit = db.setting(dkey) or {"pnl": day_pnl}
-        halts.append(f"Daglig förlustgräns nådd ({_n(-min(day_pnl, hit['pnl']))} ≥ {_n(prof['daily_loss_limit'])}). Inga nya affärer idag. (Spärren ligger kvar även om en affär tas bort.)")
-    if prof["weekly_loss_limit"] and (-week_pnl >= prof["weekly_loss_limit"] or -(db.setting(wkey) or {"pnl": 0})["pnl"] >= prof["weekly_loss_limit"]):
-        hit = db.setting(wkey) or {"pnl": week_pnl}
-        halts.append(f"Veckovis förlustgräns nådd ({_n(-min(week_pnl, hit['pnl']))} ≥ {_n(prof['weekly_loss_limit'])}). Inga nya affärer denna vecka. (Spärren ligger kvar även om en affär tas bort.)")
+    live = abs(now - datetime.now().timestamp()) < 600                       # bara i verklig tid sparas spärren (ett historiskt `now` får inte skriva i databasen)
+
+    def _remember(key, pnl, limit):
+        try:
+            old = db.setting(key)
+            if limit and -pnl >= limit and live and (not old or pnl < old["pnl"]):      # sparas/skärps när gränsen nåtts; skrivfel får aldrig stoppa läsningen (spärren räknas då på levande siffror)
+                db.set_setting(key, {"pnl": pnl, "ts": now})
+                return {"pnl": pnl}
+            return old
+        except Exception:  # noqa: BLE001
+            return None
+    dh, wh = _remember(dkey, day_pnl, prof["daily_loss_limit"]), _remember(wkey, week_pnl, prof["weekly_loss_limit"])
+    if prof["daily_loss_limit"] and (-day_pnl >= prof["daily_loss_limit"] or -(dh or {"pnl": 0})["pnl"] >= prof["daily_loss_limit"]):
+        halts.append(f"Daglig förlustgräns nådd ({_n(-min(day_pnl, (dh or {'pnl': day_pnl})['pnl']))} ≥ {_n(prof['daily_loss_limit'])}). Inga nya affärer idag. (Spärren ligger kvar även om en affär tas bort; den släpps bara om du höjer gränsen.)")
+    if prof["weekly_loss_limit"] and (-week_pnl >= prof["weekly_loss_limit"] or -(wh or {"pnl": 0})["pnl"] >= prof["weekly_loss_limit"]):
+        halts.append(f"Veckovis förlustgräns nådd ({_n(-min(week_pnl, (wh or {'pnl': week_pnl})['pnl']))} ≥ {_n(prof['weekly_loss_limit'])}). Inga nya affärer denna vecka. (Spärren ligger kvar även om en affär tas bort; den släpps bara om du höjer gränsen.)")
     cooldown_until = None
     if streak >= prof["cooldown_losses"] and last_loss_ts:
         cooldown_until = last_loss_ts + prof["cooldown_hours"] * 3600

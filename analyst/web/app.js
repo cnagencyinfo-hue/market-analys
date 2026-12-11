@@ -34,6 +34,8 @@ async function api(path, opt = {}) {
       const FN = { qty: 'antal', price: 'pris', fees: 'courtage', stake: 'insats', capital: 'kapital', note: 'anteckning', name: 'namn' };
       m = 'Ogiltig inmatning: ' + m.map(x => { const f = (x.loc || []).slice(1).join('.'); return FN[f] || f || x.msg; }).join(', ');
     }
+    if (r.status === 400 && typeof m === 'string' && m.includes('dubbeltryck') && opt.body && !opt.body.allow_duplicate && path === '/api/real/trades' && confirm('Exakt samma affär (antal, pris och tid) är redan registrerad. Har du verkligen gjort två lika affärer (t.ex. två delfyllningar)? Tryck OK för att registrera den ändå.'))
+      return api(path, { ...opt, body: { ...opt.body, allow_duplicate: true } });
     if (r.status === 401) m = 'Du är inte inloggad. Öppna adressen med ?token=… igen.';
     throw new Error(typeof m === 'string' ? m : JSON.stringify(m));
   }

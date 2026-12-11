@@ -36,7 +36,7 @@ def set_paper_capital(capital: float) -> dict:
 
 
 # ---------------------------------------------------------------- instrument
-def get_or_create_instrument(d: dict) -> int:
+def find_instrument(d: dict):
     row = None
     if d.get("isin"):
         row = db.one("SELECT id FROM instruments WHERE isin=?", (d["isin"],))
@@ -44,6 +44,11 @@ def get_or_create_instrument(d: dict) -> int:
         row = db.one("SELECT id FROM instruments WHERE ticker=? AND name=?", (d["ticker"], d["name"]))
     if not row:
         row = db.one("SELECT id FROM instruments WHERE name=? AND COALESCE(isin,'')=COALESCE(?,'')", (d["name"], d.get("isin")))
+    return row
+
+
+def get_or_create_instrument(d: dict) -> int:
+    row = find_instrument(d)
     if row:
         return row["id"]
     typ = d.get("type", "plain")
@@ -329,7 +334,7 @@ def _register_real_tx(md, d, side, qty, price, fees, ts, up):
     if side == "sell" and not _timeline_ok(pid, {"side": "sell", "qty": qty, "ts": ts, "id": 10**12}):
         raise ValueError("försäljningen ligger före köpet i tid (eller säljer mer än du ägde då) – kontrollera tidpunkten")
     if not d.get("allow_duplicate") and db.one("SELECT 1 x FROM trades WHERE position_id=? AND side=? AND qty=? AND price=? AND ABS(ts-?)<90", (pid, side, qty, price, ts)):
-        raise ValueError("Exakt samma affär (samma antal, kurs och tid) är redan registrerad – troligen dubbeltryck. Har du verkligen gjort två lika affärer, ange allow_duplicate.")
+        raise ValueError("Exakt samma affär (samma antal, kurs och tid) är redan registrerad – troligen dubbeltryck. Har du verkligen gjort två lika affärer (t.ex. två delfyllningar), bekräfta när appen frågar.")
     c = db.conn()
     c.execute("INSERT INTO trades(position_id,side,qty,price,fees,ts,underlying_price,note) VALUES(?,?,?,?,?,?,?,?)",
               (pid, side, qty, price, fees, ts, up, d.get("note", "")))
@@ -361,9 +366,12 @@ def register_real(md, d: dict) -> dict:
     if d.get("direction", 1) not in (1, -1):
         raise ValueError("direction måste vara 1 (BULL/lång) eller -1 (BEAR/kort)")
     dir_ = d.get("direction", 1)
-    if d.get("instrument_id"):                                                   # befintlig produkt: riktningen följer av produkten, inte av ett fält som lätt lämnas på 1
-        irow = db.one("SELECT direction FROM instruments WHERE id=?", (d["instrument_id"],))
-        dir_ = irow["direction"] if irow else dir_
+    irow = db.one("SELECT direction FROM instruments WHERE id=?", (d["instrument_id"],)) if d.get("instrument_id") else None
+    if not irow and d.get("instrument_name"):                                    # befintlig produkt (samma ISIN/ticker/namn): riktningen följer av produkten, inte av ett fält som lätt lämnas på 1
+        found = find_instrument({"name": d["instrument_name"], "ticker": d.get("ticker"), "isin": d.get("isin")})
+        irow = db.one("SELECT direction FROM instruments WHERE id=?", (found["id"],)) if found else None
+    if irow and irow["direction"] == -1:
+        dir_ = -1                                                                # BEAR om antingen anropet eller den redan registrerade produkten säger det
     if dir_ == -1 and (d.get("plan") or d.get("proposal_id")) and side == "buy":
         raise ValueError("planerna i appen är för köp (BULL). En BEAR-produkt kan inte följa en köpplan – registrera den utan plan.")
     if d.get("plan"):

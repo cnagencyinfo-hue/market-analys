@@ -580,3 +580,41 @@ def test_held_asset_bypasses_global_yahoo_pause_but_rate_limited(tdb):
     assert marketdata._held_bypass("yahoo", "gold") is False                                 # sedan högst ett per 45 s
     assert marketdata._held_bypass("yahoo", "silver") is False                               # ej innehavd tillgång väntar ut uppehållet
     assert marketdata._held_bypass("stooq", "gold") is False
+
+
+def test_bear_by_name_cannot_follow_buy_plan(tdb):
+    now = int(time.time())
+    positions.get_or_create_instrument({"name": "BEAR Y X3", "underlying_asset_id": "gold", "type": "daily_leveraged", "direction": -1, "leverage": 3})
+    import pytest
+    with pytest.raises(ValueError, match="BEAR"):                                            # UI skickar namn + direction 1: produktens riktning gäller
+        positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 1, "price": 10, "instrument_name": "BEAR Y X3", "direction": 1,
+                                           "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": now - 10})
+
+
+def test_limits_status_survives_failed_halt_write_and_refreshes_record(tdb, monkeypatch):
+    from analyst import risk
+    risk.save_profile({"daily_loss_limit": 800, "cooldown_losses": 99})
+    now = int(time.time())
+    md = FakeMD()
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "A", "ts": now - 900})
+    positions.register_real(md, {"side": "sell", "asset_id": "gold", "qty": 10, "price": 10, "instrument_name": "A", "ts": now - 600})
+    monkeypatch.setattr(db, "set_setting", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("readonly")))
+    st = risk.limits_status("real")
+    assert st["halted"]                                                                       # skrivfel => ändå spärr (räknas på levande siffror)
+
+
+def test_halt_record_is_tightened_when_loss_grows(tdb):
+    from analyst import risk
+    risk.save_profile({"daily_loss_limit": 800, "cooldown_losses": 99})
+    now = int(time.time())
+    md = FakeMD()
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "A", "ts": now - 900})
+    positions.register_real(md, {"side": "sell", "asset_id": "gold", "qty": 10, "price": 10, "instrument_name": "A", "ts": now - 600})    # −900
+    risk.limits_status("real")
+    key = [r["key"] for r in db.q("SELECT key FROM settings WHERE key LIKE 'halt_day:real:%'")][0]
+    assert db.setting(key)["pnl"] == -900
+    risk.save_profile({"daily_loss_limit": 1000})                                              # höjd gräns släpper spärren
+    assert not risk.limits_status("real")["halted"]
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "B", "ts": now - 500})
+    positions.register_real(md, {"side": "sell", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "B", "ts": now - 400})    # −500 till => −1400
+    assert risk.limits_status("real")["halted"] and db.setting(key)["pnl"] <= -1400

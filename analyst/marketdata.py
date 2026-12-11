@@ -60,7 +60,7 @@ HEALTH = ProviderHealth()
 _HELD_TRY: dict = {}
 
 
-def _held_bypass(name: str, asset_id: str) -> bool:
+def _held_bypass(name: str, asset_id: str, tf: str = "") -> bool:
     """Globalt Yahoo-uppehåll (429/många fel) får inte göra att en tillgång du HAR en verklig position i står på gammal kurs i minuter: den får ett
     enskilt försök var 45:e sekund. Övriga tillgångar väntar ut uppehållet."""
     if name != "yahoo":
@@ -69,9 +69,10 @@ def _held_bypass(name: str, asset_id: str) -> bool:
         held = db.one("SELECT 1 x FROM positions WHERE mode='real' AND state='open' AND asset_id=? LIMIT 1", (asset_id,))
     except Exception:  # noqa: BLE001
         return False
-    if not held or time.time() - _HELD_TRY.get(asset_id, 0) < 45:
+    k = (asset_id, tf)                                                         # per tidsram: ett försök på dagsdata får inte äta 5-minutersförsöket (live-kursen)
+    if not held or time.time() - _HELD_TRY.get(k, 0) < 45:
         return False
-    _HELD_TRY[asset_id] = time.time()
+    _HELD_TRY[k] = time.time()
     return True
 
 
@@ -354,7 +355,7 @@ class MarketData:
                     if a["stooq"] and tf in ("1d", "1wk"):
                         srcs.append(("stooq", lambda: fetch_stooq(a["stooq"], tf)))
                 for name, fn in srcs:
-                    if name != "csv" and HEALTH.blocked(name) and not _held_bypass(name, asset_id):
+                    if name != "csv" and HEALTH.blocked(name) and not _held_bypass(name, asset_id, tf):
                         errors.append(f"{name}: pausad efter fel")
                         continue
                     try:
