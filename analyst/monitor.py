@@ -38,6 +38,17 @@ def check_pending(md) -> int:
     return n
 
 
+def split_suspect(price, chg_pct, stop=None, target=None) -> bool:
+    """Möjlig aktiesplit/felkurs: stop/mål sparas som absoluta priser, så efter en split (historiken är justerad, dagens förändring ≈ 0 %) ligger stoppet
+    långt över – eller målet långt under – gårdagens stängning. Normalt ligger stoppet under och målet över kursen."""
+    if not price or chg_pct is None or chg_pct <= -99:
+        return False
+    prev = price / (1 + chg_pct / 100)
+    if prev <= 0:
+        return False
+    return bool((stop and stop > prev * 1.3) or (target and target < prev * 0.7))
+
+
 def check_positions(md) -> int:
     n = 0
     for r in db.q("SELECT id FROM positions WHERE state='open'"):
@@ -69,8 +80,10 @@ def check_positions(md) -> int:
             db.event("no_plan", f"Position #{v['id']} {v['asset']} har ingen plan med stop: appen kan inte larma vid stop/mål. Sätt ett eget stop hos Avanza.", "high", v["asset_id"], None, v["id"], dedupe=f"noplan:{v['id']}")
         if v["mode"] == "real" and trusted and v.get("levels") and v.get("underlying", {}).get("price"):
             L, u, nm = v["levels"], v["underlying"]["price"], v["instrument"]["name"]
+            if split_suspect(u, chg, L.get("stop"), L.get("t1")):
+                agetxt += " OBS: stop/mål ligger långt från gårdagens kurs – möjlig aktiesplit eller felkurs. Kontrollera i din bank/Avanza innan du agerar"
             if u >= L["t1"]:
-                n += bool(db.event("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}. Sälj nu och ta ut vinsten.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
+                n += bool(db.event("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}.{agetxt} Sälj nu och ta ut vinsten.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
             elif u <= L["stop"]:
                 n += bool(db.event("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}{agetxt}. Sälj nu.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}:{_day()}"))
             hold = ((v.get("plan") or {}).get("plan") or {}).get("horizon_bars")
@@ -97,7 +110,7 @@ def check_watched(md) -> int:
             continue
         e, st = s["plan"]["entries"][0]["price"], s["plan"]["stop"]
         if q["price"] <= st:
-            db.event("proposal_stop", f"Förslag {p['id']}: kursen {q['price']:.2f} är under stop {st:.2f} – setupen är ogiltig", "high", p["asset_id"], p["id"],
+            db.event("proposal_stop", f"Förslag {p['id']}: kursen {q['price']:.2f} är under stop {st:.2f} – setupen är ogiltig" + (" OBS: stop/mål ligger långt från gårdagens kurs – möjlig aktiesplit eller felkurs. Kontrollera i din bank/Avanza innan du agerar" if split_suspect(q["price"], q.get("change_pct"), st) else ""), "high", p["asset_id"], p["id"],
                      dedupe=f"pstop:{p['id']}:{_day()}")
         elif p["user_state"] == "BEVAKAS" and abs(q["price"] - e) <= 0.5 * s["atr"]:
             if db.event("entry_near", f"Bevakning: kursen {q['price']:.2f} är nära entry {e:.2f} (förslag {p['id']}). Invänta bekräftelse.", "high",

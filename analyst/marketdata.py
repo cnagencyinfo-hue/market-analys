@@ -95,7 +95,7 @@ def _sym_fail(symbol: str, tf: str = "1d") -> None:
     if len(SYM_FAIL) > 2000:
         SYM_FAIL.clear()
     SYM_FAIL[k] = (n, time.time() + min(6 * 3600, 600 * 2 ** min(n - 1, 5)))
-    if len({k[0] for k, v in SYM_FAIL.items() if v[1] > time.time()}) >= 10:     # många olika symboler samtidigt = källan har ändrats/ligger nere, inte enskilda dåliga symboler
+    if len({k_[0] for k_, v in list(SYM_FAIL.items()) if v[1] > time.time()}) >= 10:     # många olika symboler samtidigt = källan har ändrats/ligger nere, inte enskilda dåliga symboler
         HEALTH.fail("yahoo", "många symboler svarar 404/tomt samtidigt")
 
 
@@ -176,25 +176,68 @@ def load_csv(path: str):
     return df.dropna(subset=["h", "l", "c"]), {"price": None, "price_ts": None}
 
 
-def sane_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    """Kastar rader som inte kan vara riktiga priser: icke-ändliga, ≤ 0, h < l eller stängning >5 % utanför dagens spann (mindre avvikelser vidgar spannet). Returnerar (rena rader, antal bortkastade)."""
-    n0 = len(df)
-    ok = df[["h", "l", "c"]].apply(pd.to_numeric, errors="coerce").notna().all(axis=1)
-    d = df[ok].copy()
+def _sane_mask(d: pd.DataFrame) -> pd.Series:
+    """True för rader som kan vara riktiga priser. Kräver ändliga positiva h/l/c, h ≥ l, stängning högst 5 % utanför dagens spann
+    och ett rimligt spann (låg ≥ 50 % och hög ≤ 200 % av stängningen: lägre/högre är datafel, t.ex. felaktig splitjustering eller en spik)."""
+    base = (d.h > 0) & (d.l > 0) & (d.c > 0) & (d.h >= d.l) & (d.c <= d.h * 1.05) & (d.c >= d.l * 0.95)
+    return base & np.isfinite(d.h) & np.isfinite(d.l) & np.isfinite(d.c) & (d.l >= d.c * 0.5) & (d.h <= d.c * 2.0)
+
+
+def _num(df: pd.DataFrame) -> pd.DataFrame:
+    d = df.copy()
     for k in ("o", "h", "l", "c"):
         d[k] = pd.to_numeric(d[k], errors="coerce")
-    good = (d.h > 0) & (d.l > 0) & (d.c > 0) & (d.h >= d.l) & (d.c <= d.h * 1.05) & (d.c >= d.l * 0.95)
-    d = d[good & np.isfinite(d.h) & np.isfinite(d.l) & np.isfinite(d.c)].copy()
-    d["h"] = np.maximum(d.h, d.c)                      # terminers avräkningskurs ligger ibland strax utanför dagens spann (några %): spannet vidgas i stället för att stapeln kastas
+    return d
+
+
+def sane_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Kastar rader som inte kan vara riktiga priser (se _sane_mask). Terminers avräkningskurs ligger ibland strax utanför dagens spann: spannet vidgas.
+    Öppningskursen saknas/≤ 0/utanför spannet ersätts av stängningen resp. kläms in i spannet. Returnerar (rena rader, antal bortkastade)."""
+    n0 = len(df)
+    d = _num(df)
+    d = d[d[["h", "l", "c"]].notna().all(axis=1)]
+    d = d[_sane_mask(d)].copy()
+    d["h"] = np.maximum(d.h, d.c)
     d["l"] = np.minimum(d.l, d.c)
+    o = d.o.where(d.o > 0)                              # 0 / negativ / saknad öppning → NaN (ersätts av stängningen i _store)
+    d["o"] = o.clip(lower=d.l, upper=d.h)               # öppning utanför dagens spann kläms in (annars blir gap/stop-simuleringen fel)
     return d, n0 - len(d)
+
+
+def purge_insane() -> int:
+    """Engångsrensning av rader som redan ligger i databasen men inte klarar dagens regler (sane_rows hindrar bara nya rader). Körs vid start i delar
+    (en tillgång och tidsram i taget, så minnet hålls litet på en liten server); returnerar antal raderade."""
+    total = 0
+    for g in db.q("SELECT DISTINCT asset_id,tf FROM bars"):
+        rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf=?", (g["asset_id"], g["tf"]))
+        if not rows:
+            continue
+        d = _num(pd.DataFrame(rows))
+        ok = d[["h", "l", "c"]].notna().all(axis=1)
+        ok &= _sane_mask(d).fillna(False)
+        bad = d[~ok]
+        fix = d[ok]
+        o_bad = fix[~(fix.o > 0) | (fix.o < fix.l) | (fix.o > fix.h)]
+        if bad.empty and o_bad.empty:
+            continue
+        with db.tx() as c:
+            c.executemany("DELETE FROM bars WHERE asset_id=? AND tf=? AND ts=?", [(g["asset_id"], g["tf"], int(t_)) for t_ in bad.ts])
+            c.executemany("UPDATE bars SET o=? WHERE asset_id=? AND tf=? AND ts=?",
+                          [(float(min(max(r.o, r.l), r.h)) if r.o > 0 else float(r.c), g["asset_id"], g["tf"], int(r.ts)) for r in o_bad.itertuples()])
+        total += len(bad)
+    return total
 
 
 def _store(asset_id: str, tf: str, df: pd.DataFrame, meta: dict, source: str):
     t = int(time.time())
+    raw_ts = {int(x) for x in pd.to_numeric(df["ts"], errors="coerce").dropna()}
     df, rejected = sane_rows(df)
     if rejected:
         meta = {**meta, "rejected_rows": rejected}
+        bad_ts = raw_ts - {int(x) for x in df["ts"]}
+        if bad_ts:                                         # en dålig rad som redan ligger lagrad ska bort (annars levererar Yahoo samma fel vid varje hämtning)
+            with db.tx() as c:
+                c.executemany("DELETE FROM bars WHERE asset_id=? AND tf=? AND ts=?", [(asset_id, tf, t_) for t_ in bad_ts])
     rows = [(asset_id, tf, int(r.ts), float(r.o) if pd.notna(r.o) else float(r.c), float(r.h), float(r.l), float(r.c), float(r.v), source, t)
             for r in df.itertuples()]
     with db.tx() as c:

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 import threading
 
 from . import calib, intraday, montecarlo, chat, config, forward, history, lab, leverlab, playbook, scanner, strategies, today, db, engine, events_cal, journal, monitor, notify, positions, proposals, research, risk
+from . import marketdata
 from .marketdata import HEALTH, TF, MarketData
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -167,6 +168,12 @@ async def lifespan(app):
     except Exception:  # noqa: BLE001
         pass
     seed_assets()
+    try:                                                    # engångsrensning av redan lagrade orimliga staplar (felaktig splitjustering, spikar, öppning = 0)
+        if not db.setting("purge_insane_v1"):
+            n_del = marketdata.purge_insane()
+            db.set_setting("purge_insane_v1", {"deleted": n_del, "ts": int(time.time())})
+    except Exception:  # noqa: BLE001
+        pass
     playbook.load_static()
     token()
     tasks = [] if os.environ.get("ANALYST_NO_WORKERS") else [

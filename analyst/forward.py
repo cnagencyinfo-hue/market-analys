@@ -8,6 +8,7 @@ Ingen order läggs någonsin – detta är en utvärdering av systemets signaler
 """
 from __future__ import annotations
 
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -205,18 +206,24 @@ def report() -> dict:
 
 
 _HCACHE: dict = {}
+_HLOCK = threading.Lock()
 
 
 def _trades_cached(days: int, profile: str | None = None, selection: str = "expanding") -> list:
     profile = profile or strategies.profile_name()
     key = (days, int(time.time() // 3600), profile, selection)
-    if key not in _HCACHE:
-        for k in [k for k in _HCACHE if k[1] != key[1]]:           # gamla timmars poster rensas (annars fylls gränsen och värmda poster slängs mitt i jobbet)
-            del _HCACHE[k]
+    with _HLOCK:                                                       # bakgrundsjobbet och API-trådarna delar cachen: utan lås kan två trådar rensa/iterera samtidigt
+        hit = _HCACHE.get(key)
+    if hit is not None:
+        return hit
+    res = trades(int(time.time()) - days * 86400, profile=profile, selection=selection)
+    with _HLOCK:
+        for k in [k for k in list(_HCACHE) if k[1] != key[1]]:           # gamla timmars poster rensas (annars fylls gränsen och värmda poster slängs mitt i jobbet)
+            _HCACHE.pop(k, None)
         if len(_HCACHE) > 40:
             _HCACHE.clear()
-        _HCACHE[key] = trades(int(time.time()) - days * 86400, profile=profile, selection=selection)
-    return _HCACHE[key]
+        _HCACHE[key] = res
+    return res
 
 
 def history(days: int = 365, lev: int = 5, stake: float = 5000, max_open: int = 5) -> dict:

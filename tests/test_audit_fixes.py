@@ -443,3 +443,37 @@ def test_weekly_stats_has_bootstrap_ci_that_contains_the_mean():
     w = forward.weekly_stats(closed, mon, now=mon + 62 * 7 * 86400)
     lo, hi = w["avg_ci"]
     assert lo < w["avg"] < hi
+
+
+def test_sane_rows_validates_open_and_spikes():
+    import pandas as pd
+    df = pd.DataFrame({"ts": [1, 2, 3, 4, 5], "o": [100.0, 0.0, 5000.0, 100.0, 100.0], "h": [101.0, 101.0, 101.0, 101.0, 1000.0],
+                       "l": [99.0, 99.0, 99.0, 1.0, 99.0], "c": [100.0, 100.0, 100.0, 100.0, 100.0], "v": 0.0})
+    d, rej = marketdata.sane_rows(df)
+    assert rej == 2                                              # låg-spik (l=1) och hög-spik (h=1000) kastas
+    assert list(d.ts) == [1, 2, 3]
+    assert d.o.isna().iloc[1] and d.o.iloc[2] == 101.0           # o=0 → saknad (ersätts av stängningen), o=5000 kläms in i spannet
+
+
+def test_store_deletes_previously_stored_bad_row_and_purge(tdb):
+    import pandas as pd
+    now = int(time.time())
+    bad = (("zz", "1d", 1000, 8.05, 8.05, 8.05, 24.1, 0.0, "t", now),)
+    with db.tx() as c:
+        c.executemany("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?)", bad)
+    marketdata._store("zz", "1d", pd.DataFrame({"ts": [1000], "o": [8.05], "h": [8.05], "l": [8.05], "c": [24.1], "v": [0.0]}), {}, "t")
+    assert db.one("SELECT count(*) n FROM bars WHERE asset_id='zz'")["n"] == 0
+    with db.tx() as c:
+        c.executemany("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                      (("zz", "1d", 1000, 8.05, 8.05, 8.05, 24.1, 0.0, "t", now), ("zz", "1d", 2000, 0.0, 101.0, 99.0, 100.0, 0.0, "t", now), ("zz", "1d", 3000, 100.0, 101.0, 99.0, 100.0, 0.0, "t", now)))
+    assert marketdata.purge_insane() == 1
+    rows = db.q("SELECT ts,o FROM bars WHERE asset_id='zz' ORDER BY ts")
+    assert [r["ts"] for r in rows] == [2000, 3000] and rows[0]["o"] == 100.0
+
+
+def test_split_suspect_flags_stop_far_above_prev_close():
+    assert monitor.split_suspect(9.0, 0.0, stop=85.0)           # 1:10-split: kursen 9, justerad gårdagskurs 9, gammalt stop 85
+    assert not monitor.split_suspect(92.0, -3.0, stop=90.0)     # vanligt stop strax under
+    assert not monitor.split_suspect(80.0, -20.0, stop=90.0)    # gap ner (prev 100) – stoppet ligger under gårdagens kurs
+    assert monitor.split_suspect(200.0, 0.0, target=20.0)       # omvänd split: målet långt under kursen
+    assert not monitor.split_suspect(None, 0.0, stop=1.0)
