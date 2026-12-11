@@ -99,7 +99,7 @@ def check_positions(md) -> int:
         chg = (v.get("underlying") or {}).get("change_pct")
         if chg is not None and abs(chg) > 20:                                           # en felaktig kurs ska aldrig få dig att sälja i panik: larmet går ändå (kan vara på riktigt) men med uppmaning att kontrollera
             agetxt += f" OBS: kursen har rört sig {chg:+.0f} % sedan igår, vilket är ovanligt – kontrollera kursen i din bank/Avanza innan du säljer"
-        dead_feed = fr.get("state") in ("CACHAD", "NO_DATA") and 36000 < age < 5 * 86400 and time.gmtime().tm_wday < 5 and not (time.gmtime().tm_wday == 0 and time.gmtime().tm_hour < 7)          # källan har tigit i över 10 h en vardag: sessionstiderna i cachen är gamla, "marknaden stängd" kan inte längre tros
+        dead_feed = fr.get("state") in ("CACHAD", "NO_DATA") and 36000 < age < 14 * 86400 and time.gmtime().tm_wday < 5 and not (time.gmtime().tm_wday == 0 and time.gmtime().tm_hour < 7)          # källan har tigit i över 10 h en vardag: sessionstiderna i cachen är gamla, "marknaden stängd" kan inte längre tros
         if v["mode"] == "real" and (fr.get("market_open") is not False or dead_feed) and (not trusted or age > 1800 or not (v.get("underlying") or {}).get("price")):     # även en "pålitlig" men gammal kurs gör bevakningen blind
             _alarm("stop_blind", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: appen kan inte följa stop just nu (underliggande kursen är "
                      f"{'saknad' if not (v.get('underlying') or {}).get('price') else str(age // 60) + ' min gammal'}). Kontrollera stop och kurs själv hos Avanza.", "high", v["asset_id"], v["proposal_id"], v["id"],

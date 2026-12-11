@@ -741,3 +741,37 @@ def test_wick_before_purchase_does_not_count(tdb):
     db.x("UPDATE bars SET ts=? WHERE tf='5m' AND l=99.0", ((now - 3600) // 300 * 300,))
     monitor.check_positions(marketdata.MarketData())
     assert not db.q("SELECT 1 FROM events WHERE kind='stop_hit'")
+
+
+def _dead_feed_run(monkeypatch, now, age, wday, hour):
+    for t in ("events", "trades", "positions"):
+        db.x(f"DELETE FROM {t}")
+    _held_position(now)
+    monkeypatch.setattr(monitor.time, "gmtime", lambda *a: time.struct_time((2026, 12, 7 + wday, hour, 0, 0, wday, 340 + wday, 0)))
+    _feed(now, 100.0, age=age, rs=now - age - 6 * 3600, re_=now - age)
+    monkeypatch.setattr(marketdata.MarketData, "quote", lambda self, aid, **k: {"asset_id": aid, "price": 100.0, "ts": now - age, "freshness": {"state": "CACHAD", "age_s": age, "market_open": False}, "prev_close": 100.0, "change_pct": 0.0})
+    monitor.check_positions(marketdata.MarketData())
+    return len(db.q("SELECT 1 FROM events WHERE kind='stop_blind'"))
+
+
+def test_dead_feed_alarm_window_and_once_per_day(tdb, monkeypatch):
+    now = int(time.time())
+    assert _dead_feed_run(monkeypatch, now, 20 * 3600, 0, 6) == 0                              # måndag före 07 UTC: ingen larm
+    assert _dead_feed_run(monkeypatch, now, 3 * 3600, 2, 12) == 0                              # kort tystnad: ingen
+    assert _dead_feed_run(monkeypatch, now, 20 * 86400, 2, 12) == 0                            # >14 dygn: ligger vilande, inte ett nytt avbrott
+    assert _dead_feed_run(monkeypatch, now, 6 * 86400, 2, 12) == 1                             # 6 dygn tyst: ska larma (ingen 5-dygnsgräns)
+    monkeypatch.setattr(monitor.time, "gmtime", lambda *a: time.struct_time((2026, 12, 9, 18, 0, 0, 2, 343, 0)))
+    monitor.check_positions(marketdata.MarketData())
+    assert len(db.q("SELECT 1 FROM events WHERE kind='stop_blind'")) == 1                      # samma dygn: en gång (inte var 6:e timme)
+
+
+def test_stop_ladder_is_capped_and_addon_without_plan_has_no_loss_warning(tdb):
+    now = int(time.time())
+    _held_position(now)
+    _feed(now, 70.0)                                                                           # −26 % under stop 95
+    monitor.check_positions(marketdata.MarketData())
+    assert db.one("SELECT dedupe FROM events WHERE kind='stop_hit'")["dedupe"].endswith(":3")
+    md = FakeMD()
+    v1 = positions.register_real(md, {"side": "buy", "asset_id": "silver", "qty": 100, "price": 100, "instrument_name": "NP", "ts": now - 900})
+    v2 = positions.register_real(md, {"side": "buy", "asset_id": "silver", "qty": 100, "price": 100, "instrument_name": "NP", "ts": now - 300})
+    assert not any("förlust vid stop" in w.lower() for w in v2["rule_warnings"])
