@@ -506,3 +506,12 @@ def test_duplicate_trade_is_rejected_unless_allowed(tdb):
     positions.register_real(FakeMD(), {**d, "ts": now - 10, "allow_duplicate": True})        # medvetet två lika affärer
     positions.register_real(FakeMD(), {**d, "qty": 11, "ts": now - 5})                       # annat antal är ok
     assert db.one("SELECT COUNT(*) n FROM trades")["n"] == 3
+
+
+def test_bear_instrument_cannot_follow_buy_plan_even_by_instrument_id(tdb):
+    now = int(time.time())
+    iid = positions.get_or_create_instrument({"name": "BEAR X", "underlying_asset_id": "gold", "type": "daily_leveraged", "direction": -1, "leverage": 3})
+    import pytest
+    with pytest.raises(ValueError, match="BEAR"):
+        positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 1, "price": 10, "instrument_id": iid,
+                                           "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": now - 10})

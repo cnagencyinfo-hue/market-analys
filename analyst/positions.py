@@ -360,7 +360,11 @@ def register_real(md, d: dict) -> dict:
         raise ValueError("tidpunkten är orimligt gammal")
     if d.get("direction", 1) not in (1, -1):
         raise ValueError("direction måste vara 1 (BULL/lång) eller -1 (BEAR/kort)")
-    if d.get("direction", 1) == -1 and (d.get("plan") or d.get("proposal_id")) and side == "buy" and not d.get("instrument_id"):
+    dir_ = d.get("direction", 1)
+    if d.get("instrument_id"):                                                   # befintlig produkt: riktningen följer av produkten, inte av ett fält som lätt lämnas på 1
+        irow = db.one("SELECT direction FROM instruments WHERE id=?", (d["instrument_id"],))
+        dir_ = irow["direction"] if irow else dir_
+    if dir_ == -1 and (d.get("plan") or d.get("proposal_id")) and side == "buy":
         raise ValueError("planerna i appen är för köp (BULL). En BEAR-produkt kan inte följa en köpplan – registrera den utan plan.")
     if d.get("plan"):
         pp = d["plan"]
