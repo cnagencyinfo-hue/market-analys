@@ -47,7 +47,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Statistik | Veckostatistik torsdag–onsdag; pågående veckans affärer lades i sista färdiga veckan | **Rättat** (måndag–söndag, pågående vecka räknas först när den är klar) |
 | Regression (egen granskning av nattens ändringar) | `/api/buy/queue` gav alltid tom lista (FastAPI-`Query`-defaults vid direktanrop) ⇒ köpräknaren ignorerade riskreglerna | **Rättat + test** |
 | Regression | Kritiskt STOP-larm gavs upp efter 8 försök (~4 min kanalavbrott) och kom aldrig fram | **Rättat**: växande paus (max 10 min), aldrig upp inom 12 h; test |
-| Regression | Dagsstaplar för kaffe/kakao/bomull (5–11 %) kastades för att avräkningskursen ligger utanför dagens spann | **Rättat**: spannet vidgas, bara >10 % kastas |
+| Regression | Dagsstaplar för kaffe/kakao/bomull (5–11 %) kastades för att avräkningskursen ligger utanför dagens spann | **Rättat**: spannet vidgas, bara >5 % kastas |
 | Regression | Cache-thrash: värmejobbet slängde sina egna poster, tunga svar i förfrågan | **Rättat** (rensa gamla timmar, större tak, 15 min svarscache) |
 | Statistik | Klusterrobust p för generöst vid få kluster (11 % falska positiva vid 3 kluster); "indikation" trots intervall över noll | **Rättat**: Student-t med k−1 frihetsgrader; domen "svag indikation" när intervallet korsar noll |
 | Övrigt | Månadsskifte missades efter sommartidsskifte+helg; radera enda affär lämnade förslaget som VERKLIG; symbolpaus per tidsram; senaste produktkurs prunades; falsk "nätverksfel"-banner vid renderfel | **Rättat** (alla med test) |

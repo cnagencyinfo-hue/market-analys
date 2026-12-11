@@ -177,13 +177,13 @@ def load_csv(path: str):
 
 
 def sane_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    """Kastar rader som inte kan vara riktiga priser: icke-ändliga, ≤ 0, h < l eller stängning >10 % utanför dagens spann (mindre avvikelser vidgar spannet). Returnerar (rena rader, antal bortkastade)."""
+    """Kastar rader som inte kan vara riktiga priser: icke-ändliga, ≤ 0, h < l eller stängning >5 % utanför dagens spann (mindre avvikelser vidgar spannet). Returnerar (rena rader, antal bortkastade)."""
     n0 = len(df)
     ok = df[["h", "l", "c"]].apply(pd.to_numeric, errors="coerce").notna().all(axis=1)
     d = df[ok].copy()
     for k in ("o", "h", "l", "c"):
         d[k] = pd.to_numeric(d[k], errors="coerce")
-    good = (d.h > 0) & (d.l > 0) & (d.c > 0) & (d.h >= d.l) & (d.c <= d.h * 1.10) & (d.c >= d.l * 0.90)
+    good = (d.h > 0) & (d.l > 0) & (d.c > 0) & (d.h >= d.l) & (d.c <= d.h * 1.05) & (d.c >= d.l * 0.95)
     d = d[good & np.isfinite(d.h) & np.isfinite(d.l) & np.isfinite(d.c)].copy()
     d["h"] = np.maximum(d.h, d.c)                      # terminers avräkningskurs ligger ibland strax utanför dagens spann (några %): spannet vidgas i stället för att stapeln kastas
     d["l"] = np.minimum(d.l, d.c)
