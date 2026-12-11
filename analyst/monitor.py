@@ -185,7 +185,8 @@ def check_strategy_signals(md) -> int:
         tm = forward.time_to_target(playbook.asset_class(c["grp"]), sf["name"])
         tt = f"Förväntad tid till mål ca {tm['median']:.0f} dagar (nås i ca {tm['hit_share'] * 100:.0f} % av fallen). " if tm else ""
         edge = forward.cached_edge(playbook.asset_class(c["grp"]), sf["name"])
-        en = " Obs: strategin har inte visat någon fördel mot slumpköp (vinsten är mest marknadens uppgång) – ta den som en möjlighet, inte en säker signal." if edge and edge["ci"][0] <= 0 else ""
+        en = (" Obs: strategin har inte visat någon fördel mot slumpköp (vinsten är mest marknadens uppgång) – ta den som en möjlighet, inte en säker signal." if edge and edge["ci"][0] <= 0
+              else " Obs: bevisprövningen mot slumpköp har inte hunnit köras – ingen fördel är bekräftad; ta det som en möjlighet, inte en säker signal." if not edge else "")
         msg = (f"KÖP {pk['name']}. Produkt: {prod}. Insats ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
                f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Ge upp efter {sf['hold']} dagar oavsett resultat. Registrera köpet i appen när du handlat.{en}")
         if db.event("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{sf['bar_ts']}"):
