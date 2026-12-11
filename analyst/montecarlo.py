@@ -47,7 +47,7 @@ def build() -> dict:
             ix = rng.choice(len(d["r"]), MAXN, replace=False)
             d = {"r": [d["r"][i] for i in ix], "m": [d["m"][i] for i in ix]}
         out[k] = d
-    return {"samples": out, "note": "Affärsutfall från de sista 40 % av historiken (efter kostnader). Valda strategier – se Bevis."}
+    return {"samples": out, "note": "Affärsutfall från de sista 40 % av historiken (efter spread, slippage och finansiering, före courtage). Valda strategier – se Bevis."}
 
 
 def save_static(o: dict) -> None:
