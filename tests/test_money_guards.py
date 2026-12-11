@@ -243,3 +243,95 @@ def test_replay_skips_when_total_risk_or_exposure_exceeded(tdb, monkeypatch):
     risk.save_profile({"max_positions": 10, "max_open_risk": 1e9, "max_leveraged_exposure": cap})
     r3 = forward.replay(base - 1, _cmp=False)
     assert r3["kpi"]["taken"] == 1 and r3["skipped"]["exponering"] == 3
+
+
+# --------------------------------------------------------------------------- kaosgranskningen: stopp-bevakningen får inte tystna
+def test_stop_alarm_is_sent_directly_when_database_cannot_write(tdb, monkeypatch):
+    import sqlite3
+    md = FakeMD(price=90.0)
+    _real_with_plan(md)
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda title, msg, sev="high", transport=None: sent.append((title, msg, sev)) or [])
+    real_event = db.event
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("database or disk is full")
+    monkeypatch.setattr(db, "event", boom)
+    monitor.check_positions(md)                                                 # kastar inte, och larmet går direkt
+    monkeypatch.setattr(db, "event", real_event)
+    assert any(t == "STOP NÅDD" and s == "critical" for t, m, s in sent)
+
+
+def test_stale_but_trusted_price_gives_blind_warning(tdb):
+    md = FakeMD(price=100.0, state="FÖRSENAD")                                   # över stop, under mål, kursen är 3 timmar gammal under öppen marknad
+    q0 = md.quote
+    md.quote = lambda aid, **k: {**q0(aid, **k), "freshness": {"state": "FÖRSENAD", "label": "FÖRSENAD", "age_s": 3 * 3600, "market_open": True}}
+    _real_with_plan(md)
+    monitor.check_positions(md)
+    assert db.one("SELECT 1 x FROM events WHERE kind='stop_blind'") and not db.q("SELECT 1 FROM events WHERE kind IN ('stop_hit','target_hit')")
+
+
+def test_unfollowable_real_position_is_pushed_as_high(tdb, monkeypatch):
+    md = FakeMD(price=90.0)
+    _real_with_plan(md)
+    monkeypatch.setattr(positions, "position_view", lambda *a, **k: (_ for _ in ()).throw(KeyError("entries")))
+    monitor.check_positions(md)
+    e = db.one("SELECT severity,kind FROM events WHERE kind IN ('stop_blind','monitor_error')")
+    assert e["kind"] == "stop_blind" and e["severity"] == "high"
+
+
+def test_critical_and_target_alarms_survive_a_long_notification_outage(tdb, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "hemlig-topic-123456789012345")
+    monkeypatch.setattr(notify, "QUIET", (24, 0))
+    now = time.time()
+    for kind, sev in (("stop_hit", "critical"), ("target_hit", "high"), ("position_hint", "high")):
+        eid = db.event(kind, f"{kind} gammalt", sev, dedupe=kind)
+        db.x("UPDATE events SET ts=? WHERE id=?", (int(now) - 14 * 3600, eid))                  # 14 timmar gammalt (ntfy var nere)
+    sent = []
+    notify.dispatch(lambda url, data, headers: sent.append(data.decode()), now=now)
+    assert len(sent) == 2 and not any("position_hint" in x for x in sent)                    # stop och mål skickas, gamla tips släpps
+
+
+def test_backoff_ignores_clock_that_jumped_back(tdb, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "hemlig-topic-123456789012345")
+    monkeypatch.setattr(notify, "QUIET", (24, 0))
+    now = time.time()
+    eid = db.event("stop_hit", "STOP NÅDD: K", "critical", dedupe="clk")
+    db.x("INSERT INTO notify_log(ts,event_id,channel,ok,info) VALUES(?,?,?,?,?)", (int(now) + 7200, eid, "ntfy", 0, "fel"))   # försöket loggades när klockan låg 2 h fram
+    sent = []
+    notify.dispatch(lambda url, data, headers: sent.append(data), now=now)
+    assert len(sent) == 1
+
+
+def test_monitor_counts_as_stale_after_repeated_failures():
+    from analyst import server
+    server.STATE["workers"]["monitor"] = {"ok": False, "at": int(time.time()), "error": "x", "fails": 3}
+    server.JOB_EVERY.setdefault("monitor", 60)
+    assert "monitor" in server.stale_jobs()
+    server.STATE["workers"]["monitor"] = {"ok": True, "at": int(time.time())}
+
+
+@pytest.mark.parametrize("bad", [float("nan"), -5.0, 1e300, 1e12])
+def test_quote_rejects_implausible_prices(tdb, bad):
+    import json
+    now = int(time.time())
+    rs, re_ = now - 3600 * 5, now + 3600 * 3
+    with db.tx() as c:
+        c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','1d',?,100,101,99,100,0,'t',?)", (rs - 86400, now))
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','1d',?,?,'t')", (json.dumps({"reg_start": rs, "reg_end": re_}), now))
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','5m',?,?,'t')",
+                  (json.dumps({"price": None if bad != bad else bad, "price_ts": now, "reg_start": rs, "reg_end": re_}), now))
+    q = marketdata.MarketData().quote("gold", cache_only=True)
+    assert q["price"] is None or 40 <= q["price"] <= 250                                      # orimligt värde används aldrig; fallback = senaste lagrade stängning
+
+
+def test_plan_and_manual_quote_validation(tdb):
+    md = FakeMD()
+    base = {"side": "buy", "asset_id": "gold", "qty": 1, "price": 10, "instrument_name": "V"}
+    for bad_plan in ({"entry": 100, "stop": 95, "t1": 110, "hold_days": -5}, {"entry": 100, "stop": 95, "t1": 110, "t2": 105}, {"entry": 100, "stop": 95, "t1": float("inf")}):
+        with pytest.raises(ValueError):
+            positions.register_real(md, {**base, "plan": bad_plan})
+    with pytest.raises(ValueError):
+        positions.add_manual_quote(1, float("nan"))
+    with pytest.raises(ValueError):
+        positions.add_manual_quote(1, 10.0, ts=int(time.time()) + 86400)

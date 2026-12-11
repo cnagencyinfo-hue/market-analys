@@ -117,7 +117,7 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
             HEALTH.fail("yahoo", f"HTTP {e.code}", rate_limited=e.code == 429)
         raise
     except Exception as e:  # noqa: BLE001
-        HEALTH.fail("yahoo", f"{type(e).__name__}: {e}")
+        _sym_fail(symbol, tf)                                          # timeout/nätfel för EN symbol pausar den symbolen; hela Yahoo flaggas först när många olika symboler fallerar (_sym_fail)
         raise
     res = (j.get("chart", {}).get("result") or [None])[0]
     if not res or not res.get("timestamp"):
@@ -134,7 +134,10 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
     df["v"] = df["v"].fillna(0)
     m = res.get("meta", {})
     reg = (m.get("currentTradingPeriod") or {}).get("regular") or {}
-    meta = {"price": m.get("regularMarketPrice"), "price_ts": m.get("regularMarketTime"), "currency": m.get("currency"),
+    mp = m.get("regularMarketPrice")
+    if not (isinstance(mp, (int, float)) and math.isfinite(mp) and mp > 0):          # NaN/0/negativ kurs får aldrig användas (och inte heller dess tidsstämpel)
+        mp = None
+    meta = {"price": mp, "price_ts": m.get("regularMarketTime") if mp is not None else None, "currency": m.get("currency"),
             "exchange": m.get("exchangeName"), "itype": m.get("instrumentType"), "tz": m.get("exchangeTimezoneName"),
             "reg_start": reg.get("start"), "reg_end": reg.get("end"), "delay_s": m.get("exchangeDataDelayedBy")}
     HEALTH.ok("yahoo")
@@ -373,9 +376,20 @@ class MarketData:
         if not rows:
             return {"asset_id": asset_id, "price": None, "freshness": use["freshness"]}
         meta = use["meta"]
-        price = meta.get("price") or rows[-1]["c"]
-        ts = meta.get("price_ts") or rows[-1]["ts"]
         drows = d["bars"]
+        ref = drows[-1]["c"] if drows else None                      # senaste lagrade dagsstängning: en kurs långt utanför (×0,4…×2,5) är datafel, inte en rörelse
+
+        def plausible(x):
+            return isinstance(x, (int, float)) and math.isfinite(x) and x > 0 and (not ref or 0.4 <= x / ref <= 2.5)
+        mp = meta.get("price")
+        if plausible(mp):
+            price, ts = mp, meta.get("price_ts") or rows[-1]["ts"]
+        elif plausible(rows[-1]["c"]):
+            price, ts = rows[-1]["c"], rows[-1]["ts"]                  # tidsstämpeln följer med kursen: en gammal stapelkurs blir inte "färsk"
+        elif ref:
+            price, ts = ref, drows[-1]["ts"]
+        else:
+            return {"asset_id": asset_id, "price": None, "freshness": use["freshness"]}
         prev = None
         if drows:
             rs = meta.get("reg_start") or d["meta"].get("reg_start")

@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 231 automatiska tester.
+- 242 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -72,6 +72,12 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Testkvalitet | Mutationsgranskning: av 49 avsiktliga fel i pengakritisk kod fångades bara 22 av testsviten (grindar för max förlust/öppen risk/exponering, öppen risk med hävstång, stop/mål på exakt nivå, stoppalarm på cachad kurs, kritiska larm mot timtak, replay-avgifter/-spärrar, cluster_p, sane_rows) | **Rättat**: 20 nya tester (`tests/test_money_guards.py`) låser varje överlevande mutant; sviten har nu 231 tester |
 | UI | Tabellen "Intradag – Nasdaq" visade kommatecken (saknad `.join`); tomma lägen drog slutsatser av noll data ("efterhandsval inte bättre", "tilliten ligger i grupperna"); flikraden klipptes på mobil; periodväljaren stack ut; Lärlabb visade −135 % per affär; fältnamn på engelska i felmeddelande | **Rättat** |
 | Formulering | "KÖP NU" / "Sälj nu" kunde läsas som råd; modalen "Registrera köp hos Avanza" kunde läsas som att appen köper; pris-enhet oklar | **Rättat**: "KÖPLÄGE", "Din plan säger: sälj", "Registrera ett köp du gjort hos Avanza", prisfältet förklarar att det är produktens kurs |
+| Stoppbevakning (kaostest) | Om databasen inte kan skrivas (full disk, låst) uteblev STOPP-larmet tyst och /healthz svarade ändå 200 | **Rättat**: larm skickas direkt som reserv; bevakningsjobb som kraschar 3 varv i rad räknas som stoppat (/healthz 503) |
+| Stoppbevakning | Gammal men "pålitlig" kurs (FÖRSENAD) gav ingen "blind"-varning; NaN/−5/1e300/1e12 från Yahoo användes som kurs (falskt MÅL/STOP, eller tyst); ogiltig kurs fick färsk tidsstämpel | **Rättat**: kurs godtas bara om ändlig, > 0 och inom ×0,4…×2,5 av senaste stängning; tidsstämpel följer kursens källa; stop_blind även vid gammal kurs |
+| Notiser | Larm som inte kom fram inom 12 h (ntfy nere) försvann för alltid; MÅL NÅTT/TID UT skapas bara en gång; klockhopp bakåt fördröjde STOPP-larm 2 h | **Rättat**: stop/mål/tid ut ges inte upp förrän efter 3 dygn; backoff ignorerar negativ tid |
+| Stoppbevakning | Riktig position som inte kunde beräknas gav bara en medium-händelse utan push; timeout för EN symbol pausade hela Yahoo | **Rättat**: push (high) "kan inte bevaka stop"; fel räknas per symbol |
+| Indata | `hold_days=-5` gav falskt "TID UT"; plan med ogiltigt mål 2, kurs i framtiden, obegränsad strategi-sträng | **Rättat** (validering) |
+| Drift | Skadad databas upptäcktes inte vid start | **Rättat**: `quick_check` + varning. **Kvar**: ingen idempotensnyckel (dubbelt nätverksanrop kan registrera två köp), inget lås mot två samtidiga instanser lokalt, trasig/tom disk på Render återskapar tom databas (varning finns) |
 
 ## 4. Vad som kan gå fel (riskbild)
 

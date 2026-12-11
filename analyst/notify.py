@@ -78,7 +78,9 @@ def dispatch(transport=None, now: float | None = None) -> dict:
     sent_h = db.one("SELECT COUNT(*) n FROM notify_log WHERE ts>? AND ok=1 AND event_id IN (SELECT id FROM events WHERE severity<>'critical')", (now - 3600,))["n"]
     hour = datetime.fromtimestamp(now, SE).hour
     quiet = hour >= QUIET[0] or hour < QUIET[1]
-    pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND ts>? ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, id", (now - 12 * 3600,))
+    # larm som förbrukar sin enda chans (stop/mål/tid ut) ges aldrig upp efter 12 h – de skickas när kanalen kommer tillbaka (upp till 3 dygn); övrigt: 12 h
+    pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND (ts>? OR (ts>? AND (severity='critical' OR kind IN ('target_hit','time_out')))) "
+                "ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, id", (now - 12 * 3600, now - 3 * 86400))
     sent = counted = failed = 0
     for e in pend:
         if quiet and e["severity"] != "critical":
@@ -86,7 +88,7 @@ def dispatch(transport=None, now: float | None = None) -> dict:
         if e["severity"] != "critical" and sent_h + counted >= MAX_PER_HOUR:
             continue                                         # taket gäller inte kritiska larm (STOP NÅDD) och de skickas först
         fl = db.one("SELECT COUNT(DISTINCT ts) n, MAX(ts) last FROM notify_log WHERE event_id=? AND ok=0", (e["id"],))     # antal misslyckade försökstillfällen (inte kanalrader)
-        if fl["n"] and now - (fl["last"] or 0) < min(600, 20 * 2 ** min(fl["n"], 5)):
+        if fl["n"] and 0 <= now - (fl["last"] or 0) < min(600, 20 * 2 ** min(fl["n"], 5)):
             continue                                         # inga larm ges upp inom 12 h-fönstret (MÅL NÅTT/TID UT skapas bara en gång): växande paus mellan försök, max 10 min
         title = {"buy_signal": "KÖP", "target_hit": "MÅL NÅTT", "stop_hit": "STOP NÅDD", "time_out": "TID UT"}.get(e["kind"]) or (e["kind"] or "händelse")
         res = send(title, e["message"], e["severity"], transport)

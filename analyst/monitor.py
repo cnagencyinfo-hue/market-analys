@@ -7,7 +7,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from . import db, positions, scanner
+from . import db, notify, positions, scanner
 
 SEV = {"critical": "critical", "high": "high", "medium": "medium", "low": "low"}
 
@@ -49,13 +49,28 @@ def split_suspect(price, chg_pct, stop=None, target=None) -> bool:
     return bool((stop and stop > prev * 1.3) or (target and target < prev * 0.7))
 
 
+def _alarm(kind: str, msg: str, sev: str, asset_id=None, proposal_id=None, position_id=None, dedupe: str | None = None):
+    """Skriver händelsen (som sedan pushas). Går det inte att skriva (full disk, låst/trasig databas) skickas larmet direkt – ett STOP-larm får aldrig utebli tyst."""
+    try:
+        return db.event(kind, msg, sev, asset_id, proposal_id, position_id, dedupe=dedupe)
+    except Exception:  # noqa: BLE001
+        if sev in ("critical", "high"):
+            try:
+                notify.send({"stop_hit": "STOP NÅDD", "target_hit": "MÅL NÅTT", "time_out": "TID UT"}.get(kind, kind), msg + " (larmet kunde inte sparas – databasen är inte skrivbar)", sev)
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+
+
 def check_positions(md) -> int:
     n = 0
-    for r in db.q("SELECT id FROM positions WHERE state='open'"):
+    for r in db.q("SELECT id,mode FROM positions WHERE state='open'"):
         try:
             v = positions.position_view(md, r["id"])
         except Exception as e:  # noqa: BLE001
-            db.event("monitor_error", f"Position #{r['id']}: kunde inte följas ({e})", "medium", dedupe=f"err:{r['id']}:{_day()}")
+            real = r["mode"] == "real"                                 # en riktig position som inte går att följa = blind för stop: det ska pushas
+            _alarm("stop_blind" if real else "monitor_error", f"Position #{r['id']}: kunde inte följas ({e})" + (". Appen kan inte bevaka stop – kontrollera stop och kurs själv hos Avanza." if real else ""),
+                   "high" if real else "medium", dedupe=f"err:{r['id']}:{_day()}")
             continue
         fr = (v.get("underlying") or {}).get("freshness") or {}
         trusted = fr.get("state") in ("LIVE", "FÖRSENAD", "FÖRDRÖJD", "STÄNGD")          # larma aldrig på cachad/saknad kurs
@@ -64,7 +79,7 @@ def check_positions(md) -> int:
                 continue                                                                          # MÅL NÅTT / STOP NÅDD skickas redan som egna larm: ingen dubbel push
             key = hashlib.md5(re.sub(r"[\d.,]+", "#", h["text"]).encode()).hexdigest()[:8]        # utan siffror: priset ändras varje tick men tipset är detsamma
             sev_h = SEV[h["sev"]] if v["mode"] == "real" else "info"                                  # övningspositioner pushar aldrig (tydlig åtskillnad mot riktiga)
-            if db.event("position_hint", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: {h['text']}", sev_h, v["asset_id"],
+            if _alarm("position_hint", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: {h['text']}", sev_h, v["asset_id"],
                         v["proposal_id"], v["id"], dedupe=f"hint:{v['id']}:{key}:{_day()}"):
                 n += 1
         age = fr.get("age_s") or 0
@@ -72,25 +87,25 @@ def check_positions(md) -> int:
         chg = (v.get("underlying") or {}).get("change_pct")
         if chg is not None and abs(chg) > 20:                                           # en felaktig kurs ska aldrig få dig att sälja i panik: larmet går ändå (kan vara på riktigt) men med uppmaning att kontrollera
             agetxt += f" OBS: kursen har rört sig {chg:+.0f} % sedan igår, vilket är ovanligt – kontrollera kursen i din bank/Avanza innan du säljer"
-        if v["mode"] == "real" and not trusted and fr.get("market_open") is not False and (age > 1800 or not (v.get("underlying") or {}).get("price")):
-            db.event("stop_blind", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: appen kan inte följa stop just nu (underliggande kursen är "
+        if v["mode"] == "real" and fr.get("market_open") is not False and (not trusted or age > 1800 or not (v.get("underlying") or {}).get("price")):     # även en "pålitlig" men gammal kurs gör bevakningen blind
+            _alarm("stop_blind", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: appen kan inte följa stop just nu (underliggande kursen är "
                      f"{'saknad' if not (v.get('underlying') or {}).get('price') else str(age // 60) + ' min gammal'}). Kontrollera stop och kurs själv hos Avanza.", "high", v["asset_id"], v["proposal_id"], v["id"],
                      dedupe=f"blind:{v['id']}:{_day()}")
         if v["mode"] == "real" and not v.get("plan"):
-            db.event("no_plan", f"Position #{v['id']} {v['asset']} har ingen plan med stop: appen kan inte larma vid stop/mål. Sätt ett eget stop hos Avanza.", "high", v["asset_id"], None, v["id"], dedupe=f"noplan:{v['id']}")
+            _alarm("no_plan", f"Position #{v['id']} {v['asset']} har ingen plan med stop: appen kan inte larma vid stop/mål. Sätt ett eget stop hos Avanza.", "high", v["asset_id"], None, v["id"], dedupe=f"noplan:{v['id']}")
         if v["mode"] == "real" and trusted and v.get("levels") and v.get("underlying", {}).get("price"):
             L, u, nm = v["levels"], v["underlying"]["price"], v["instrument"]["name"]
             if split_suspect(u, chg, L.get("stop"), L.get("t1")):
                 agetxt += " OBS: stop/mål ligger långt från gårdagens kurs – möjlig aktiesplit eller felkurs. Kontrollera i din bank/Avanza innan du agerar"
             if u >= L["t1"]:
-                n += bool(db.event("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}.{agetxt} Din plan säger: ta ut vinsten (sälj).", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
+                n += bool(_alarm("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}.{agetxt} Din plan säger: ta ut vinsten (sälj).", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
             elif u <= L["stop"]:
-                n += bool(db.event("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}{agetxt}. Din plan säger: sälj.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}:{_day()}"))
+                n += bool(_alarm("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}{agetxt}. Din plan säger: sälj.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}:{_day()}"))
             hold = ((v.get("plan") or {}).get("plan") or {}).get("horizon_bars")
             if hold and time.time() - v["opened_at"] > hold * 86400 * 7 / 5 + 86400:
-                n += bool(db.event("time_out", f"TID UT: {nm}. Målet nåddes inte inom {hold} dagar. Din plan säger: sälj oavsett resultat.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
+                n += bool(_alarm("time_out", f"TID UT: {nm}. Målet nåddes inte inom {hold} dagar. Din plan säger: sälj oavsett resultat.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
         if v["mode"] == "real" and v.get("price", {}).get("status") in ("SAKNAS", "GAMMAL"):
-            db.event("price_missing", f"Verklig position #{v['id']} {v['instrument']['name']}: produktkurs {v['price']['status'].lower()} – ingen avkastning kan visas",
+            _alarm("price_missing", f"Verklig position #{v['id']} {v['instrument']['name']}: produktkurs {v['price']['status'].lower()} – ingen avkastning kan visas",
                      "medium", v["asset_id"], None, v["id"], dedupe=f"pm:{v['id']}:{_day()}")
     return n
 
@@ -110,10 +125,10 @@ def check_watched(md) -> int:
             continue
         e, st = s["plan"]["entries"][0]["price"], s["plan"]["stop"]
         if q["price"] <= st:
-            db.event("proposal_stop", f"Förslag {p['id']}: kursen {q['price']:.2f} är under stop {st:.2f} – setupen är ogiltig" + (" OBS: stop/mål ligger långt från gårdagens kurs – möjlig aktiesplit eller felkurs. Kontrollera i din bank/Avanza innan du agerar" if split_suspect(q["price"], q.get("change_pct"), st) else ""), "high", p["asset_id"], p["id"],
+            _alarm("proposal_stop", f"Förslag {p['id']}: kursen {q['price']:.2f} är under stop {st:.2f} – setupen är ogiltig" + (" OBS: stop/mål ligger långt från gårdagens kurs – möjlig aktiesplit eller felkurs. Kontrollera i din bank/Avanza innan du agerar" if split_suspect(q["price"], q.get("change_pct"), st) else ""), "high", p["asset_id"], p["id"],
                      dedupe=f"pstop:{p['id']}:{_day()}")
         elif p["user_state"] == "BEVAKAS" and abs(q["price"] - e) <= 0.5 * s["atr"]:
-            if db.event("entry_near", f"Bevakning: kursen {q['price']:.2f} är nära entry {e:.2f} (förslag {p['id']}). Invänta bekräftelse.", "high",
+            if _alarm("entry_near", f"Bevakning: kursen {q['price']:.2f} är nära entry {e:.2f} (förslag {p['id']}). Invänta bekräftelse.", "high",
                         p["asset_id"], p["id"], dedupe=f"near:{p['id']}:{_day()}"):
                 n += 1
     return n
@@ -135,7 +150,7 @@ def check_fast_moves(md) -> int:
         if abs(q["change_pct"]) >= thr:
             hour = datetime.now(timezone.utc).strftime("%Y%m%d%H")
             sev = "high" if a["id"] in held else "medium"
-            if db.event("fast_move", f"{a['name']}: snabb rörelse {q['change_pct']:+.1f}% idag (>{thr:.1f}% = 1,5 ATR)" + (" – du har en position här" if a["id"] in held else ""),
+            if _alarm("fast_move", f"{a['name']}: snabb rörelse {q['change_pct']:+.1f}% idag (>{thr:.1f}% = 1,5 ATR)" + (" – du har en position här" if a["id"] in held else ""),
                         sev, a["id"], dedupe=f"fast:{a['id']}:{hour}"):
                 n += 1
     return n
@@ -153,7 +168,7 @@ def check_hot(md) -> int:
     for aid in sorted(set(hot) - set(prev))[:5]:
         i = hot[aid]
         sev = "high" if i["status"] == "MÖJLIG ENTRY" else "medium"
-        if db.event("hot_new", f" {i['name']} är ny bland de hetaste (hetta {i['heat']:.0f}): {i['reasons'][0]}", sev, aid, dedupe=f"hot:{aid}:{_day()}"):
+        if _alarm("hot_new", f" {i['name']} är ny bland de hetaste (hetta {i['heat']:.0f}): {i['reasons'][0]}", sev, aid, dedupe=f"hot:{aid}:{_day()}"):
             n += 1
     return n
 
@@ -202,7 +217,7 @@ def check_strategy_signals(md) -> int:
               else " Obs: bevisprövningen mot slumpköp har inte hunnit köras – ingen fördel är bekräftad; ta det som en möjlighet, inte en säker signal." if not edge else "")
         msg = (f"KÖP {pk['name']}. Produkt: {prod}. Insats ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
                f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Ge upp efter {sf['hold']} dagar oavsett resultat. Registrera köpet i appen när du handlat.{en}")
-        if db.event("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(sf['bar_ts'] + 14400) // 86400}"):
+        if _alarm("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(sf['bar_ts'] + 14400) // 86400}"):
             n += 1
     return n
 
@@ -217,7 +232,7 @@ def check_forward_done() -> int:
     t5 = r["total"]["5"]
     msg = (f" 3-veckorstestet är slut ({w['start']} + {w['days']} dagar): {t5['signals']} signaler, {t5['closed']} avslutade affärer"
            + (f", vinst i {t5['win'] * 100:.0f} % (x5)" if t5["win"] is not None else "") + ". Öppna fliken Framåttest för utvärderingen.")
-    return 1 if db.event("forward_report", msg, "high", dedupe=f"forward:{w['start']}") else 0
+    return 1 if _alarm("forward_report", msg, "high", dedupe=f"forward:{w['start']}") else 0
 
 
 def run_all(md) -> dict:
@@ -229,5 +244,5 @@ def run_all(md) -> dict:
             out[name] = fn(md)
         except Exception as e:  # noqa: BLE001
             out[name] = f"fel: {type(e).__name__}"
-            db.event("monitor_error", f"Kontrollen '{name}' kraschade: {type(e).__name__}: {e}", "medium", dedupe=f"mon:{name}:{_day()}")
+            _alarm("monitor_error", f"Kontrollen '{name}' kraschade: {type(e).__name__}: {e}", "medium", dedupe=f"mon:{name}:{_day()}")
     return out

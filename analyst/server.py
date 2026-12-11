@@ -69,6 +69,8 @@ def stale_jobs(now: float | None = None) -> list[str]:
             out.append(name)
         elif w and now - w["at"] > max(600, 5 * every + 300):
             out.append(name)
+        elif w and name == "monitor" and w.get("fails", 0) >= 3:                  # bevakningen kraschar varje varv (t.ex. full disk): jobbet "lever" men larmar inte
+            out.append(name)
     return out
 
 
@@ -82,7 +84,7 @@ async def _loop(name, fn, every, start_delay=0):
             res = await asyncio.to_thread(fn)
             STATE["workers"][name] = {"ok": True, "at": int(time.time()), "took": round(time.time() - t, 1), "result": res}
         except Exception as e:  # noqa: BLE001 - jobb får aldrig dö
-            STATE["workers"][name] = {"ok": False, "at": int(time.time()), "error": f"{type(e).__name__}: {e}"}
+            STATE["workers"][name] = {"ok": False, "at": int(time.time()), "error": f"{type(e).__name__}: {e}", "fails": (STATE["workers"].get(name) or {}).get("fails", 0) + 1}
         STATE["running"].pop(name, None)
         await asyncio.sleep(every)
 
@@ -165,6 +167,14 @@ async def lifespan(app):
     db.init()
     try:
         proposals.cleanup_orphans()
+    except Exception:  # noqa: BLE001
+        pass
+    try:                                                    # skadad databas ska synas (annars kör appen vidare och bevakningen kastar fel varje varv)
+        qc = db.one("PRAGMA quick_check") or {}
+        qv = str(next(iter(qc.values()), "ok"))
+        if qv != "ok":
+            config.STORAGE_WARNING = ((config.STORAGE_WARNING + " ") if config.STORAGE_WARNING else "") + f"Databasen verkar skadad ({qv[:120]}). Ladda ner säkerhetskopian (Notiser → Ladda ner säkerhetskopia) och kontrollera dina affärer."
+            print("VARNING:", config.STORAGE_WARNING, flush=True)
     except Exception:  # noqa: BLE001
         pass
     seed_assets()
@@ -543,7 +553,7 @@ class RealIn(BaseModel):
     underlying_price: float | None = None
     note: str = Field("", max_length=500)
     plan: dict | None = None            # från KÖP NU-kortet: {entry, stop, t1, t2, hold_days}
-    strategy: str | None = None
+    strategy: str | None = Field(None, max_length=80)
 
 
 @app.post("/api/real/trades")

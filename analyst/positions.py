@@ -57,8 +57,10 @@ def get_or_create_instrument(d: dict) -> int:
 
 
 def add_manual_quote(instrument_id: int, price: float, ts: int | None = None) -> None:
-    if price <= 0:
-        raise ValueError("pris måste vara > 0")
+    if not (price > 0 and math.isfinite(price)):
+        raise ValueError("pris måste vara ett ändligt tal > 0")
+    if ts is not None and ts > db.now() + 300:
+        raise ValueError("tidpunkten ligger i framtiden")
     db.x("INSERT INTO instrument_quotes(instrument_id,price,ts,source) VALUES(?,?,?,'manuell')", (instrument_id, price, ts or db.now()))
 
 
@@ -302,8 +304,13 @@ def _register_real_tx(md, d, side, qty, price, fees, ts, up):
                 e0, st0, t10 = float(pp["entry"]), float(pp["stop"]), float(pp["t1"])
                 if not (st0 < e0 < t10):
                     raise ValueError("planen måste ha stop < entry < mål")
-                snap = {"plan": {"entries": [{"price": e0}], "stop": st0, "t1": t10, "t2": float(pp.get("t2") or t10),
-                                 "horizon_bars": int(pp.get("hold_days") or 20)}}
+                t20 = float(pp.get("t2") or t10)
+                hold = int(pp.get("hold_days") or 20)
+                if not (all(math.isfinite(v) for v in (e0, st0, t10, t20)) and t20 >= t10):
+                    raise ValueError("planens nivåer måste vara ändliga tal och mål 2 minst lika högt som mål 1")
+                if not 1 <= hold <= 400:
+                    raise ValueError("planens hålltid måste vara 1–400 dagar")
+                snap = {"plan": {"entries": [{"price": e0}], "stop": st0, "t1": t10, "t2": t20, "horizon_bars": hold}}
                 ver, strat = 1, d.get("strategy")
             pid = db.x("INSERT INTO positions(mode,proposal_id,asset_id,instrument_id,broker,state,opened_at,plan_json,plan_version,note,underlying_entry,strategy) "
                        "VALUES('real',?,?,?,?,'open',?,?,?,?,?,?)",
