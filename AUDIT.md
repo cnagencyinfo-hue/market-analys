@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 206 automatiska tester.
+- 211 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -65,6 +65,10 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Säkerhet (omgång 2, pentest) | Främling kunde låsa ägarens inloggning (40 felaktiga token → 429 även för rätt token); `since=abc` gav 500; råa Python-fel i svar; XFF styrbar lokalt; logout-kaka med andra attribut | **Rättat**: rätt token släpps alltid in, ogiltig indata ger 400, XFF används bara i publikt läge. Inga kritiska/höga fynd; default-deny, CSRF, CSP, SQL-parametrar, SSRF-citering och ReDoS höll. Kvar (info): `csv`-källa i config kan läsa filer/URL (ej nåbar via API), Actions pinnade till major-tagg, beroenden utan hash |
 | Research | Regimfilter (200-dagarssnitt, volatilitet) såg ut att ge +0,2…+0,5 %/affär | **Avfärdat**: artefakt av omatchad kontroll; med regimmatchad kontroll 0 av 834 test klarar Holm (RESEARCH §18h) |
 | Matematik | Snitt per vecka visades utan osäkerhet | **Tillagt**: 95 %-intervall (blockbootstrap) i uppspelningen; på 3 år −89…+232 kr/vecka ⇒ går inte att skilja från noll (RESEARCH §18i) |
+| Data | Redan lagrade felaktiga staplar (309 st, bl.a. felaktig splitjustering hos Yahoo: o=h=l=8,05 men c=24,1) rensades aldrig och användes i backtest/framåttest | **Rättat**: engångsrensning vid start + `_store` raderar lagrad rad som underkänns; strategitabellen regenererad (3 tillgångar ändrade, klassbevisen i praktiken oförändrade) |
+| Data | Öppningskursen validerades inte (o=0 gav −100 % i stop-simuleringen); spikar i hög/låg (l<50 % eller h>200 % av stängning) släpptes igenom och blåste upp ATR | **Rättat**: o ≤ 0 → stängning, o kläms in i spannet; orimligt spann kastas |
+| Data | Aktiesplit kunde ge falskt "STOP NÅDD – Sälj nu" (stop/mål är absoluta priser, historiken justeras) | **Delvis rättat**: larmet går men med varning "möjlig split/felkurs – kontrollera" när stop ligger >30 % över (eller mål >30 % under) gårdagens kurs. Ingen automatisk split-hämtning |
+| Data | Köpsignal på dagsstapel hämtad före stängning; fel `prev_close`/dagsförändring efter stängning; dubbel köppush när Yahoo stämplar om sista stapeln (ASX/NZX); 5m-livestämplar sparades för alltid; delade cacher utan lås | **Rättat** (signalen väntar tills stapeln hämtats efter stängning; dedupe per handelsdag; lås och `pop`) |
 
 ## 4. Vad som kan gå fel (riskbild)
 
