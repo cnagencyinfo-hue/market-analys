@@ -552,7 +552,7 @@ class RealIn(BaseModel):
     proposal_id: str | None = Field(None, max_length=60)
     underlying_price: float | None = None
     note: str = Field("", max_length=500)
-    plan: dict | None = None            # från KÖP NU-kortet: {entry, stop, t1, t2, hold_days}
+    plan: dict | None = None            # från KÖPLÄGE-kortet: {entry, stop, t1, t2, hold_days}
     allow_duplicate: bool = False
     strategy: str | None = Field(None, max_length=80)
 

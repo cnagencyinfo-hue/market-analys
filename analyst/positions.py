@@ -299,7 +299,7 @@ def _register_real_tx(md, d, side, qty, price, fees, ts, up):
                 if not pv:
                     raise ValueError("okänt förslag (proposal_id)")
                 ver, strat = pv["current_version"], pv["strategy"]
-            elif d.get("plan"):                                   # plan från KÖP NU-kortet (strategisignal)
+            elif d.get("plan"):                                   # plan från KÖPLÄGE-kortet (strategisignal)
                 pp = d["plan"]
                 e0, st0, t10 = float(pp["entry"]), float(pp["stop"]), float(pp["t1"])
                 if not (st0 < e0 < t10):
