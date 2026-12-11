@@ -83,12 +83,12 @@ def check_positions(md) -> int:
             if split_suspect(u, chg, L.get("stop"), L.get("t1")):
                 agetxt += " OBS: stop/mål ligger långt från gårdagens kurs – möjlig aktiesplit eller felkurs. Kontrollera i din bank/Avanza innan du agerar"
             if u >= L["t1"]:
-                n += bool(db.event("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}.{agetxt} Sälj nu och ta ut vinsten.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
+                n += bool(db.event("target_hit", f"MÅL NÅTT: {nm}. Kursen {u:.2f} har nått målet {L['t1']:.2f}.{agetxt} Din plan säger: ta ut vinsten (sälj).", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tgt:{v['id']}"))
             elif u <= L["stop"]:
-                n += bool(db.event("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}{agetxt}. Sälj nu.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}:{_day()}"))
+                n += bool(db.event("stop_hit", f"STOP NÅDD: {nm}. Kursen {u:.2f} är under stop {L['stop']:.2f}{agetxt}. Din plan säger: sälj.", "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"stp:{v['id']}:{_day()}"))
             hold = ((v.get("plan") or {}).get("plan") or {}).get("horizon_bars")
             if hold and time.time() - v["opened_at"] > hold * 86400 * 7 / 5 + 86400:
-                n += bool(db.event("time_out", f"TID UT: {nm}. Målet nåddes inte inom {hold} dagar. Sälj oavsett resultat.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
+                n += bool(db.event("time_out", f"TID UT: {nm}. Målet nåddes inte inom {hold} dagar. Din plan säger: sälj oavsett resultat.", "high", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"tmo:{v['id']}"))
         if v["mode"] == "real" and v.get("price", {}).get("status") in ("SAKNAS", "GAMMAL"):
             db.event("price_missing", f"Verklig position #{v['id']} {v['instrument']['name']}: produktkurs {v['price']['status'].lower()} – ingen avkastning kan visas",
                      "medium", v["asset_id"], None, v["id"], dedupe=f"pm:{v['id']}:{_day()}")

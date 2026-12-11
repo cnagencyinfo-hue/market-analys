@@ -26,7 +26,7 @@ def ntfy_topic() -> str | None:
 def set_topic(topic: str | None) -> str | None:
     import re
     if topic and not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", topic):
-        raise ValueError("Topic ska vara 12–64 tecken (a–z, A–Z, 0–9, _ och -). Använd gärna den slumpade.")
+        raise ValueError("Topic ska vara 20–64 tecken (a–z, A–Z, 0–9, _ och -). Använd gärna den slumpade.")
     db.set_setting("ntfy_topic", topic or None)
     return topic or None
 

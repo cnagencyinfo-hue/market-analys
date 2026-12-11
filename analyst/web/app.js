@@ -30,7 +30,10 @@ async function api(path, opt = {}) {
   if (!r.ok) {
     let m = r.statusText;
     try { m = (await r.json()).detail || m; } catch (e) { }
-    if (Array.isArray(m)) m = 'Ogiltig inmatning: ' + m.map(x => (x.loc || []).slice(1).join('.') || x.msg).join(', ');
+    if (Array.isArray(m)) {
+      const FN = { qty: 'antal', price: 'pris', fees: 'courtage', stake: 'insats', capital: 'kapital', note: 'anteckning', name: 'namn' };
+      m = 'Ogiltig inmatning: ' + m.map(x => { const f = (x.loc || []).slice(1).join('.'); return FN[f] || f || x.msg; }).join(', ');
+    }
     if (r.status === 401) m = 'Du är inte inloggad. Öppna adressen med ?token=… igen.';
     throw new Error(typeof m === 'string' ? m : JSON.stringify(m));
   }
@@ -300,7 +303,7 @@ function applyMode() {
 }
 const isSimple = () => true;
 function showWelcome() { const w = $('#welcome'); if (w) w.style.display = 'none'; }
-function showHome(on) { document.querySelectorAll('#pages button').forEach(b => b.classList.toggle('on', on ? b.dataset.p === S.page : b.dataset.p === 'chart'));
+function showHome(on) { document.querySelectorAll('#pages button').forEach(b => { b.classList.toggle('on', on ? b.dataset.p === S.page : b.dataset.p === 'chart'); if (b.classList.contains('on') && b.scrollIntoView) b.scrollIntoView({ block: 'nearest', inline: 'center' }); });
   S.home = on; $('#center').classList.toggle('homeon', on); $('#home').style.display = on ? '' : 'none'; if (!on) window.dispatchEvent(new Event('resize')); }
 
 async function renderBuyBlock() {
@@ -317,7 +320,7 @@ async function renderBuyBlock() {
   const cards = await Promise.all(buys.map(async i => { try { const L = S.lev[i.id], p = await api(`/api/asset/${i.id}/playbook${L ? '?lev=' + L : ''}`);
     const z = p.sizing, stake = z.stake, gain = stake * p.t1_product_pct / 100, loss = stake * p.stop_product_pct / 100;
     const v = z.vol ? `<div class="small mut">Volatilitet ${z.vol.ratio > 1.25 ? 'hög, lägre hävstång' : z.vol.ratio < 0.75 ? 'låg' : 'normal'}</div>` : '';
-    return `<div class="buycard ${Q[i.id] && !Q[i.id].allowed ? 'held' : ''}"><div class="bc-top"><span class="bc-tag">${Q[i.id] && !Q[i.id].allowed ? 'VÄNTA' : 'KÖP NU'}</span><b>${esc(i.name)}</b><span class="mut small">${esc(p.strategy)}</span></div>
+    return `<div class="buycard ${Q[i.id] && !Q[i.id].allowed ? 'held' : ''}"><div class="bc-top"><span class="bc-tag">${Q[i.id] && !Q[i.id].allowed ? 'VÄNTA' : 'KÖPLÄGE'}</span><b>${esc(i.name)}</b><span class="mut small">${esc(p.strategy)}</span></div>
       <div class="bc-prod">Köp <b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b> för <b>${fmt(stake, 0)} kr</b></div>
       <div class="small mut">Förlust vid stop ca ${fmt(z.risk_kr, 0)} kr (${fmt(z.risk_pct, 1)} % av kapitalet)${p.lev > 1 ? `. Med hävstång kan det bli upp till ca ${fmt(z.risk_kr * 1.5, 0)} kr: dagligt ombalanserade certifikat slits av svängningar före stoppet, och kursen kan gappa förbi stoppet.` : ''}</div>
       <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
@@ -348,9 +351,9 @@ function trackBlock(p) {
 const timingLine = p => p.timing ? `Förväntad tid till mål ca ${fmt(p.timing.median, 0)} dagar när det händer. Målet nås i ca ${fmt(p.timing.hit_share * 100, 0)} % av affärerna, annars avslutas de av stop eller tid.` : '';
 function manualBuyModal(id) {
   const as = S.overview?.assets.find(x => x.id === id) || { name: id }, a = S.analysis, pl = a && a.ok && a.plan && ['MÖJLIG ENTRY', 'BEVAKA'].includes(a.status) ? a.plan : null;
-  modal('Registrera köp hos Avanza', [
+  modal('Registrera ett köp du gjort hos Avanza', [
     { name: 'iname', label: 'Produkt', value: as.name }, { name: 'lev', label: 'Hävstång (1 = vanlig aktie)', type: 'number', value: 1, step: 'any' },
-    { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any' }, { name: 'price', label: 'Pris per styck (SEK)', type: 'number', step: 'any' }, { name: 'fees', label: 'Courtage (SEK)', type: 'number', step: 'any', value: 0 }],
+    { name: 'qty', label: 'Antal köpta', type: 'number', step: 'any' }, { name: 'price', label: 'Pris per styck i SEK (produktens kurs hos Avanza, inte tillgångens kurs i diagrammet)', type: 'number', step: 'any' }, { name: 'fees', label: 'Courtage (SEK)', type: 'number', step: 'any', value: 0 }],
   async v => {
     if (!num(v.qty) || !num(v.price)) throw new Error('Fyll i antal och pris.');
     const xm = /\bX(\d+)\b/i.exec(v.iname), lev = xm ? Number(xm[1]) : (num(v.lev) || 1);
@@ -383,7 +386,7 @@ function boughtModal(i, p) {
     localStorage.setItem('cc.prod.' + i.id, v.iname);
     const xm = /\bX(\d+)\b/i.exec(v.iname), lv = xm ? Number(xm[1]) : p.lev;
     const body = { side: 'buy', asset_id: i.id, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: 'Avanza', instrument_name: v.iname, instrument_type: 'daily_leveraged', direction: 1, leverage: lv,
-      strategy: p.strategy, plan: { entry: p.entry, stop: p.stop, t1: p.t1, t2: p.t2, hold_days: p.hold_days }, note: 'Registrerad från KÖP NU' };
+      strategy: p.strategy, plan: { entry: p.entry, stop: p.stop, t1: p.t1, t2: p.t2, hold_days: p.hold_days }, note: 'Registrerad från köpläge' };
     const rr = await api('/api/real/trades', { method: 'POST', body }); if ((rr.rule_warnings || []).length) alert('OBS – affären bryter mot dina regler:\n' + rr.rule_warnings.join('\n'));
     S.rightTab = 'pos'; renderRight(); renderBuyBlock();
   }, 'Lägg i Mina affärer');
@@ -706,8 +709,8 @@ function statBlock(s) {
   const k = (l, v, c = '') => `<div>${l}<b class="${c}">${v}</b></div>`;
   return `<div class="card"><h3><span>${esc(s.label)}</span><span class="badge ${s.mode}">${s.mode.toUpperCase()}</span></h3>
   <div class="kv">${k('Investerat (öppet)', fmt(s.invested_open))}${k('Positionsvärde', fmt(s.position_value))}${k('Realiserat', fmt(s.realized), s.realized >= 0 ? 'up' : 'dn')}${k('Orealiserat', s.unrealized == null ? 'ej visat' : fmt(s.unrealized), (s.unrealized ?? 0) >= 0 ? 'up' : 'dn')}
-  ${k('Avkastning', s.return_pct_on_deployed == null ? '–' : pct(s.return_pct_on_deployed))}${k('Avslutade', s.n_closed)}${k('Vinstprocent', s.win_rate == null ? '–' : fmt(s.win_rate * 100, 0) + '%')}${k('Max drawdown', fmt(s.max_drawdown) + (s.max_drawdown_pct_of_capital != null ? ' (' + fmt(s.max_drawdown_pct_of_capital, 1) + '%)' : ''))}
-  ${k('Snitt vinst', fmt(s.avg_win))}${k('Snitt förlust', fmt(s.avg_loss))}${k('Profit factor', fmt(s.profit_factor))}${k('Totalt insatt', fmt(s.total_deployed))}</div>
+  ${k('Avkastning', s.return_pct_on_deployed == null ? '–' : pct(s.return_pct_on_deployed))}${k('Avslutade', s.n_closed)}${k('Vinstprocent', s.win_rate == null ? '–' : fmt(s.win_rate * 100, 0) + '%')}${k('Största nedgång', fmt(s.max_drawdown) + (s.max_drawdown_pct_of_capital != null ? ' (' + fmt(s.max_drawdown_pct_of_capital, 1) + '%)' : ''))}
+  ${k('Snitt vinst', fmt(s.avg_win))}${k('Snitt förlust', fmt(s.avg_loss))}${k('Vinstfaktor', fmt(s.profit_factor))}${k('Totalt insatt', fmt(s.total_deployed))}</div>
   ${s.mode === 'paper' ? `<div class="small mut">Virtuellt kapital ${fmt(s.capital)} · ledigt ${fmt(s.cash)}</div>` : ''}
   ${s.note ? `<div class="warnbox">${esc(s.note)} (position ${s.positions_without_price.join(', ')})</div>` : ''}
   ${['asset', 'strategy'].map(g => Object.keys(s['by_' + g]).length ? `<div class="sec-t">Per ${g === 'asset' ? 'tillgång' : 'strategi'}</div><table>${Object.entries(s['by_' + g]).map(([n, v]) => `<tr><td>${esc(n)}</td><td class="r">${v.n} st</td><td class="r ${v.pnl >= 0 ? 'up' : 'dn'}">${fmt(v.pnl)}</td></tr>`).join('')}</table>` : '').join('')}
@@ -755,7 +758,7 @@ async function renderReplay() {
     ${r.weekly ? `<div class="kpis">${kp('Snitt per vecka', kr(r.weekly.avg), r.weekly.avg >= 0 ? 'up' : 'dn', `${r.weekly.weeks} veckor` + (r.weekly.avg_ci ? ` · 95 %: ${kr(r.weekly.avg_ci[0])} till ${kr(r.weekly.avg_ci[1])}${r.weekly.avg_ci[0] <= 0 ? ' (kan vara noll)' : ''}` : ''))}${kp('Plusveckor', fmt(r.weekly.green * 10, 0) + ' av 10', '', `${fmt(r.weekly.red * 10, 0)} minus, ${fmt(r.weekly.flat * 10, 0)} utan avslut`)}${kp('Sämsta vecka', kr(r.weekly.worst), 'dn', r.weekly.worst4 == null ? '' : 'fyra i rad ' + kr(r.weekly.worst4))}${kp('Bästa vecka', kr(r.weekly.best), 'up')}${kp('Avslut per vecka', fmt(r.weekly.trades_per_week, 1))}${r.weekly.sharpe != null ? kp('Risk/avkastning (Sharpe)', fmt(r.weekly.sharpe, 2), '', 'bred aktieindex brukar ligga kring 0,4–0,7') : ''}</div>` : ''}
     ${r.weekly && r.weekly.mc ? `<div class="infobox"><b>Hur kan nästa period gå?</b> Slumpar fram nya perioder ur de verkliga veckorna (3 000 gånger, i block om 4 veckor):<table><tr><th>Period</th><th class="r">Plus</th><th class="r">Mitten</th><th class="r">1 av 20 sämre än</th><th class="r">Sämsta nedgång (1 av 20)</th></tr>${Object.entries(r.weekly.mc).filter(([h, m]) => m).map(([h, m]) => `<tr><td>${h} veckor</td><td class="r">${fmt((1 - m.p_loss) * 100, 0)} %</td><td class="r ${m.final.median >= 0 ? 'up' : 'dn'}">${(m.final.median >= 0 ? '+' : '−') + fmt(Math.abs(m.final.median) * 100, 1)} %</td><td class="r dn">${(m.final.p05 >= 0 ? '+' : '−') + fmt(Math.abs(m.final.p05) * 100, 1)} %</td><td class="r dn">−${fmt(Math.abs(m.mdd.p05) * 100, 1)} %</td></tr>`).join('')}</table><div class="small mut">Av kapitalet. Det är spridningen i historiska utfall, inte ett löfte: en sämre period än historiens sämsta är alltid möjlig.</div></div>` : ''}
     <div class="small mut">${k.signals} köpsignaler, ${k.taken} fick plats. ${r.skipped.platser} hoppades över för att alla ${r.max_positions} platser var upptagna, ${r.skipped.risk} för total risk${r.skipped.exponering ? ', ' + r.skipped.exponering + ' för hävstångsexponering' : ''}${r.skipped['samma tillgång'] ? ', ' + r.skipped['samma tillgång'] + ' för att tillgången redan var öppen' : ''}. Med dina regler och långa hållningstider blir det få affärer: platserna är flaskhalsen.</div>
-    ${r.hindsight_pnl != null ? `<div class="infobox"><b>Urval av tillgångar:</b> en tillgång får handlas först när dess egna tidigare affärer varit lönsamma (ingen framtidsinformation i det valet). Strategierna och utgångsreglerna per klass är däremot valda på hela historiken. Om man i efterhand bara hade valt tillgångar som blev bra hade resultatet blivit ${kr(r.hindsight_pnl)}${r.hindsight_pnl > k.pnl ? ' – det är för snällt och går inte att upprepa' : ' – här var efterhandsvalet inte bättre, så urvalet gör ingen stor skillnad'}.</div>` : ''}
+    ${r.hindsight_pnl != null && k.taken > 0 ? `<div class="infobox"><b>Urval av tillgångar:</b> en tillgång får handlas först när dess egna tidigare affärer varit lönsamma (ingen framtidsinformation i det valet). Strategierna och utgångsreglerna per klass är däremot valda på hela historiken. Om man i efterhand bara hade valt tillgångar som blev bra hade resultatet blivit ${kr(r.hindsight_pnl)}${r.hindsight_pnl > k.pnl ? ' – det är för snällt och går inte att upprepa' : ' – här var efterhandsvalet inte bättre, så urvalet gör ingen stor skillnad'}.</div>` : ''}
     ${r.order_mc ? `<div class="infobox"><b>Hur mycket är tur i turordningen?</b> När flera köplägen kommer samma dag och platserna inte räcker väljer systemet de mest volatila först. Slumpas den ordningen ${r.order_mc.runs} gånger blir resultatet mellan ${kr(r.order_mc.p05)} och ${kr(r.order_mc.p95)} (mitten ${kr(r.order_mc.median)}, plus i ${fmt(r.order_mc.share_positive * 10, 0)} av 10 körningar, största nedgång i mitten ${kr(r.order_mc.mdd_median)}). Breda spann betyder att resultatet beror mycket på vilka som råkade få plats.</div>` : ''}
     ${r.cost_sensitivity ? `<div class="infobox"><b>Om handeln blir dyrare</b> (courtage ${fmt(r.fees_total, 0)} kr ingår redan, enligt dina inställningar):<table>${r.cost_sensitivity.filter(c => c.pnl != null).map(c => `<tr><td>${esc(c.label)}</td><td class="r ${c.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(c.pnl)}</b></td></tr>`).join('')}</table>${r.cost_sensitivity.filter(c => c.per_trade != null).map(c => `<div class="small mut">${esc(c.label)}: ca ${fmt(c.per_trade, 0)} kr per affär. Små insatser med fast minimicourtage blir därför snabbt olönsamma.</div>`).join('')}</div>` : ''}
     ${equitySvg(r.curve)}
@@ -778,7 +781,7 @@ async function renderEvidence() {
       <div class="kpi"><div class="kl">Chans att det bara är slump</div><div class="kv2">${d.p == null ? '–' : d.p < 0.001 ? 'under 0,1 %' : fmt(d.p * 100, 1) + ' %'}</div><div class="ks">Låg siffra = bättre. Räknat på överskottet, inte på snittet.</div></div></div>
       <div class="infobox">${esc(d.text)}</div>` : ''}
     <table><tr><th>Grupp</th><th class="r">Affärer</th><th class="r">Snitt per affär</th><th class="r">Överskott mot slump</th><th class="r">Dom</th></tr>${rows}</table>
-    <div class="warnbox">Per tillgång: ${pa.groups} kombinationer testade, ${pa.p05} ser bra ut, men ${fmt(pa.expected_by_chance, 0)} väntas av ren tur och ${pa.holm} klarar korrigering för många tester. Slutsats: tilliten ligger i grupperna ovan (klass + strategi), inte i enskilda aktiers egna "bästa strategi".</div>
+    ${pa && pa.groups > 0 ? `<div class="warnbox">Per tillgång: ${pa.groups} kombinationer testade, ${pa.p05} ser bra ut, men ${fmt(pa.expected_by_chance, 0)} väntas av ren tur och ${pa.holm} klarar korrigering för många tester. Slutsats: tilliten ligger i grupperna ovan (klass + strategi), inte i enskilda aktiers egna "bästa strategi".</div>` : '<div class="warnbox">För få avslutade affärer för att säga något än – inga slutsatser dras.</div>'}
     <div class="small mut">${esc(r.note)} Starkt stöd på historik är inte en garanti: marknaden kan ändras och vi har sett resultatet innan vi valde strategi.</div></div>`;
 }
 async function renderEvents(el) {
@@ -842,7 +845,7 @@ async function renderIntraday(el) {
   }
   let hr = '';
   if (r.pilot && r.pilot.hourly) {
-    const rows = Object.values(r.pilot.hourly).flatMap(h => Object.entries(h.results).filter(([k]) => k.endsWith('|båda')).map(([k, v]) => { const [n, tg] = k.split('|'); return `<tr><td>${esc(h.symbol)} · ${esc(n)} (mål ${tg} R)</td><td class="r">${v.n}</td><td class="r ${v.mean_r >= 0 ? 'up' : 'dn'}">${v.mean_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.mean_r), 2)} R</td><td class="r ${v.excess_r >= 0 ? 'up' : 'dn'}">${v.excess_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.excess_r), 2)} R</td><td class="r">${v.t_excess == null ? '–' : fmt(v.t_excess, 1)}</td></tr>`; }));
+    const rows = Object.values(r.pilot.hourly).flatMap(h => Object.entries(h.results).filter(([k]) => k.endsWith('|båda')).map(([k, v]) => { const [n, tg] = k.split('|'); return `<tr><td>${esc(h.symbol)} · ${esc(n)} (mål ${tg} R)</td><td class="r">${v.n}</td><td class="r ${v.mean_r >= 0 ? 'up' : 'dn'}">${v.mean_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.mean_r), 2)} R</td><td class="r ${v.excess_r >= 0 ? 'up' : 'dn'}">${v.excess_r >= 0 ? '+' : '−'}${fmt(Math.abs(v.excess_r), 2)} R</td><td class="r">${v.t_excess == null ? '–' : fmt(v.t_excess, 1)}</td></tr>`; })).join('');
     const h0 = Object.values(r.pilot.hourly)[0];
     hr = `<div class="sec-t">Timstaplar – ${h0.days} handelsdagar (≈ 2 år)</div><div class="small mut">${esc(h0.note)}</div><table><tr><th>Marknad · strategi</th><th class="r">Affärer</th><th class="r">Snitt</th><th class="r">Mot slump</th><th class="r">t</th></tr>${rows}</table>`;
   }
@@ -991,7 +994,7 @@ applyChat();
 /* ------------------------------------------------------------ Lärlabb: alla hävstångsnivåer × alla hålltider */
 S.lab = { combo: localStorage.getItem('cc.lab.combo') || 'aktier|bb_studs', stop: localStorage.getItem('cc.lab.stop') ?? '', metric: localStorage.getItem('cc.lab.metric') || 'growth' };
 const LABN = { 'aktier|bb_studs': 'Aktier – Bollinger-studs', 'index|bb_studs': 'Index – Bollinger-studs', 'index|manadsskifte': 'Index – månadsskifte', 'råvaror|slump': 'Råvaror – slumpat köp', 'aktier|slump': 'Aktier – slumpat köp (jämförelse)', 'index|slump': 'Index – slumpat köp (jämförelse)' };
-const LABM = { growth: 'Tillväxt', kr_mean: 'Snitt kr', win: 'Vinstandel', wiped: 'Sprängda', p5: 'Sämsta 5 %' };
+const LABM = { growth: 'Tillväxt (geometriskt snitt)', kr_mean: 'Snitt kr', win: 'Vinstandel', wiped: 'Sprängda', p5: 'Sämsta 5 %' };
 
 S.mc = { key: localStorage.getItem('cc.mc.key') || 'aktier|bb_studs', lev: Number(localStorage.getItem('cc.mc.lev')) || 3, frac: Number(localStorage.getItem('cc.mc.frac')) || 0.2, n: Number(localStorage.getItem('cc.mc.n')) || 30 };
 async function renderMC() {
@@ -1017,7 +1020,7 @@ async function renderLab() {
   const C = t.cells, combos = Object.keys(LABN).filter(k => Object.keys(C).some(c => c.startsWith(k + '|')));
   if (!combos.includes(Z.combo)) Z.combo = combos[0];
   const cell = (L, H) => C[`${Z.combo}|${L}|${H}|${Z.stop}`];
-  const val = c => c ? ({ growth: c.growth * 100, kr_mean: c.kr_mean, win: c.win * 100, wiped: c.wiped * 100, p5: c.p5 * 100 })[Z.metric] : null;
+  const val = c => c ? ({ growth: (Math.exp(c.growth) - 1) * 100, kr_mean: c.kr_mean, win: c.win * 100, wiped: c.wiped * 100, p5: c.p5 * 100 })[Z.metric] : null;
   const fm = v => v == null ? '–' : Z.metric === 'kr_mean' ? (v >= 0 ? '+' : '−') + fmt(Math.abs(v), 0) : Z.metric === 'win' || Z.metric === 'wiped' ? fmt(v, 1) + ' %' : (v >= 0 ? '+' : '') + fmt(v, 2) + ' %';
   const colr = v => { if (v == null) return ''; if (Z.metric === 'wiped') return `background:rgba(255,92,108,${Math.min(.75, v / 12)})`;
     const ref = Z.metric === 'win' ? v - 50 : v, sc = Z.metric === 'kr_mean' ? 400 : Z.metric === 'p5' ? 40 : Z.metric === 'win' ? 10 : 1.2, a = Math.min(.7, Math.abs(ref) / sc * .7);
@@ -1028,7 +1031,7 @@ async function renderLab() {
   el.innerHTML = `<div class="pagewrap"><h2> Lärlabb</h2><div class="sub">Samma insats på varje köptillfälle. Alla hävstångsnivåer mot alla hålltider – för att se vad som faktiskt är lönsamt och vad som sprängs.</div>
     <div class="hist-ctl" style="margin:12px 0"><label>Marknad</label>${sel('combo', combos.map(k => [k, LABN[k]]))}<label>Mått</label>${sel('metric', Object.entries(LABM))}<label>Stop</label>${sel('stop', [['', 'Ingen (bara tid)'], ['2', 'Stop 2 ATR']])}</div>
     <div class="panel"><table class="labtbl"><tr><th>Hävstång \ Håll</th>${t.holds.map(H => `<th>${H} d</th>`).join('')}</tr>${t.levs.map(row).join('')}</table></div>
-    ${best ? `<div class="idea"><div><span>Bäst tillväxt här</span>x${best.L} med ${best.H} dagars håll: ${pct(best.c.growth * 100)} per affär · snitt ${best.c.kr_mean >= 0 ? '+' : '−'}${fmt(Math.abs(best.c.kr_mean), 0)} kr på 5 000 kr · vinstandel ${fmt(best.c.win * 100, 0)} %</div><div><span>Så läser du det</span><b>Tillväxt</b> är det som händer med ditt kapital när du upprepar samma insats: en enda förlust på −100 % väger tungt. Positivt snitt i kronor men negativ tillväxt = du går back i längden.</div></div>` : ''}
+    ${best ? `<div class="idea"><div><span>Bäst tillväxt här</span>x${best.L} med ${best.H} dagars håll: ${pct((Math.exp(best.c.growth) - 1) * 100)} per affär (geometriskt snitt) · snitt ${best.c.kr_mean >= 0 ? '+' : '−'}${fmt(Math.abs(best.c.kr_mean), 0)} kr på 5 000 kr · vinstandel ${fmt(best.c.win * 100, 0)} %</div><div><span>Så läser du det</span><b>Tillväxt</b> är det som händer med ditt kapital när du upprepar samma insats: en enda förlust på −100 % väger tungt. Positivt snitt i kronor men negativ tillväxt = du går back i längden.</div></div>` : ''}
     <div class="warnbox"> ${esc(t.note)}</div><div id="mcBox"></div></div>`;
   renderMC();
   el.querySelectorAll('[data-lk]').forEach(b => b.onclick = () => { Z[b.dataset.lk] = b.dataset.v; localStorage.setItem('cc.lab.' + b.dataset.lk, Z[b.dataset.lk]); renderLab(); });

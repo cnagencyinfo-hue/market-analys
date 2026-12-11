@@ -430,7 +430,7 @@ def test_target_and_stop_push_events_for_real_positions(tdb):
     md.price = 111.0
     monitor.check_positions(md)
     ev = db.one("SELECT * FROM events WHERE kind='target_hit'")
-    assert ev and ev["severity"] == "high" and "MÅL NÅTT" in ev["message"] and "Sälj nu" in ev["message"]
+    assert ev and ev["severity"] == "high" and "MÅL NÅTT" in ev["message"] and "Din plan säger" in ev["message"]
     md.price = 94.0
     monitor.check_positions(md)
     assert db.one("SELECT * FROM events WHERE kind='stop_hit'")["severity"] == "critical"

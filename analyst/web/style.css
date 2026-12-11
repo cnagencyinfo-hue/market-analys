@@ -403,3 +403,13 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
   .btn,.btn.small,button.small{min-height:40px}
 }
 .msg.wait{color:var(--mut);font-style:italic}
+
+/* mobil: flikraden kan scrollas i sidled (Notiser/Bevis hamnade utanför) och periodväljaren bryts i stället för att sticka ut */
+@media (max-width:640px){
+  .tabs{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs button{flex:0 0 auto;white-space:nowrap}
+  .seg{flex-wrap:wrap}
+  .seg button{flex:1 1 auto}
+}
+@media (max-width:640px){ #pages{-webkit-mask-image:linear-gradient(to right,#000 88%,transparent);mask-image:linear-gradient(to right,#000 88%,transparent);padding-right:18px} }
