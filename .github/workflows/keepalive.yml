@@ -1,0 +1,25 @@
+name: Hälsokoll
+# Pingar /healthz var ~10:e minut. Misslyckas den får du mejl från GitHub. Gratis alternativ/komplement: UptimeRobot.
+# Obs: GitHubs cron är "best effort" (kan dröja) och stängs av efter 60 dagar utan repo-aktivitet i publika repon.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: keepalive
+  cancel-in-progress: true
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping
+        env:
+          URL: ${{ secrets.ANALYST_URL }}
+        run: |
+          if [ -z "$URL" ]; then echo "::warning::ANALYST_URL saknas - hoppar över"; exit 0; fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 --retry 2 --retry-delay 20 "${URL%/}/healthz" || true)
+          echo "healthz: $code"
+          [ "$code" = "200" ]

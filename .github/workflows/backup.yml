@@ -1,0 +1,55 @@
+name: Nattlig säkerhetskopia
+# Hämtar /api/export, krypterar med AES-256 och sparar som artifact (30 dagar).
+# Krypteringen är obligatorisk: artifacts i publika repon kan laddas ner av alla inloggade GitHub-användare.
+# Secrets som behövs: ANALYST_URL, ANALYST_ACCESS_TOKEN, BACKUP_PASSPHRASE
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kontrollera secrets
+        id: chk
+        env:
+          A: ${{ secrets.ANALYST_URL }}
+          B: ${{ secrets.ANALYST_ACCESS_TOKEN }}
+          C: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$A" ] || [ -z "$B" ] || [ -z "$C" ]; then
+            echo "::warning::Secrets saknas (ANALYST_URL, ANALYST_ACCESS_TOKEN, BACKUP_PASSPHRASE) - ingen backup tas"
+            echo "ok=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Hämta export
+        if: steps.chk.outputs.ok == 'yes'
+        env:
+          ANALYST_URL: ${{ secrets.ANALYST_URL }}
+          ANALYST_ACCESS_TOKEN: ${{ secrets.ANALYST_ACCESS_TOKEN }}
+        run: python3 tools/backup_fetch.py backup.json
+      - name: Kryptera
+        if: steps.chk.outputs.ok == 'yes'
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          gpg --batch --yes --pinentry-mode loopback --symmetric --cipher-algo AES256 \
+              --passphrase-fd 3 -o backup.json.gpg backup.json 3<<<"$BACKUP_PASSPHRASE"
+          shred -u backup.json
+          ls -l backup.json.gpg
+      - name: Spara
+        if: steps.chk.outputs.ok == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: command-center-backup-${{ github.run_id }}
+          path: backup.json.gpg
+          retention-days: 30
+          if-no-files-found: error
