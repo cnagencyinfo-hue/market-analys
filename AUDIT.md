@@ -63,6 +63,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | UI/logik | Beredskapslistan och kom-igång-listan krävde pappersaffärer som inte går att skapa i appen (kunde aldrig bli gröna) | **Rättat**: ersatta av Framåttest-affärer och beviskortet; "registrera första affär" |
 | Stoppalarm | En felaktig kurs (±20 % på en dag) kunde få dig att sälja i panik | **Rättat**: larmet går ändå men med uppmaning att kontrollera kursen |
 | Säkerhet (omgång 2, pentest) | Främling kunde låsa ägarens inloggning (40 felaktiga token → 429 även för rätt token); `since=abc` gav 500; råa Python-fel i svar; XFF styrbar lokalt; logout-kaka med andra attribut | **Rättat**: rätt token släpps alltid in, ogiltig indata ger 400, XFF används bara i publikt läge. Inga kritiska/höga fynd; default-deny, CSRF, CSP, SQL-parametrar, SSRF-citering och ReDoS höll. Kvar (info): `csv`-källa i config kan läsa filer/URL (ej nåbar via API), Actions pinnade till major-tagg, beroenden utan hash |
+| Research | Regimfilter (200-dagarssnitt, volatilitet) såg ut att ge +0,2…+0,5 %/affär | **Avfärdat**: artefakt av omatchad kontroll; med regimmatchad kontroll 0 av 834 test klarar Holm (RESEARCH §18h) |
 
 ## 4. Vad som kan gå fel (riskbild)
 
@@ -81,14 +82,13 @@ Bootstrap-intervall (block), permutationstest, **klusterrobust p-värde** (per m
 
 ## 6. Kvar att göra (ärlig lista)
 
-- Lägg courtage även i lab/leverlab/history/montecarlo (bara uppspelningen har det).
+- Lägg courtage även i lab/leverlab/montecarlo (uppspelningen och historiken har det).
 - Punkt-i-tid-universum för aktier (historiska indexmedlemmar) eller redovisa alla aktietal som överskott mot kontroll.
 - Faktisk knock-out/Mini Future-modell med barriär och finansieringsnivå.
 - Intradagsdata är för kort (48 dagar) för att säga något om dagshandel.
 - Förlustgränserna per dag/vecka betyder 0 = av (inte "inga förluster"); radering av en förlustaffär släpper en dagsspärr. Överväg att kräva bekräftelse.
 - Förlust vid stop för dagligt ombalanserade certifikat är större än modellen (path-beroende slitage); nu bara varning, ingen exakt modell.
 - Pinna GitHub Actions till commit-SHA (kunde inte slås upp härifrån). Lås exakta beroenden med lockfile.
-- Städa bort död UI-kod (renderJournal, renderProposals m.fl.).
 - Mark-to-market-nedgång (nu mäts nedgång vid avslut).
 
 ## 7. Det här måste du göra själv
