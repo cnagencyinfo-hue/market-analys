@@ -316,6 +316,7 @@ async function renderBuyBlock() {
   let buys = allBuys.filter(i => !owned.has(i.id));
   if (seq !== S.buySeq) return;
   if (!buys.length) { box.innerHTML = ''; return; }
+  const ven = await api('/api/venue').catch(() => null);
   const qd = await api('/api/buy/queue?ids=' + buys.map(x => x.id).join(',')).catch(() => []), Q = Object.fromEntries(qd.map(q => [q.asset_id, q])), order = qd.map(q => q.asset_id);
   buys.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   { let held = 0; buys = buys.filter(i => !(Q[i.id] && !Q[i.id].allowed) || ++held <= 2); }
@@ -326,6 +327,7 @@ async function renderBuyBlock() {
       <div class="bc-prod">Din plan (övning): <b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b>, insats <b>${fmt(stake, 0)} kr</b></div>
       <div class="small mut">Förlust vid stop ca ${fmt(z.risk_kr, 0)} kr (${fmt(z.risk_pct, 1)} % av kapitalet)${p.lev > 1 ? `. Med hävstång kan det bli upp till ca ${fmt(z.risk_kr * 1.5, 0)} kr: dagligt ombalanserade certifikat slits av svängningar före stoppet, och kursen kan gappa förbi stoppet.` : ''}</div>
       <div class="bc-nums"><div><span>Mål enligt plan</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
+      ${ven && !ven.open ? `<div class="blk">Certifikaten går inte att handla nu: ${esc(ven.reason)} Order kan inte läggas förrän det öppnar, och kursen kan gappa.</div>` : ''}
       <div class="small mut">${esc(timingLine(p))}</div>
       ${trackBlock(p)}
       ${v}

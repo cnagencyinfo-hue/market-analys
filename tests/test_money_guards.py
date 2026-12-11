@@ -775,3 +775,25 @@ def test_stop_ladder_is_capped_and_addon_without_plan_has_no_loss_warning(tdb):
     v1 = positions.register_real(md, {"side": "buy", "asset_id": "silver", "qty": 100, "price": 100, "instrument_name": "NP", "ts": now - 900})
     v2 = positions.register_real(md, {"side": "buy", "asset_id": "silver", "qty": 100, "price": 100, "instrument_name": "NP", "ts": now - 300})
     assert not any("förlust vid stop" in w.lower() for w in v2["rule_warnings"])
+
+
+def test_venue_hours_and_holidays():
+    import datetime as dt
+    from analyst import hours
+    Z = hours.TZ
+    assert hours.status(dt.datetime(2026, 12, 11, 12, 0, tzinfo=Z))["open"]
+    assert not hours.status(dt.datetime(2026, 12, 11, 22, 0, tzinfo=Z))["open"]       # efter 21:55
+    assert not hours.status(dt.datetime(2026, 12, 11, 8, 0, tzinfo=Z))["open"]        # före 08:15
+    assert not hours.status(dt.datetime(2026, 12, 12, 12, 0, tzinfo=Z))["open"]       # lördag
+    k = hours.status(dt.datetime(2026, 5, 14, 12, 0, tzinfo=Z))                       # Kristi himmelsfärd: USA öppet, certifikaten stängda
+    assert not k["open"] and "kristi" in k["reason"].lower() and k["next_open"].startswith("2026-05-15")
+    assert dt.date(2026, 6, 19) in hours.holidays(2026)                                # midsommarafton
+    assert hours._easter(2026) == dt.date(2026, 4, 5) and hours._easter(2027) == dt.date(2027, 3, 28)
+
+
+def test_buy_message_warns_when_venue_closed(monkeypatch):
+    from analyst import hours, proposals
+    monkeypatch.setattr(hours, "status", lambda *a, **k: {"open": False, "reason": "Stängt (helg) – certifikaten går inte att handla."})
+    assert "går inte att handla just nu" in proposals._venue_note()
+    monkeypatch.setattr(hours, "status", lambda *a, **k: {"open": True, "reason": "Öppet"})
+    assert proposals._venue_note() == ""

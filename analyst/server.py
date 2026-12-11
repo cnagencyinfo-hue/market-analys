@@ -676,6 +676,13 @@ def export_backup():
     return J(out, headers={"Content-Disposition": f'attachment; filename="command-center-backup-{time.strftime("%Y%m%d-%H%M", time.gmtime())}.json"'})
 
 
+@app.get("/api/venue")
+def venue():
+    """Är certifikatens handelsplats öppen just nu? (svensk tid + svenska helgdagar; ingen orderfunktion)"""
+    from . import hours
+    return hours.status()
+
+
 @app.get("/api/health")
 def health():
     return {"providers": HEALTH.snapshot(), "workers": STATE["workers"], "stale_jobs": stale_jobs(), "uptime_s": int(time.time() - STATE["started"]),
