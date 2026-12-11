@@ -86,12 +86,18 @@ PK = {"validated": True, "strategy": "brytning20", "stop_atr": 1.5, "target_atr"
       "is": {"n": 50, "mean": 0.01, "win": 0.5, "t": 2.5}, "oos": {"n": 20, "mean": 0.004, "win": 0.5, "excess": 0.002}}
 
 
-def test_live_signal_plan_and_push_with_product_name(tdb):
+def test_live_signal_plan_and_push_with_product_name(tdb, monkeypatch):
+    from analyst import hours
+    monkeypatch.setattr(hours, "tradable", lambda *a, **k: {"ok": True, "reasons": [], "underlying_open": True})
     _seed("gx", series(500, 2, jump=True))
     strategies._CACHE["v"] = {"per_asset": {"gx": PK}, "selection_test": {"n": 217, "picked_oos_excess_mean": 0.0001}}
     sf = strategies.signal_for("gx")
     assert sf["fires"] and sf["stop"] < sf["entry"] < sf["target"] and sf["hold"] == 10
     assert sf["stop"] == pytest.approx(sf["entry"] - 1.5 * sf["atr"]) and sf["target"] == pytest.approx(sf["entry"] + 2.0 * sf["atr"])
+    ok = hours.tradable
+    monkeypatch.setattr(hours, "tradable", lambda *a, **k: {"ok": False, "reasons": ["Stängt"], "underlying_open": False})
+    assert monitor.check_strategy_signals(None) == 0 and not db.one("SELECT 1 x FROM events WHERE kind='buy_signal'")     # stängd marknad: ingen push, nyckeln förbrukas inte
+    monkeypatch.setattr(hours, "tradable", ok)
     n = monitor.check_strategy_signals(None)
     ev = db.one("SELECT * FROM events WHERE kind='buy_signal'")
     assert n == 1 and ev["severity"] == "high" and ev["message"].startswith("KÖPLÄGE enligt din plan: Testguld") and "Testguld" in ev["message"] and "Insats ca" in ev["message"]

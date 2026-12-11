@@ -212,7 +212,7 @@ def check_strategy_signals(md) -> int:
     """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, insats, stop och mål (dedupe per stapel).
     Bara de lägen som klarar dina riskregler skickas, i prioritetsordning (mest volatila först: ger bäst riskjusterat utfall i alla delar av historiken) och med ackumulerad risk –
     annars kunde 10 korrelerade aktier ge 10 köpnotiser samma dag."""
-    from . import config, db, events_cal, forward, playbook, risk, strategies
+    from . import config, db, events_cal, forward, hours, playbook, risk, strategies
     n = 0
     t = strategies.table()
     if not t:
@@ -230,6 +230,8 @@ def check_strategy_signals(md) -> int:
             continue
         if db.one("SELECT 1 x FROM positions WHERE mode='real' AND asset_id=? AND state IN ('open','PENDING')", (aid,)):
             continue                                                                              # du har redan en öppen position i tillgången: ingen ny köppush
+        if not hours.tradable(md, aid)["ok"]:
+            continue                                                                              # marknaden/certifikatet stängt eller kursen gammal: ingen push nu (nyckeln förbrukas inte, så den kommer när det öppnar)
         lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
         grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
         z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cap_, rpct_)

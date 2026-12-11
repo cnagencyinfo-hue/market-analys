@@ -797,3 +797,32 @@ def test_buy_message_warns_when_venue_closed(monkeypatch):
     assert "går inte att handla just nu" in proposals._venue_note()
     monkeypatch.setattr(hours, "status", lambda *a, **k: {"open": True, "reason": "Öppet"})
     assert proposals._venue_note() == ""
+
+
+class _FakeMD:
+    def __init__(self, market_open=True, age=60, price=100.0, boom=False):
+        self.a = (market_open, age, price, boom)
+
+    def quote(self, aid, force=False, cache_only=False):
+        if self.a[3]:
+            raise RuntimeError("x")
+        return {"price": self.a[2], "freshness": {"market_open": self.a[0], "age_s": self.a[1]}}
+
+
+def test_tradable_requires_open_venue_open_underlying_and_fresh_quote(tdb):
+    import datetime as dt
+    from analyst import hours
+    Z = hours.TZ
+    mid = dt.datetime(2026, 12, 11, 17, 0, tzinfo=Z)       # fredag eftermiddag
+    assert hours.tradable(_FakeMD(), "x", now=mid)["ok"]
+    assert not hours.tradable(_FakeMD(market_open=False), "x", now=mid)["ok"]            # underliggande stängd
+    assert not hours.tradable(_FakeMD(age=3600), "x", now=mid)["ok"]                      # gammal kurs
+    assert not hours.tradable(_FakeMD(price=None), "x", now=mid)["ok"]                    # ingen pålitlig kurs
+    assert not hours.tradable(_FakeMD(market_open=None), "x", now=mid)["ok"]              # okänt = inte ok
+    assert not hours.tradable(_FakeMD(boom=True), "x", now=mid)["ok"]                     # fel vid kontroll = inte ok
+    assert not hours.tradable(_FakeMD(), "x", now=dt.datetime(2026, 12, 11, 22, 30, tzinfo=Z))["ok"]   # certifikaten stängda
+    assert not hours.tradable(_FakeMD(), "x", now=dt.datetime(2026, 5, 14, 17, 0, tzinfo=Z))["ok"]      # Kristi himmelsfärd
+    db.x("INSERT INTO assets(id,name,grp,sort) VALUES('ft','FTSE 100','Index',1)")
+    r = hours.tradable(_FakeMD(), "ft", now=dt.datetime(2026, 12, 11, 18, 0, tzinfo=Z))
+    assert not r["ok"] and "17:25" in r["reasons"][0]
+    assert hours.tradable(_FakeMD(), "ft", now=dt.datetime(2026, 12, 11, 16, 0, tzinfo=Z))["ok"]

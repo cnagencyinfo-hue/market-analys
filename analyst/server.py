@@ -787,7 +787,8 @@ def asset_playbook(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: 
 @app.get("/api/buy/queue")
 def buy_queue(ids: str):
     """Vilka av köplägena får du köpa nu enligt dina riskregler (ackumulerat, mest volatila först)? Samma urval som köpnotiserna."""
-    cands = []
+    from . import hours
+    cands, closed = [], []
     for aid in [x for x in ids.split(",") if x][:12]:
         try:
             p = asset_playbook(aid, lev=None, stake=5000.0, goal=None)
@@ -795,9 +796,13 @@ def buy_queue(ids: str):
             continue
         sf = strategies.signal_for(aid) or {}
         prio = sf["atr"] / sf["entry"] * 100 if sf.get("fires") else 0.0
+        tr = hours.tradable(md, aid, live=False)
+        if not tr["ok"]:                                                                             # stängd marknad tar inte plats i kön och räknas inte in i risken
+            closed.append({"asset_id": aid, "allowed": False, "blocks": tr["reasons"]})
+            continue
         cands.append({"asset_id": aid, "stake": p["sizing"]["stake"], "lev": p["lev"], "loss_pct": p["stop_product_pct"], "risk_kr": p["sizing"]["risk_kr"], "prio": prio})
     cands.sort(key=lambda c: -c["prio"])
-    return [{"asset_id": c["asset_id"], "allowed": c["allowed"], "blocks": c["blocks"]} for c in risk.pick_buys(cands)]
+    return [{"asset_id": c["asset_id"], "allowed": c["allowed"], "blocks": c["blocks"]} for c in risk.pick_buys(cands)] + closed
 
 
 @app.get("/api/profile")
