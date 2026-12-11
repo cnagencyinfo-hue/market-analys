@@ -371,6 +371,7 @@ def test_real_crash_over_60_percent_still_alarms(tdb):
 def test_fallback_alarm_is_not_repeated_every_cycle(tdb, monkeypatch):
     import sqlite3
     monitor._DIRECT_SENT.clear()
+    monitor._DIRECT_TRY.clear()
     sent = []
     monkeypatch.setattr(notify, "send", lambda *a, **k: sent.append(a) or [{"channel": "ntfy", "ok": True}])
     real = db.event
@@ -430,12 +431,16 @@ def test_implausible_price_below_stop_still_raises_critical(tdb):
 def test_fallback_send_failure_is_retried_next_cycle(tdb, monkeypatch):
     import sqlite3
     monitor._DIRECT_SENT.clear()
+    monitor._DIRECT_TRY.clear()
     calls = []
     monkeypatch.setattr(notify, "send", lambda *a, **k: calls.append(1) or [{"channel": "ntfy", "ok": False}])
     monkeypatch.setattr(db, "event", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("full")))
-    for _ in range(3):
-        monitor._alarm("stop_hit", "STOP NÅDD: X", "critical", dedupe="k")
-    assert len(calls) == 3                                                                    # misslyckat utskick spärrar inte nästa försök
+    monitor._alarm("stop_hit", "STOP NÅDD: X", "critical", dedupe="k")
+    monitor._alarm("stop_hit", "STOP NÅDD: X", "critical", dedupe="k")                        # direkt efter: väntar en minut (hängande ntfy ska inte låsa bevakningen)
+    assert len(calls) == 1
+    monitor._DIRECT_TRY.clear()                                                               # en minut senare: nytt försök, eftersom det första misslyckades
+    monitor._alarm("stop_hit", "STOP NÅDD: X", "critical", dedupe="k")
+    assert len(calls) == 2
 
 
 def test_network_failures_flag_provider_even_with_short_pauses():
@@ -448,3 +453,43 @@ def test_network_failures_flag_provider_even_with_short_pauses():
     marketdata.SYM_FAIL.clear()
     marketdata.NET_FAIL.clear()
     marketdata.HEALTH.ok("yahoo")
+
+
+def test_stop_question_alarm_needs_open_market_fresh_price_and_no_scale_error(tdb):
+    import json
+    md = marketdata.MarketData()
+    now = int(time.time())
+
+    def setup(price, closed=False, age=0):
+        db.x("DELETE FROM events"); db.x("DELETE FROM bars"); db.x("DELETE FROM feed_meta")
+        rs, re_ = (now - 7 * 3600, now - 3600) if closed else (now - 3600 * 5, now + 3600 * 3)
+        with db.tx() as c:
+            c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','1d',?,100,101,99,100,0,'t',?)", (rs - 86400, now))
+            c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','1d',?,?,'t')", (json.dumps({"reg_start": rs, "reg_end": re_}), now))
+            c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','5m',?,?,'t')", (json.dumps({"price": price, "price_ts": now - age, "reg_start": rs, "reg_end": re_}), now))
+            c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','5m',?,40,41,1,?,0,'t',?)", ((now - age) // 300 * 300, price, now))
+    positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "B", "instrument_type": "daily_leveraged", "leverage": 3,
+                                       "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": now - 600})
+    setup(5.0, closed=True)
+    monitor.check_positions(md)
+    assert not db.q("SELECT 1 FROM events WHERE kind='stop_hit'")                           # marknaden stängd: inget STOP?
+    setup(5.0, age=3 * 3600)
+    monitor.check_positions(md)
+    assert not db.q("SELECT 1 FROM events WHERE kind='stop_hit'")                           # kursen 3 timmar gammal: inget STOP?
+    setup(1.0)
+    monitor.check_positions(md)
+    assert not db.q("SELECT 1 FROM events WHERE kind='stop_hit'")                           # ×0,01 = skalfel (pence/pund): ingen STOP?
+    setup(5.0)
+    monitor.check_positions(md)
+    monitor.check_positions(md)
+    assert len(db.q("SELECT 1 FROM events WHERE kind='stop_hit'")) == 1                     # färsk, orimlig, under stop: en gång per dag
+
+
+def test_recovered_symbols_do_not_count_as_net_failures():
+    marketdata.SYM_FAIL.clear(); marketdata.NET_FAIL.clear(); marketdata.HEALTH.ok("yahoo")
+    for i in range(9):
+        marketdata._sym_fail(f"R{i}", "5m", net=True)
+    marketdata.NET_FAIL.pop("R0", None); marketdata.SYM_FAIL.pop(("R0", "5m"), None)       # en återhämtar sig (lyckad hämtning rensar båda)
+    marketdata._sym_fail("R9", "5m", net=True)
+    assert marketdata.HEALTH.get("yahoo")["fails"] == 0                                    # 9 samtidiga: under tröskeln
+    marketdata.SYM_FAIL.clear(); marketdata.NET_FAIL.clear()

@@ -49,6 +49,7 @@ def split_suspect(price, chg_pct, stop=None, target=None) -> bool:
     return bool((stop and stop > prev * 1.3) or (target and target < prev * 0.7))
 
 
+_DIRECT_TRY: dict = {}                                                  # senaste försök (lyckat eller ej) per larm: högst ett försök per minut så att ett hängande ntfy inte låser bevakningen
 _DIRECT_SENT: dict = {}                                                 # reservutskick: samma larm högst en gång per timme (annars upprepas det varje bevakningsvarv)
 
 
@@ -58,7 +59,10 @@ def _alarm(kind: str, msg: str, sev: str, asset_id=None, proposal_id=None, posit
         return db.event(kind, msg, sev, asset_id, proposal_id, position_id, dedupe=dedupe)
     except Exception:  # noqa: BLE001
         key = dedupe or f"{kind}:{msg[:60]}"
-        if kind in ("stop_hit", "target_hit", "time_out", "stop_blind") and time.time() - _DIRECT_SENT.get(key, 0) > 3600:
+        if kind in ("stop_hit", "target_hit", "time_out", "stop_blind") and time.time() - _DIRECT_SENT.get(key, 0) > 3600 and time.time() - _DIRECT_TRY.get(key, 0) > 60:
+            _DIRECT_TRY[key] = time.time()
+            if len(_DIRECT_TRY) > 500:
+                _DIRECT_TRY.clear()
             try:
                 res = notify.send({"stop_hit": "STOP NÅDD", "target_hit": "MÅL NÅTT", "time_out": "TID UT"}.get(kind, kind), msg + " (larmet kunde inte sparas – databasen är inte skrivbar)", sev)
                 if any(r.get("ok") for r in (res or [])):                    # spärren gäller bara lyckade utskick: misslyckas det försöker nästa varv igen
@@ -101,9 +105,12 @@ def check_positions(md) -> int:
                      dedupe=f"blind:{v['id']}:{_day()}")
         und = v.get("underlying") or {}
         stop_p = ((v.get("plan") or {}).get("plan") or {}).get("stop")
-        if v["mode"] == "real" and not und.get("price") and und.get("raw_price") and stop_p and und["raw_price"] <= stop_p:      # kursen ser orimlig ut men ligger under stop: kan vara en verklig krasch – larma ändå (kritiskt), med uppmaning att kontrollera
-            _alarm("stop_hit", f"STOP? {v['instrument']['name']}: kursen {und['raw_price']:.2f} är under stop {stop_p:.2f}, men den ser orimlig ut (datafel eller extrem rörelse). Kontrollera kursen i din bank/Avanza nu.",
-                   "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"imp:{v['id']}:{datetime.now(timezone.utc):%Y%m%d%H}")
+        raw, ref_ = und.get("raw_price"), und.get("ref_price")
+        scale_err = bool(raw and ref_ and any(abs(raw / ref_ / k - 1) < 0.15 for k in (0.01, 0.001, 100, 1000)))       # pence/pund-skalfel: inte en verklig rörelse
+        age_ok = fr.get("market_open") is not False and (fr.get("age_s") or 0) <= 1800
+        if v["mode"] == "real" and not und.get("price") and raw and stop_p and raw <= stop_p and age_ok and not scale_err:      # orimlig men färsk kurs under stop under öppen marknad: kan vara en verklig krasch – larma (kritiskt) en gång per dag med uppmaning att kontrollera
+            _alarm("stop_hit", f"STOP? {v['instrument']['name']}: kursen {raw:.2f} är under stop {stop_p:.2f}, men den ser orimlig ut (datafel eller extrem rörelse). Kontrollera kursen i din bank/Avanza nu.",
+                   "critical", v["asset_id"], v["proposal_id"], v["id"], dedupe=f"imp:{v['id']}:{_day()}")
         if v["mode"] == "real" and not v.get("plan"):
             _alarm("no_plan", f"Position #{v['id']} {v['asset']} har ingen plan med stop: appen kan inte larma vid stop/mål. Sätt ett eget stop hos Avanza.", "high", v["asset_id"], None, v["id"], dedupe=f"noplan:{v['id']}")
         if v["mode"] == "real" and trusted and v.get("levels") and v.get("underlying", {}).get("price"):

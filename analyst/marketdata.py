@@ -151,6 +151,7 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
             "reg_start": reg.get("start"), "reg_end": reg.get("end"), "delay_s": m.get("exchangeDataDelayedBy")}
     HEALTH.ok("yahoo")
     SYM_FAIL.pop((symbol, tf), None)
+    NET_FAIL.pop(symbol, None)                                            # återhämtad symbol räknas inte längre som nätfel
     return df, meta
 
 
@@ -397,7 +398,7 @@ class MarketData:
             price, ts = rows[-1]["c"], rows[-1]["ts"]                  # tidsstämpeln följer med kursen: en gammal stapelkurs blir inte "färsk"
         else:                                                          # ingen trovärdig kurs: hellre INGEN kurs (bevakningen varnar "kan inte följa stop") än gårdagens kurs märkt LIVE
             raw = mp if (isinstance(mp, (int, float)) and math.isfinite(mp) and mp > 0) else (rows[-1]["c"] if rows[-1]["c"] > 0 else None)
-            return {"asset_id": asset_id, "price": None, "raw_price": raw, "freshness": {**use["freshness"], "state": "NO_DATA", "label": "OTROVÄRDIG KURS"}}
+            return {"asset_id": asset_id, "price": None, "raw_price": raw, "ref_price": ref, "freshness": {**use["freshness"], "state": "NO_DATA", "label": "OTROVÄRDIG KURS"}}
         prev = None
         if drows:
             rs = meta.get("reg_start") or d["meta"].get("reg_start")

@@ -517,7 +517,7 @@ def position_view(md, pid: int, with_analysis: bool = True) -> dict:
     except Exception as e:  # noqa: BLE001
         out["warnings"].append(f"Ingen underliggande kurs: {e}")
     p_u = q["price"] if q else None
-    out["underlying"] = {"price": p_u, "entry": pos["underlying_entry"], "freshness": q["freshness"] if q else None, "change_pct": q.get("change_pct") if q else None, "raw_price": q.get("raw_price") if q else None,
+    out["underlying"] = {"price": p_u, "entry": pos["underlying_entry"], "freshness": q["freshness"] if q else None, "change_pct": q.get("change_pct") if q else None, "raw_price": q.get("raw_price") if q else None, "ref_price": q.get("ref_price") if q else None,
                          "move_pct": ((p_u / pos["underlying_entry"] - 1) * 100) if (p_u and pos["underlying_entry"]) else None}
     value_per_unit, price_info = None, {"status": "SAKNAS"}
     if pos["state"] == "closed":
