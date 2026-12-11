@@ -638,3 +638,11 @@ def test_non_dict_values_give_400_not_500(tdb):
     h = {"X-Requested-With": "cc"}
     assert c.post("/api/profile", json={"profile": ["x"]}, headers=h).status_code in (400, 401)
     assert c.get("/api/events?limit=-1", headers=h).status_code in (422, 401)
+
+
+def test_weekly_stats_has_deflated_sharpe_that_shrinks_with_trials():
+    from analyst import forward
+    now = 1_700_000_000
+    closed = [{"exit_ts": now - (80 - i) * 7 * 86400 + 3600, "pnl": 50.0 + (i % 5) * 40 - 60 * (i % 3 == 0)} for i in range(80)]
+    w = forward.weekly_stats(closed, closed[0]["exit_ts"] - 86400, now=now)
+    assert w["dsr"]["prob_after_22_trials"] <= w["dsr"]["prob_single"] <= 1.0

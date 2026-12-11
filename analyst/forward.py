@@ -390,6 +390,9 @@ def weekly_stats(closed: list[dict], first_ts, now: float | None = None, capital
         ci = _st.bootstrap_ci(pnl, block=4, n_boot=2000)
         if ci:
             out["avg_ci"] = [float(ci[0]), float(ci[1])]
+        d1, d22 = _st.deflated_sharpe(pnl, 1), _st.deflated_sharpe(pnl, 22)     # sannolikhet att sann veckovinst > 0: utan och med avdrag för att 22 strategier prövats (Bailey–López de Prado)
+        if d1 and d22:
+            out["dsr"] = {"prob_single": d1["prob"], "prob_after_22_trials": d22["prob"], "skew": d22["skew"], "kurt": d22["kurt"]}
     if capital and len(pnl) >= 40:                       # Monte Carlo: slumpa fram nya kvartal/halvår ur de faktiska veckorna (block om 4 veckor)
         from . import stats
         out["mc"] = {str(h): stats.drawdown_mc(pnl / capital, h, 1.0, n_paths=3000, ruin=0.2, block=4) for h in (4, 13, 26)}

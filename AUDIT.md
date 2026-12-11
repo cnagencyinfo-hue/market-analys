@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 263 automatiska tester.
+- 264 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -86,6 +86,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Prestanda/resurser (mätt på 512 MB / 0,5 CPU) | Uppspelningen (8–60 CPU-s) räknades om av flera trådar samtidigt vid varje timskifte (6 kopior låg kvar efter 5 min); snabbkursen läste 2 500 femminutersrader per tillgång (2,5 CPU-s per bevakningsvarv efter några veckor); bevakningsloopen kunde räkna en uppspelning själv; 5-minutersdata växte obegränsat (~50 MB/månad); `/api/history` gav 500 när det fanns affärer (numpy-heltal); globalt Yahoo-uppehåll lämnade innehavda tillgångar på gammal kurs; start körde dedupe två gånger; ntfy-timeout 15 s | **Rättat**: single-flight + visa gammal version medan en tråd räknar om, bevakningen räknar aldrig själv; snabbkurs läser 5 rader; 5-/15-min äldre än 120 dagar rensas (dagsdata aldrig); `int()` i historiken; innehavda tillgångar får ett försök var 45 s trots uppehåll; dedupe en gång; ntfy-timeout 6 s; 6 index; `MALLOC_ARENA_MAX=2`. Uppmätt: bevakningsloopen aldrig minuter sen (stop upptäckt på 6–48 s) |
 | Regression (omgång 6) | Min egen spärr-sparning kunde krascha riskläsningen vid skrivfel, skärptes inte när förlusten växte och skrev för historiskt `now`; dubbeltryckgrinden hade ingen bekräftelse i appen; BEAR-kontrollen kringgicks när appen skickade namn + riktning 1; 5-minuters-försöket för innehavd tillgång åts upp av dagsdata-försöket | **Rättat**: skrivfel ⇒ spärr räknas ändå på levande siffror, posten skärps, sparas bara i verklig tid; appen frågar "registrera ändå?"; produktens riktning gäller (BEAR om något säger BEAR); försök per tidsram; pushtitel KÖPLÄGE |
 | Slutgranskning (omgång 7, regression + säkerhet) | Spärren sparades först vid nästa läsning (en förlustaffär kunde raderas före dess); felaktig cookie räknades men spärrades aldrig; fel typ i JSON (t.ex. lista i stället för text) gav 500; `limit=-1` på händelser = obegränsat; stora kroppar lästes före storlekskontroll; `mode` på riskgrinden ovaliderad | **Rättat**: spärren sparas vid registrering/radering; cookie-spärr (30/10 min); `_wrap` fångar TypeError (400); `limit` 1–300; Content-Length kontrolleras först; `mode` begränsad till paper/real. Auth täcker alla rutter (varje rutt anropad utan inloggning = 401), ingen SQL-injektion, ingen sökvägsgenomgång, XSS-sänkor escapade |
+| Deflated Sharpe (ny matematisk metod på kontot) | Veckosnittet såg positivt ut men urvalet av 22 strategier ingick inte i bedömningen | **Inlagt**: DSR i Framåttest. 3 år: 70 % sannolikhet att sann vinst > 0 utan avdrag, **8 % efter avdrag för 22 prövade strategier** ⇒ går inte att skilja från tur (RESEARCH §18k) |
 
 ## 4. Vad som kan gå fel (riskbild)
 
