@@ -181,7 +181,7 @@ Masterdokumentet (ICT, orderflow, options, macro, quant, Zanshin) testades så l
 **Profilerna på ett konto (uppspelning 3 år, insats så att förlust vid stop ≈ 1 % av kapitalet, högst N samtidiga positioner):** Standard med 3 / 5 / 8 platser: +9,4 / +14,8 / +27,1 % per år (största nedgång 9 / 17 / 19 % av 100 000 kr). Jämn: +1,9 / +1,2 / +4,2 % per år (nedgång 11 / 18 / 27 %). Den höga träffprocenten (63–67 %) räcker alltså inte: när insatsen sätts efter stoppavståndet blir varje vinst ca 0,5 R mot −1 R vid förlust. Slutsats: Standard är klart bättre på pengar; Jämn visas bara som jämförelse. Fler platser ger mer vinst men proportionellt större nedgång; det är ingen gratis förbättring.
 
 ## 14. Kontoresultat över hela historiken (2026-12-10)
-> **Överspelad av §18c/§18e:** siffrorna nedan saknade courtage och använde tillgångsurval med framtidsinformation. Ärligt resultat: ca +28…+39 % på 10,9 år (spann +16…+42 %), nedgång −23 %.
+> **Överspelad av §18c/§18e:** siffrorna nedan saknade courtage och använde tillgångsurval med framtidsinformation. Ärligt resultat: ca +24…+41 % på 10,9 år (spann +13…+38 % med slumpad turordning), nedgång −23 %.
 Uppspelning på ett konto (100 000 kr, 1 % risk per affär, högst 3 samtidiga positioner, först till kvarn) från första möjliga signal (dec 2015, 530 affärer): **Standard +34 % totalt (ca +3 % per år), största nedgång −33 % av kapitalet**. Per år: 2016 −6 %, 2017 +6, 2018 −0,5, 2019 +14, 2020 +11, 2021 +2, 2022 −8, 2023 −14, 2024 +15, 2025 −3, 2026 +20. De senaste tre åren (+9 % per år) är en gynnsam period. Resultatet beror också på startdatum (platserna fylls först till kvarn).
 Profiler över hela historiken: Standard +3,1 %/år, nedgång −33 %; **Stabil** (bred stop 3 ATR, mål 3 ATR, 5 dagar) +1,9 %/år, nedgång −14 %; Jämn +1,8 %/år, nedgång −19 %. Rutnät (stop 2/3 × mål 3/4,5/6 × 5/10/20 dagar, test sedan 2019): stop 3 ATR halverar nedgången mot stop 2 (−14…−25 % mot −30…−60 %) vid likartad avkastning (3–4 %/år); valt efter att ha sett 18 kombinationer, alltså in-sample.
 Slutsats: med dagens strategier är förväntan måttlig och mycket volatil; mer pengar kräver mer risk (och proportionellt större nedgång), inte bättre träffprocent. Strategierna är valda på samma data.
@@ -277,7 +277,7 @@ Köp de sämsta (reversal) eller bästa (momentum) i förra veckans/årets rango
 Läsning: effekterna finns men har krympt till 0,05–0,13 % per vecka de senaste 15 åren. Aktiesiffrorna är dessutom uppblåsta av överlevnadsbias (dagens storbolag; "höga volatiliteten vann" +0,36 %/vecka är ett typiskt tecken). Efter spread och courtage på ett certifikat (ca 0,1–0,3 % per rundtur) återstår ingenting. Ingen ny strategi läggs till.
 
 ### 18c. Kontoresultat, ärligt
-Uppspelning sedan 2016 med ärligt urval, courtage och samma regler som köpnotiserna (hävstång sänks när förlust vid stop blir > 25 % av insatsen, bara en position per tillgång): +39,4 % på 10,9 år (≈ +3,1 %/år på kapitalet med 1 % risk per affär), max nedgång −22,8 %, Sharpe (vecko) 0,51. Det är i nivå med ett bredare aktieindex i risk/avkastning men med sämre nedgång i förhållande till vinsten, och sämre efter courtage vid små insatser. År med förlust: 2020, 2022, 2023, 2025. (Samma uppspelning utan live-reglerna gav +44,8 % / −27 %; regelföljsamheten kostade lite avkastning men sänkte nedgången.)
+Uppspelning sedan 2016 med ärligt urval, courtage och samma regler som köpnotiserna (hävstång sänks när förlust vid stop blir > 25 % av insatsen, bara en position per tillgång): +39,4 % på 10,9 år (≈ +3,1 %/år på kapitalet med 1 % risk per affär), max nedgång −22,8 %, Sharpe (vecko) 0,51. *(Efter att insatsen även räknar spread och courtage i förlusten vid stop, §18e: +41,0 %, −22,5 %, Sharpe 0,56.)* Det är i nivå med ett bredare aktieindex i risk/avkastning men med sämre nedgång i förhållande till vinsten, och sämre efter courtage vid små insatser. År med förlust: 2020, 2022, 2023, 2025. (Samma uppspelning utan live-reglerna gav +44,8 % / −27 %; regelföljsamheten kostade lite avkastning men sänkte nedgången.)
 
 ### 18d. Kalendereffekter på index (51 index, 1 dags hållning, överskott mot tillgångens eget snitt, klusterrobust p)
 Testat: tradingdag 0–3 från månadens start, 0–4 från slutet, veckodag, månad. Delat före/efter 2013.
@@ -287,17 +287,18 @@ Slutsats: stöd för Månadsskifte som enda kalendereffekt, men effekten har hal
 
 ### 18e. Hur mycket är tur i turordningen? (kontoresultatet)
 
-Uppspelningen tar köplägen först-till-kvarn och prioriterar mest volatila tillgången när flera kommer samma dag. Eftersom platserna (3 samtidiga) är flaskhalsen avgör turordningen vilka affärer som alls tas. Kontroll: samma 2016→-uppspelning (standardprofil, courtage, expanderande urval) kördes 24 gånger med slumpad turordning inom dagen.
+Uppspelningen tar köplägen först-till-kvarn och prioriterar mest volatila tillgången när flera kommer samma dag. Eftersom platserna (3 samtidiga) är flaskhalsen avgör turordningen vilka affärer som alls tas. Kontroll: samma 2016→-uppspelning (standardprofil, courtage, expanderande urval, insats efter förlust vid stop inklusive spread och courtage) kördes 24 gånger med slumpad turordning inom dagen.
 
 | | Resultat (kr per 100 000 kr kapital) |
 |---|---|
-| Systemets prioritering (volatilast först) | +39 400 |
-| Slumpad turordning: mitten | +28 100 |
-| Slumpad turordning: 5:e–95:e percentilen | +16 300 … +42 500 |
+| Systemets prioritering (volatilast först) | +41 000 |
+| Slumpad turordning: mitten | +23 900 |
+| Slumpad turordning: 5:e–95:e percentilen | +13 300 … +38 400 |
 | Plus i hur många av 24 körningar | alla |
-| Största nedgång (mitten) | −23 200 |
+| Största nedgång (mitten) | −21 200 |
+| Med efterhandsurval av tillgångar (inte upprepbart) | +45 800 |
 
-Slutsats: att resultatet är positivt håller i alla körningar, men siffran +39 % ligger i övre delen av spannet. En ärligare förväntan är **+28 % på 10,9 år (ca 2,5 %/år)** med ett spann på +16…+42 %. Siffran visas nu i appen (Framåttest → uppspelningen, "Hur mycket är tur i turordningen?"). Regeln "volatilast först" är inte själv testad som edge; den har i uppspelningen gett mer än slumpen men det är ett utfall av ett enda spår.
+Slutsats: resultatet är positivt i alla körningar, men systemets egen prioritering ligger över slumpspannet (över 95:e percentilen). Antingen är "volatilast först" en verklig fördel (stora rörelser ger mer per riskerad krona) eller så är det ett utfall av ett enda spår; det går inte att avgöra på 10,9 år och 451 affärer. En försiktig förväntan är **ca +24 % på 10,9 år (≈2 %/år)** med spann +13…+38 %, och +41 % om prioriteringen är en verklig fördel. Siffran visas i appen (Framåttest → uppspelningen, "Hur mycket är tur i turordningen?").
 
 ### 18f. Rättelse av p-värden (efter regressionsgranskningen)
 Klusterrobusta p-värden använder nu Student-t med (antal månader − 1) frihetsgrader i stället för normalfördelning (simulering under nollhypotesen: 3 kluster gav 11 % falska positiva, 5 kluster 9 %). Effekt på beviskortet: index/Månadsskifte +0,21 % (−0,04…+0,45 %), p = 0,049 ⇒ domen sänkt till **svag indikation** (intervallet korsar noll). Övriga grupper oförändrat "inget bevisat". Per tillgång: 13 av 206 under 5 % (10,3 väntat), 0 efter Holm.

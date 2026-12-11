@@ -47,6 +47,8 @@ def check_positions(md) -> int:
             db.event("monitor_error", f"Position #{r['id']}: kunde inte följas ({e})", "medium", dedupe=f"err:{r['id']}:{_day()}")
             continue
         for h in v["hints"]:
+            if v["mode"] == "real" and h["text"].startswith(("Underliggande (", "Target 1 (", "Target 2 (")):
+                continue                                                                          # MÅL NÅTT / STOP NÅDD skickas redan som egna larm: ingen dubbel push
             key = hashlib.md5(re.sub(r"[\d.,]+", "#", h["text"]).encode()).hexdigest()[:8]        # utan siffror: priset ändras varje tick men tipset är detsamma
             sev_h = SEV[h["sev"]] if v["mode"] == "real" else "info"                                  # övningspositioner pushar aldrig (tydlig åtskillnad mot riktiga)
             if db.event("position_hint", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: {h['text']}", sev_h, v["asset_id"],
@@ -59,6 +61,12 @@ def check_positions(md) -> int:
         chg = (v.get("underlying") or {}).get("change_pct")
         if chg is not None and abs(chg) > 20:                                           # en felaktig kurs ska aldrig få dig att sälja i panik: larmet går ändå (kan vara på riktigt) men med uppmaning att kontrollera
             agetxt += f" OBS: kursen har rört sig {chg:+.0f} % sedan igår, vilket är ovanligt – kontrollera kursen i din bank/Avanza innan du säljer"
+        if v["mode"] == "real" and not trusted and (age > 1800 or not (v.get("underlying") or {}).get("price")):
+            db.event("stop_blind", f"{v['label'].split()[0]} #{v['id']} {v['asset']}: appen kan inte följa stop just nu (underliggande kursen är "
+                     f"{'saknad' if not (v.get('underlying') or {}).get('price') else str(age // 60) + ' min gammal'}). Kontrollera stop och kurs själv hos Avanza.", "high", v["asset_id"], v["proposal_id"], v["id"],
+                     dedupe=f"blind:{v['id']}:{_day()}")
+        if v["mode"] == "real" and not v.get("plan"):
+            db.event("no_plan", f"Position #{v['id']} {v['asset']} har ingen plan med stop: appen kan inte larma vid stop/mål. Sätt ett eget stop hos Avanza.", "high", v["asset_id"], None, v["id"], dedupe=f"noplan:{v['id']}")
         if v["mode"] == "real" and trusted and v.get("levels") and v.get("underlying", {}).get("price"):
             L, u, nm = v["levels"], v["underlying"]["price"], v["instrument"]["name"]
             if u >= L["t1"]:
@@ -157,6 +165,8 @@ def check_strategy_signals(md) -> int:
         sf = strategies.signal_for(aid)
         if not (sf and sf.get("fires")):
             continue
+        if db.one("SELECT 1 x FROM positions WHERE mode='real' AND asset_id=? AND state IN ('open','PENDING')", (aid,)):
+            continue                                                                              # du har redan en öppen position i tillgången: ingen ny köppush
         lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
         grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
         z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cap_, rpct_)

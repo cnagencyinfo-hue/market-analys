@@ -403,7 +403,8 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
         cands = [v for v in LEVS if v <= cap_l and v * x["stop_atr"] * x["atr_pct"] / 100 <= mlp] or [1]      # samma regel som köpnotiserna: förlust vid stop får inte vara för stor andel av insatsen
         L = max(cands)
         stop_loss = L * x["stop_atr"] * x["atr_pct"] / 100                     # förlust vid stop som andel av insatsen (utan gap)
-        stake = risk.stake_for(risk_kr, max(2.0, stop_loss * 100), L, prof)     # samma storleksregel som köpnotiserna (avrundar nedåt, respekterar exponeringstaket)
+        spr = (float(cfgp.get("lev_spread_pct", 0.3)) if L > 1 else float(cfgp.get("spread_pct", 0.1))) + 2 * float(cfgp.get("slippage_pct", 0.05))     # som köpkortet: spread/slip ingår i förlusten vid stop
+        stake = risk.stake_for(risk_kr, max(2.0, stop_loss * 100 + spr), L, prof)     # samma storleksregel som köpnotiserna (avrundar nedåt, respekterar exponeringstaket)
         if len(live) >= maxp:
             skipped["platser"] += 1
             continue

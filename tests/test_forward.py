@@ -150,7 +150,8 @@ def test_replay_sizes_by_risk_and_limits_slots(tdb, monkeypatch):
     r = forward.replay(base - 1)
     assert r["kpi"]["taken"] == 3 and r["skipped"]["platser"] == 2          # max 3 samtidiga positioner
     import math
-    stake = math.floor(r["risk_kr"] / (3 * 3.0 * 2.0 / 100) / 10) * 10         # avrundat nedåt till 10 kr
+    from analyst import risk
+    stake = risk.stake_for(r["risk_kr"], 3 * 3.0 * 2.0 + 0.3 + 2 * 0.03, 3)         # som köpkortet: förlust vid stop inkl. spread/slip och courtage, avrundat nedåt
     assert abs(r["trades"][-1]["stake"] - stake) < 1e-6 and abs(r["kpi"]["pnl"] + r["fees_total"] - (stake * 0.10 * 2 - stake * 0.20)) < 1e-6 and r["fees_total"] > 0
 
 

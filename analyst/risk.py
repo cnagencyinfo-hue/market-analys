@@ -130,7 +130,7 @@ def realized_events(mode: str) -> list[dict]:
     out = []
     for p in db.q("SELECT id,asset_id FROM positions WHERE mode=?", (mode,)):
         qty = cost = 0.0
-        for t in db.q("SELECT * FROM trades WHERE position_id=? ORDER BY ts,id", (p["id"],)):
+        for t in db.q("SELECT * FROM trades WHERE position_id=? ORDER BY ts, CASE side WHEN 'buy' THEN 0 ELSE 1 END, id", (p["id"],)):
             if t["side"] == "buy":
                 qty += t["qty"]
                 cost += t["qty"] * t["price"] + t["fees"]
@@ -185,7 +185,8 @@ def limits_status(mode: str, now: float | None = None) -> dict:
         if p["plan_json"]:
             import json
             pl = json.loads(p["plan_json"])["plan"]
-            sd = (pl["entries"][0]["price"] - pl["stop"]) / pl["entries"][0]["price"]
+            e_eff = p["underlying_entry"] or pl["entries"][0]["price"]                # faktisk ingång (köpet kan ha gjorts över/under planens nivå)
+            sd = max(0.0, (e_eff - pl["stop"]) / e_eff)
             open_risk += c["open_cost"] * min(1.0, lev * sd)
         else:
             open_risk += c["open_cost"]  # okänd plan => anta total förlust (konservativt)
@@ -215,6 +216,8 @@ def gate(mode: str, asset_id: str, stake: float | None = None, lev: float = 1, l
         blocks.append(f"Stora nyheter {when}: {ev['name']}{'' if ev['verified'] else ' (uppskattad tid)'}. Inga nya affärer precis före eller efter – priserna kan hoppa kraftigt.")
     if st["n_open"] >= prof["max_positions"]:
         blocks.append(f"Max antal samtidiga positioner ({prof['max_positions']}) nått.")
+    if db.one("SELECT 1 x FROM positions WHERE mode=? AND asset_id=? AND state IN ('open','PENDING')", (mode, asset_id)):
+        blocks.append("Du har redan en öppen position i samma tillgång – dubbla inte upp samma risk.")
     if lev > prof["max_leverage"]:
         blocks.append(f"Hävstång x{lev:g} överstiger din gräns x{prof['max_leverage']}.")
     if loss_at_stop_pct is not None:
@@ -315,6 +318,11 @@ def stake_for(risk_kr: float, loss_at_stop_pct: float, lev: float, prof: dict | 
     ~45 % av giltiga signaler) och aldrig över exponeringsgränsen (insats × hävstång ≤ max_leveraged_exposure)."""
     prof = prof or profile()
     stake = risk_kr / (loss_at_stop_pct / 100) if loss_at_stop_pct and loss_at_stop_pct > 0 else default
+    if loss_at_stop_pct and loss_at_stop_pct > 0:                      # courtage köp + sälj ingår i förlusten vid stop: insatsen minskas så att förlust + courtage ≈ risk_kr
+        pc = load_config()["paper"]
+        fp, mf = float(pc.get("fee_pct", 0.069)), float(pc.get("min_fee", 1.0))
+        s1 = risk_kr / ((loss_at_stop_pct + 2 * fp) / 100)
+        stake = s1 if s1 * fp / 100 >= mf else max(0.0, (risk_kr - 2 * mf) / (loss_at_stop_pct / 100))
     cap = float(prof.get("max_leveraged_exposure") or 0)
     if cap > 0 and lev > 0:
         stake = min(stake, cap / lev)

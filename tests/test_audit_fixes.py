@@ -50,7 +50,7 @@ def test_stake_rounds_down_and_respects_exposure(tdb):
     from analyst import risk
     prof = {"max_leveraged_exposure": 50000}
     s = risk.stake_for(1000, 4.8, 3, {"max_leveraged_exposure": 10**9})                  # 20 833 kr -> avrundas NEDÅT
-    assert s == 20830 and s * 4.8 / 100 <= 1000
+    assert s == 20250 and s * 4.8 / 100 + 2 * s * 0.069 / 100 <= 1000            # courtage köp+sälj ingår i förlusten
     assert risk.stake_for(1000, 1.0, 3, prof) <= 50000 / 3  # exponeringstak
     for _ in range(200):                                     # en rimlig insats ska alltid passera gate
         import random
@@ -343,3 +343,51 @@ def test_prune_keeps_latest_manual_quote_per_instrument(tdb):
     db.prune()
     rows = db.q("SELECT instrument_id,price FROM instrument_quotes ORDER BY instrument_id")
     assert [(r["instrument_id"], r["price"]) for r in rows] == [(1, 11.0), (2, 5.0)]
+
+
+def test_money_review_fixes(tdb):
+    import pytest
+    """Fynd från penge-granskningen: fantomvinst vid radering, dubbla öppna positioner, negativ hävstång, BEAR+plan, mini-hävstång, dubbel position i samma tillgång."""
+    from test_command_center import FakeMD
+    from analyst import positions, risk
+    md = FakeMD(price=100.0)
+    now = int(time.time()); T = now - 600
+    base = {"asset_id": "gold", "instrument_name": "BULL GULD X3", "instrument_type": "daily_leveraged", "leverage": 3}
+    # 5: fantomvinst vid radering av felaktigt köp när omregistrerat köp har samma tidpunkt som säljet
+    v = positions.register_real(md, {**base, "side": "buy", "qty": 10, "price": 100, "ts": T - 3600})
+    pid = v["id"]
+    positions.register_real(md, {**base, "side": "sell", "qty": 5, "price": 100, "ts": T})
+    positions.register_real(md, {**base, "side": "buy", "qty": 10, "price": 100, "ts": T})
+    first = db.q("SELECT id FROM trades WHERE position_id=? ORDER BY id", (pid,))[0]["id"]
+    positions.delete_real_trade(md, first)
+    c = positions._calc(pid)
+    assert abs(c["realized"]) < 1e-9 and abs(c["open_qty"] - 5) < 1e-9
+    # 7: negativ/orimlig hävstång avvisas
+    for bad in (-5, 0, 500):
+        with pytest.raises(ValueError):
+            positions.register_real(md, {**base, "asset_id": "silver", "side": "buy", "qty": 1, "price": 1, "leverage": bad, "ts": T})
+    # BEAR + köpplan avvisas
+    with pytest.raises(ValueError):
+        positions.register_real(md, {**base, "side": "buy", "qty": 1, "price": 10, "direction": -1, "plan": {"entry": 100, "stop": 95, "t1": 110}, "ts": T})
+    # 1: mini-future får hävstång ur finansieringsnivån (kurs 100, nivå 95 => x20)
+    m = positions.register_real(md, {"asset_id": "gold", "instrument_name": "MINI L GULD", "instrument_type": "mini", "financing_level": 95, "knockout_level": 95.5, "side": "buy", "qty": 10, "price": 50, "ts": T, "underlying_price": 100})
+    assert m["instrument"]["leverage"] >= 19.9
+    # 10: dubbel position i samma tillgång blockeras av grinden
+    assert any("redan en öppen position" in b for b in risk.gate("real", "gold", 1000, 2, 5)["blocks"])
+
+
+def test_monitor_blind_stop_no_plan_and_no_duplicate_hint_push(tdb):
+    from test_command_center import FakeMD
+    from analyst import positions, monitor
+    md = FakeMD(price=100.0)
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "BULL GOLD X3", "instrument_type": "daily_leveraged", "leverage": 3,
+                                 "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": int(time.time()) - 60})
+    md.price = 94.0
+    monitor.check_positions(md)
+    sev = [(r["kind"], r["severity"]) for r in db.q("SELECT kind,severity FROM events WHERE kind IN ('stop_hit','position_hint')")]
+    assert ("stop_hit", "critical") in sev and not any(k == "position_hint" and s in ("critical", "high") for k, s in sev)      # inget dubblettlarm
+    # position utan plan: appen säger det rakt ut
+    md2 = FakeMD(price=100.0)
+    positions.register_real(md2, {"side": "buy", "asset_id": "silver", "qty": 1, "price": 10, "instrument_name": "X", "ts": int(time.time()) - 60})
+    monitor.check_positions(md2)
+    assert db.one("SELECT 1 x FROM events WHERE kind='no_plan'")

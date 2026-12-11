@@ -185,7 +185,16 @@ def open_paper(md, asset_id: str, stake: float, instrument: dict | None = None, 
         sd = (e0 - snap["plan"]["stop"]) / e0
         lev = ins["leverage"] if ins["type"] != "plain" else 1
         loss_pct = min(100.0, lev * sd * 100 + (cfg["paper"]["lev_spread_pct"] if lev > 1 else cfg["paper"]["spread_pct"]) + 2 * cfg["paper"]["slippage_pct"])
-    gt = risk.gate("paper", asset_id, stake, ins["leverage"] if ins["type"] != "plain" else 1, loss_pct)
+    lev_g = ins["leverage"] if ins["type"] != "plain" else 1
+    if ins["type"] == "mini" and ins["financing_level"]:                      # mini-future: faktisk hävstång följer av finansieringsnivån
+        try:
+            pu = md.quote(asset_id)["price"]
+            dist = ins["direction"] * (pu - ins["financing_level"])
+            if pu and dist > 0:
+                lev_g = max(lev_g, pu / dist)
+        except Exception:  # noqa: BLE001
+            pass
+    gt = risk.gate("paper", asset_id, stake, lev_g, loss_pct)
     if not gt["allowed"]:
         if not override:
             raise ValueError("Regelbrott: " + " | ".join(gt["blocks"]))
@@ -254,6 +263,8 @@ def close_paper(md, pid: int, qty: float | None = None) -> dict:
     fv = fair_value(m, q["price"], q.get("ts") or time.time(), daily, partial)
     sell = fv["fair"] * (1 - (m["half_spread_pct"] + m["slip_pct"]) / 100)
     open_qty = v["qty"]
+    if qty is not None and (not math.isfinite(float(qty)) or float(qty) <= 0):
+        raise ValueError("antal måste vara ett ändligt tal > 0")
     qty = min(qty or open_qty, open_qty)
     fee = _fee(m, qty * sell)
     with db.tx() as c:
@@ -331,6 +342,8 @@ def register_real(md, d: dict) -> dict:
         v = d.get(k)
         if v is not None and (not math.isfinite(float(v)) or abs(float(v)) > 1e9):
             raise ValueError(f"{k} måste vara ett ändligt tal")
+    if d.get("leverage") is not None and not (0 < float(d["leverage"]) <= 100):
+        raise ValueError("hävstången måste vara mellan 0 och 100 (t.ex. 3 för X3)")
     ts = int(d.get("ts") or time.time())
     if ts > time.time() + 300:
         raise ValueError("tidpunkten ligger i framtiden")
@@ -338,6 +351,8 @@ def register_real(md, d: dict) -> dict:
         raise ValueError("tidpunkten är orimligt gammal")
     if d.get("direction", 1) not in (1, -1):
         raise ValueError("direction måste vara 1 (BULL/lång) eller -1 (BEAR/kort)")
+    if d.get("direction", 1) == -1 and (d.get("plan") or d.get("proposal_id")):
+        raise ValueError("planerna i appen är för köp (BULL). En BEAR-produkt kan inte följa en köpplan – registrera den utan plan.")
     if d.get("plan"):
         pp = d["plan"]
         try:
@@ -355,6 +370,11 @@ def register_real(md, d: dict) -> dict:
                 up = md.quote(d["asset_id"])["price"]
         except Exception:  # noqa: BLE001
             up = None
+    if d.get("instrument_type") == "mini" and d.get("financing_level") and up and not d.get("instrument_id"):
+        fin, dr = float(d["financing_level"]), d.get("direction", 1)             # mini-future: hävstången följer av finansieringsnivån, inte av ett fält som lätt lämnas på 1
+        dist = (up - fin) if dr == 1 else (fin - up)
+        if dist > 0:
+            d = {**d, "leverage": min(100.0, max(float(d.get("leverage") or 1), round(up / dist, 1)))}
     with db.tx():
         pid, ins_id = _register_real_tx(md, d, side, qty, price, fees, ts, up)
     rule_warn = []
@@ -366,10 +386,11 @@ def register_real(md, d: dict) -> dict:
         lp = None
         if pl:
             pp = json.loads(pl)["plan"]
-            lp = min(100.0, lv * (pp["entries"][0]["price"] - pp["stop"]) / pp["entries"][0]["price"] * 100)
+            e_eff = up or pp["entries"][0]["price"]                                   # faktisk ingång, inte planens
+            lp = min(100.0, lv * max(0.0, e_eff - pp["stop"]) / e_eff * 100)
         g = risk.gate("real", d["asset_id"], qty * price, lv, lp)
         # position finns redan i räkningen; ta bort 'max positioner' och öppen risk-dubbelräkning vid efterregistrering
-        rule_warn = [b for b in g["blocks"] if "Max antal samtidiga" not in b and "öppen risk skulle" not in b and "exponering skulle" not in b]
+        rule_warn = [b for b in g["blocks"] if "Max antal samtidiga" not in b and "öppen risk skulle" not in b and "exponering skulle" not in b and "redan en öppen position" not in b]
         if rule_warn:
             db.event("rule_breach", f"Registrerad affär bryter mot dina regler: {' | '.join(rule_warn)}", "high", d["asset_id"], d.get("proposal_id"), pid, dedupe=f"rb:{pid}:{ts}")
     db.event("real_trade", f"Verklig affär registrerad: {side} {qty:g} @ {price:g} (position #{pid}) – manuellt gjord hos mäklare", "info",
@@ -405,6 +426,9 @@ def delete_real_trade(md, trade_id: int) -> dict:
     pid = t["position_id"]
     if not _timeline_ok(pid, None, skip_id=trade_id):
         raise ValueError("kan inte ta bort köpet så länge det finns försäljningar som bygger på det – ta bort försäljningen först")
+    cur = db.one("SELECT state,instrument_id FROM positions WHERE id=?", (pid,))
+    if cur and cur["state"] == "closed" and t["side"] == "sell" and db.one("SELECT 1 x FROM positions WHERE mode='real' AND instrument_id=? AND state='open' AND id<>?", (cur["instrument_id"], pid)):
+        raise ValueError("kan inte ta bort säljet: samma produkt har köpts igen i en annan öppen position. Ta bort den nya positionens affärer först.")
     with db.tx() as c:
         c.execute("DELETE FROM trades WHERE id=?", (trade_id,))
         left = c.execute("SELECT COUNT(*) n FROM trades WHERE position_id=?", (pid,)).fetchone()["n"]
@@ -428,7 +452,7 @@ def delete_real_trade(md, trade_id: int) -> dict:
 # ----------------------------------------------------------------- beräkning
 def _calc(pid: int) -> dict:
     """Genomsnittsmetoden. Köpavgifter ingår i anskaffningsvärdet, säljavgifter dras från intäkten."""
-    tr = db.q("SELECT * FROM trades WHERE position_id=? ORDER BY ts, id", (pid,))
+    tr = db.q("SELECT * FROM trades WHERE position_id=? ORDER BY ts, CASE side WHEN 'buy' THEN 0 ELSE 1 END, id", (pid,))
     qty = cost = realized = bought = sold = fees = 0.0
     for t in tr:
         if t["side"] == "buy":
