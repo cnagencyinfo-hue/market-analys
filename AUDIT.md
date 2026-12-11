@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 211 automatiska tester.
+- 231 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -69,6 +69,9 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Data | Öppningskursen validerades inte (o=0 gav −100 % i stop-simuleringen); spikar i hög/låg (l<50 % eller h>200 % av stängning) släpptes igenom och blåste upp ATR | **Rättat**: o ≤ 0 → stängning, o kläms in i spannet; orimligt spann kastas |
 | Data | Aktiesplit kunde ge falskt "STOP NÅDD – Sälj nu" (stop/mål är absoluta priser, historiken justeras) | **Delvis rättat**: larmet går men med varning "möjlig split/felkurs – kontrollera" när stop ligger >30 % över (eller mål >30 % under) gårdagens kurs. Ingen automatisk split-hämtning |
 | Data | Köpsignal på dagsstapel hämtad före stängning; fel `prev_close`/dagsförändring efter stängning; dubbel köppush när Yahoo stämplar om sista stapeln (ASX/NZX); 5m-livestämplar sparades för alltid; delade cacher utan lås | **Rättat** (signalen väntar tills stapeln hämtats efter stängning; dedupe per handelsdag; lås och `pop`) |
+| Testkvalitet | Mutationsgranskning: av 49 avsiktliga fel i pengakritisk kod fångades bara 22 av testsviten (grindar för max förlust/öppen risk/exponering, öppen risk med hävstång, stop/mål på exakt nivå, stoppalarm på cachad kurs, kritiska larm mot timtak, replay-avgifter/-spärrar, cluster_p, sane_rows) | **Rättat**: 20 nya tester (`tests/test_money_guards.py`) låser varje överlevande mutant; sviten har nu 231 tester |
+| UI | Tabellen "Intradag – Nasdaq" visade kommatecken (saknad `.join`); tomma lägen drog slutsatser av noll data ("efterhandsval inte bättre", "tilliten ligger i grupperna"); flikraden klipptes på mobil; periodväljaren stack ut; Lärlabb visade −135 % per affär; fältnamn på engelska i felmeddelande | **Rättat** |
+| Formulering | "KÖP NU" / "Sälj nu" kunde läsas som råd; modalen "Registrera köp hos Avanza" kunde läsas som att appen köper; pris-enhet oklar | **Rättat**: "KÖPLÄGE", "Din plan säger: sälj", "Registrera ett köp du gjort hos Avanza", prisfältet förklarar att det är produktens kurs |
 
 ## 4. Vad som kan gå fel (riskbild)
 
