@@ -1,4 +1,4 @@
-# Regimfilter-test (RESEARCH.md §18h). Körs: ANALYST_DB=... PYTHONPATH=. python3 tools/regime_test.py
+# Regimfilter-test (RESEARCH.md §18h). Körs: ANALYST_DB=... PYTHONPATH=. python3 tools/regime_check.py
 """Regimfilter: ger 'över 200-dagarssnitt' / 'hög vol' bättre överskott mot slumpkontroll? IS<2013 vs OOS."""
 import collections, itertools, sys, time
 import numpy as np
