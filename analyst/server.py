@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Literal
 import os
 import secrets
 import time
@@ -260,9 +261,17 @@ async def _guard(request: Request, call_next):
     if path.startswith("/api/") or not (path == "/" or path.startswith("/static/")):      # default-deny: allt utom startsidan (egen kontroll) och statiska filer kräver inloggning
         if not _same(request.cookies.get("cc_token"), token()):
             if request.cookies.get("cc_token"):                  # felaktig cookie räknas som felförsök (global spärr)
-                _fail_count("cookie:" + _client_ip(request), time.time(), add=True)
+                ck = "cookie:" + _client_ip(request)
+                if _fail_count(ck, time.time()) >= 30:
+                    return JSONResponse({"detail": "för många felaktiga försök – vänta 10 minuter"}, status_code=429)
+                _fail_count(ck, time.time(), add=True)
             return JSONResponse({"detail": "ej inloggad – öppna adressen med ?token=… från serverloggen"}, status_code=401)
         if path.startswith("/api/") and request.method in ("POST", "PUT", "PATCH"):
+            try:
+                if int(request.headers.get("content-length") or 0) > 262144:
+                    return JSONResponse({"detail": "för stor förfrågan"}, status_code=413)
+            except ValueError:
+                return JSONResponse({"detail": "ogiltig Content-Length"}, status_code=400)
             raw = await request.body()
             if len(raw) > 262144:
                 return JSONResponse({"detail": "för stor förfrågan"}, status_code=413)
@@ -497,8 +506,8 @@ class PaperIn(BaseModel):
 def _wrap(fn, *a, **k):
     try:
         return fn(*a, **k)
-    except (ValueError, KeyError) as e:
-        raise HTTPException(400, str(e))
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise HTTPException(400, "ogiltig inmatning: " + str(e)[:200])
 
 
 @app.post("/api/paper/positions")
@@ -606,7 +615,7 @@ def get_stats(mode: str):
 
 
 @app.get("/api/events")
-def events(limit: int = 60):
+def events(limit: int = Query(60, ge=1, le=300)):
     return db.q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (min(limit, 300),))
 
 
@@ -695,7 +704,7 @@ def set_capital(body: dict):
 
 
 @app.get("/api/risk/gate")
-def risk_gate(mode: str, asset_id: str, stake: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False), lev: float = Query(1, ge=1, le=50, allow_inf_nan=False), loss_pct: float | None = Query(None, ge=0, le=100, allow_inf_nan=False)):
+def risk_gate(mode: Literal["paper", "real"], asset_id: str, stake: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False), lev: float = Query(1, ge=1, le=50, allow_inf_nan=False), loss_pct: float | None = Query(None, ge=0, le=100, allow_inf_nan=False)):
     return risk.gate(mode, asset_id, stake, lev, loss_pct)
 
 
@@ -792,7 +801,7 @@ def get_profile():
 @app.post("/api/profile")
 def set_profile(body: dict):
     name = body.get("profile")
-    if name not in strategies.PROFILES:
+    if not isinstance(name, str) or name not in strategies.PROFILES:
         raise HTTPException(400, "okänd profil")
     db.set_setting("trade_profile", name)
     strategies._SIG_CACHE.clear()

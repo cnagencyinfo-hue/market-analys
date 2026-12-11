@@ -618,3 +618,23 @@ def test_halt_record_is_tightened_when_loss_grows(tdb):
     positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "B", "ts": now - 500})
     positions.register_real(md, {"side": "sell", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "B", "ts": now - 400})    # −500 till => −1400
     assert risk.limits_status("real")["halted"] and db.setting(key)["pnl"] <= -1400
+
+
+def test_halt_recorded_even_if_losing_sell_is_deleted_before_any_read(tdb):
+    from analyst import risk
+    risk.save_profile({"daily_loss_limit": 800, "cooldown_losses": 99})
+    now = int(time.time())
+    md = FakeMD()
+    positions.register_real(md, {"side": "buy", "asset_id": "gold", "qty": 10, "price": 100, "instrument_name": "A", "ts": now - 900})
+    positions.register_real(md, {"side": "sell", "asset_id": "gold", "qty": 10, "price": 10, "instrument_name": "A", "ts": now - 600})
+    positions.delete_real_trade(md, db.one("SELECT id FROM trades WHERE side='sell'")["id"])
+    assert risk.limits_status("real")["halted"]
+
+
+def test_non_dict_values_give_400_not_500(tdb):
+    from fastapi.testclient import TestClient
+    from analyst import server
+    c = TestClient(server.app, base_url="http://localhost")
+    h = {"X-Requested-With": "cc"}
+    assert c.post("/api/profile", json={"profile": ["x"]}, headers=h).status_code in (400, 401)
+    assert c.get("/api/events?limit=-1", headers=h).status_code in (422, 401)

@@ -343,6 +343,14 @@ def _register_real_tx(md, d, side, qty, price, fees, ts, up):
     return pid, ins_id
 
 
+def _touch_limits() -> None:
+    try:
+        from . import risk
+        risk.limits_status("real")
+    except Exception:  # noqa: BLE001 – får aldrig stoppa registreringen
+        pass
+
+
 def register_real(md, d: dict) -> dict:
     """Registrera en affär som användaren själv gjort hos mäklaren. Ingen order skickas någonstans."""
     side = d["side"]
@@ -398,6 +406,7 @@ def register_real(md, d: dict) -> dict:
             d = {**d, "leverage": min(100.0, max(float(d.get("leverage") or 1), round(up / dist, 1)))}
     with db.tx():
         pid, ins_id = _register_real_tx(md, d, side, qty, price, fees, ts, up)
+    _touch_limits()                                                              # förlustspärren sparas direkt (annars kan en raderad förlustaffär hinna försvinna innan någon läst gränserna)
     rule_warn = []
     if side == "buy":
         from . import risk
@@ -442,6 +451,7 @@ def delete_real_trade(md, trade_id: int) -> dict:
     t = db.one("SELECT t.*, p.mode, p.asset_id FROM trades t JOIN positions p ON p.id=t.position_id WHERE t.id=?", (trade_id,))
     if not t:
         raise ValueError("affären finns inte")
+    _touch_limits()
     if t["mode"] != "real":
         raise ValueError("bara verkliga affärer kan tas bort här")
     pid = t["position_id"]
