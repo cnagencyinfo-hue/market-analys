@@ -319,7 +319,7 @@ async function renderBuyBlock() {
     const v = z.vol ? `<div class="small mut">Volatilitet ${z.vol.ratio > 1.25 ? 'hög, lägre hävstång' : z.vol.ratio < 0.75 ? 'låg' : 'normal'}</div>` : '';
     return `<div class="buycard ${Q[i.id] && !Q[i.id].allowed ? 'held' : ''}"><div class="bc-top"><span class="bc-tag">${Q[i.id] && !Q[i.id].allowed ? 'VÄNTA' : 'KÖP NU'}</span><b>${esc(i.name)}</b><span class="mut small">${esc(p.strategy)}</span></div>
       <div class="bc-prod">Köp <b>BULL ${esc(i.name.split(' ')[0].toUpperCase())} X${p.lev}</b> för <b>${fmt(stake, 0)} kr</b></div>
-      <div class="small mut">Förlust vid stop ca ${fmt(z.risk_kr, 0)} kr (${fmt(z.risk_pct, 1)} % av kapitalet)</div>
+      <div class="small mut">Förlust vid stop ca ${fmt(z.risk_kr, 0)} kr (${fmt(z.risk_pct, 1)} % av kapitalet)${p.lev > 1 ? `. Med hävstång kan det bli upp till ca ${fmt(z.risk_kr * 1.5, 0)} kr: dagligt ombalanserade certifikat slits av svängningar före stoppet, och kursen kan gappa förbi stoppet.` : ''}</div>
       <div class="bc-nums"><div><span>Mål (sälj här)</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
       <div class="small mut">${esc(timingLine(p))}</div>
       ${trackBlock(p)}
