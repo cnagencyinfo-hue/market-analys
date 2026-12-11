@@ -140,7 +140,9 @@ def test_partial_bar_is_not_a_signal(tdb):
     rows = [{"ts": now - 86400 * (3 - i), "o": 1, "h": 1, "l": 1, "c": 1} for i in range(4)]
     db.x("INSERT OR REPLACE INTO feed_meta(asset_id,tf,source,fetched_at,json) VALUES('a','1d','t',?,?)", (now, json.dumps({"reg_start": now - 3600, "reg_end": now + 3600})))
     assert len(strategies._drop_partial("a", rows, now=now)) == 3          # marknaden öppen och sista stapeln = idag
-    assert len(strategies._drop_partial("a", rows, now=now + 7200)) == 4   # efter stängning
+    assert len(strategies._drop_partial("a", rows, now=now + 7200)) == 3   # efter stängning men stapeln hämtades före stängning: slutkursen saknas än
+    db.x("UPDATE feed_meta SET fetched_at=? WHERE asset_id='a'", (now + 7000,))
+    assert len(strategies._drop_partial("a", rows, now=now + 7200)) == 4   # hämtad efter stängning = slutgiltig
     db.x("DELETE FROM feed_meta WHERE asset_id='a'")
     assert len(strategies._drop_partial("a", rows, now=rows[-1]["ts"] + 3600)) in (3, 4)   # utan sessionsdata: konservativ gissning
     assert strategies._drop_partial("a", [], now=now) == []

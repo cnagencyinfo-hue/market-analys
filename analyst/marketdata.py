@@ -238,13 +238,17 @@ def _store(asset_id: str, tf: str, df: pd.DataFrame, meta: dict, source: str):
         if bad_ts:                                         # en dålig rad som redan ligger lagrad ska bort (annars levererar Yahoo samma fel vid varje hämtning)
             with db.tx() as c:
                 c.executemany("DELETE FROM bars WHERE asset_id=? AND tf=? AND ts=?", [(asset_id, tf, t_) for t_ in bad_ts])
+    if tf in ("5m", "15m") and len(df):                    # den pågående 5-minutersstapeln kan komma med en 'live'-stämpel: sådana rader skulle ligga kvar för alltid
+        step = 300 if tf == "5m" else 900
+        df = df[df["ts"] % step == 0]
     rows = [(asset_id, tf, int(r.ts), float(r.o) if pd.notna(r.o) else float(r.c), float(r.h), float(r.l), float(r.c), float(r.v), source, t)
             for r in df.itertuples()]
     with db.tx() as c:
         if tf in ("1d", "1wk") and rows:
             # en källa kan lägga dagsstapeln på öppningstid, en annan på 00:00 UTC: samma dag får aldrig finnas två gånger (förgiftar SMA/ATR)
+            # "samma dag" = handelsdag (UTC + 4 h): ASX/NZX-staplar stämplas ibland kvällen före, och Yahoos live-stämpel (t.ex. 06:14) ska ersättas av den omstämplade
             c.executemany("DELETE FROM bars WHERE asset_id=? AND tf=? AND ts>=? AND ts<? AND ts<>?",
-                          [(asset_id, tf, r[2] // 86400 * 86400, r[2] // 86400 * 86400 + 86400, r[2]) for r in rows])
+                          [(asset_id, tf, (r[2] + 14400) // 86400 * 86400 - 14400, (r[2] + 14400) // 86400 * 86400 + 86400 - 14400, r[2]) for r in rows])
         c.executemany("INSERT OR REPLACE INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
         c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES(?,?,?,?,?)",
                   (asset_id, tf, json.dumps(meta), t, source))
@@ -374,9 +378,14 @@ class MarketData:
         drows = d["bars"]
         prev = None
         if drows:
-            prev = drows[-2]["c"] if (d["partial_last"] and len(drows) > 1) else drows[-1]["c"]
-            if not d["partial_last"] and math.isclose(drows[-1]["c"], price, rel_tol=1e-5) and len(drows) > 1 and use is b5:
-                prev = drows[-2]["c"]
+            rs = meta.get("reg_start") or d["meta"].get("reg_start")
+            before = [r for r in drows if rs and r["ts"] < rs - 3600]           # senaste stängda dagen före den senaste sessionens start (även om dagens stapel hämtades före stängning)
+            if before:
+                prev = before[-1]["c"]
+            else:
+                prev = drows[-2]["c"] if (d["partial_last"] and len(drows) > 1) else drows[-1]["c"]
+                if not d["partial_last"] and math.isclose(drows[-1]["c"], price, rel_tol=1e-5) and len(drows) > 1 and use is b5:
+                    prev = drows[-2]["c"]
         chg = (price / prev - 1) * 100 if prev else None
         fr = dict(use["freshness"])
         return {"asset_id": asset_id, "price": float(price), "ts": ts, "prev_close": prev, "change_pct": chg,

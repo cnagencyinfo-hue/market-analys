@@ -202,7 +202,7 @@ def check_strategy_signals(md) -> int:
               else " Obs: bevisprövningen mot slumpköp har inte hunnit köras – ingen fördel är bekräftad; ta det som en möjlighet, inte en säker signal." if not edge else "")
         msg = (f"KÖP {pk['name']}. Produkt: {prod}. Insats ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
                f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Ge upp efter {sf['hold']} dagar oavsett resultat. Registrera köpet i appen när du handlat.{en}")
-        if db.event("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{sf['bar_ts']}"):
+        if db.event("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(sf['bar_ts'] + 14400) // 86400}"):
             n += 1
     return n
 

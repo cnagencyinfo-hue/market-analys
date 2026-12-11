@@ -638,13 +638,15 @@ def _drop_partial(aid: str, rows: list[dict], now: float | None = None) -> list[
     now = now or time.time()
     last = rows[-1]["ts"]
     try:
-        fm = db.one("SELECT json FROM feed_meta WHERE asset_id=? AND tf='1d'", (aid,))
+        fm = db.one("SELECT json,fetched_at FROM feed_meta WHERE asset_id=? AND tf='1d'", (aid,))
         meta = _json.loads(fm["json"]) if fm else {}
     except Exception:  # noqa: BLE001
         meta = {}
     rs, re_ = meta.get("reg_start"), meta.get("reg_end")
     if rs and re_:
         partial = rs <= now < re_ and last >= rs - 3600
+        if not partial and now >= re_ and last >= rs - 3600 and fm and (fm.get("fetched_at") or 0) < re_:
+            partial = True                                  # sessionen är slut men stapeln hämtades innan stängning: slutkursen är inte hämtad än (signalen väntar till nästa hämtning)
     else:                                                   # ingen sessionsdata: stapel från idag (UTC) före 22:00 UTC räknas som pågående
         d = time.gmtime(now)
         partial = time.gmtime(last)[:3] == d[:3] and d.tm_hour < 22

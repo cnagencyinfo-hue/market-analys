@@ -477,3 +477,17 @@ def test_split_suspect_flags_stop_far_above_prev_close():
     assert not monitor.split_suspect(80.0, -20.0, stop=90.0)    # gap ner (prev 100) – stoppet ligger under gårdagens kurs
     assert monitor.split_suspect(200.0, 0.0, target=20.0)       # omvänd split: målet långt under kursen
     assert not monitor.split_suspect(None, 0.0, stop=1.0)
+
+
+def test_quote_prev_close_is_last_day_before_session(tdb):
+    """Dagsstapeln hämtad före stängning (c=103) får inte bli 'förra stängningen' när dagen är slut."""
+    import json
+    now = int(time.time())
+    rs, re_ = now - 3600 * 10, now - 3600
+    meta = json.dumps({"reg_start": rs, "reg_end": re_, "price": 105.0, "price_ts": now - 3700})
+    with db.tx() as c:
+        c.executemany("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                      [("gold", "1d", rs - 86400, 99, 101, 98, 100.0, 0, "t", now), ("gold", "1d", rs, 100, 106, 99, 103.0, 0, "t", now - 3600 * 2)])
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','1d',?,?,'t')", (meta, now))
+    q = marketdata.MarketData().quote("gold", cache_only=True)
+    assert q["prev_close"] == 100.0 and abs(q["change_pct"] - 5.0) < 1e-6
