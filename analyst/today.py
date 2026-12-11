@@ -24,7 +24,7 @@ def _headline(items: list[dict]) -> str:
     entry = sum(1 for i in items if i.get("status") == "MÖJLIG ENTRY")
     watch = sum(1 for i in items if i.get("status") == "BEVAKA")
     if entry:
-        return f"{entry} möjliga köplägen och {watch} intressanta att bevaka. Inget är ett löfte – öva gärna först med paper trading."
+        return f"{entry} möjliga köplägen och {watch} intressanta att bevaka. Inget är ett löfte – följ gärna Framåttestet en tid innan du handlar på riktigt."
     if watch:
         return f"Inga färdiga köplägen, men {watch} intressanta att bevaka. Att vänta på bekräftelse är ett bra beslut."
     return "Lugnt just nu: inga tydliga lägen. Att inte göra något är också ett beslut."
@@ -58,5 +58,5 @@ def build(md) -> dict:
         "next_event": nxt, "checklist": checklist(),
         "paper": {"open": (db.one("SELECT COUNT(*) n FROM positions WHERE mode='paper' AND state='open'") or {"n": 0})["n"],
                   "closed": (db.one("SELECT COUNT(*) n FROM positions WHERE mode='paper' AND state='closed'") or {"n": 0})["n"]},
-        "safety": "Systemets regler är ännu inte bevisade att slå slumpen. Börja med paper trading och riskera aldrig mer än du har råd att förlora.",
+        "safety": "Systemets regler är ännu inte bevisade att slå slumpen. Följ Framåttestet en tid, börja smått och riskera aldrig mer än du har råd att förlora.",
     }

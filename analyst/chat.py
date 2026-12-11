@@ -159,9 +159,9 @@ def rule_based(question: str, ctx: dict, asset_id: str | None) -> tuple[str, lis
             t += (f" Om du handlar: köp runt [[entry_zone]] {_fmt(e0)}, lägg stop-loss vid [[stop]] {_fmt(pl['stop'])}, sälj (del av) vid [[t1]] {_fmt(pl['t1'])}. "
                   f"Du riskerar ungefär {_n1(risk_pct)} % för att kunna vinna {_n1(gain_pct)} % (utan hävstång).")
         if ev and ev["verdict"] != "PRELIMINÄRT_OK":
-            t += " Viktigt: systemets regler är ännu EJ bevisade att slå slumpen – öva med paper trading först och riskera aldrig mer än du har råd att förlora."
+            t += " Viktigt: systemets regler är ännu EJ bevisade att slå slumpen – följ Framåttestet en tid först och riskera aldrig mer än du har råd att förlora."
         else:
-            t += " Öva gärna med paper trading först, och riskera aldrig mer än du har råd att förlora."
+            t += " Följ gärna Framåttestet en tid först, och riskera aldrig mer än du har råd att förlora."
         return t + " (Inte finansiell rådgivning.)", ["entry_zone", "stop", "t1"] if A["status"] == "MÖJLIG ENTRY" else []
     if any(k in ql for k in ("bevis", "fördel", "edge", "fungerar strategin")):
         ev = ctx.get("evidence")
