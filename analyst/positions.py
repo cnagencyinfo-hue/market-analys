@@ -328,6 +328,8 @@ def _register_real_tx(md, d, side, qty, price, fees, ts, up):
             raise ValueError("du säljer fler än du äger enligt registrerade affärer")
     if side == "sell" and not _timeline_ok(pid, {"side": "sell", "qty": qty, "ts": ts, "id": 10**12}):
         raise ValueError("försäljningen ligger före köpet i tid (eller säljer mer än du ägde då) – kontrollera tidpunkten")
+    if not d.get("allow_duplicate") and db.one("SELECT 1 x FROM trades WHERE position_id=? AND side=? AND qty=? AND price=? AND ABS(ts-?)<90", (pid, side, qty, price, ts)):
+        raise ValueError("Exakt samma affär (samma antal, kurs och tid) är redan registrerad – troligen dubbeltryck. Har du verkligen gjort två lika affärer, ange allow_duplicate.")
     c = db.conn()
     c.execute("INSERT INTO trades(position_id,side,qty,price,fees,ts,underlying_price,note) VALUES(?,?,?,?,?,?,?,?)",
               (pid, side, qty, price, fees, ts, up, d.get("note", "")))

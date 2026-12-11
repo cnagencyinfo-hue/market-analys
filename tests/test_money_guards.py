@@ -493,3 +493,16 @@ def test_recovered_symbols_do_not_count_as_net_failures():
     marketdata._sym_fail("R9", "5m", net=True)
     assert marketdata.HEALTH.get("yahoo")["fails"] == 0                                    # 9 samtidiga: under tröskeln
     marketdata.SYM_FAIL.clear(); marketdata.NET_FAIL.clear()
+
+
+def test_duplicate_trade_is_rejected_unless_allowed(tdb):
+    now = int(time.time())
+    d = {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "B", "instrument_type": "daily_leveraged", "leverage": 3, "ts": now - 30}
+    pid = positions.register_real(FakeMD(), dict(d))
+    import pytest
+    with pytest.raises(ValueError, match="dubbeltryck"):
+        positions.register_real(FakeMD(), {**d, "ts": now - 10})                             # samma affär 20 s senare = dubbeltryck
+    assert db.one("SELECT COUNT(*) n FROM trades")["n"] == 1
+    positions.register_real(FakeMD(), {**d, "ts": now - 10, "allow_duplicate": True})        # medvetet två lika affärer
+    positions.register_real(FakeMD(), {**d, "qty": 11, "ts": now - 5})                       # annat antal är ok
+    assert db.one("SELECT COUNT(*) n FROM trades")["n"] == 3

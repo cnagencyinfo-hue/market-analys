@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 252 automatiska tester.
+- 253 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -78,10 +78,11 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Notiser | Larm som inte kom fram inom 12 h (ntfy nere) försvann för alltid; MÅL NÅTT/TID UT skapas bara en gång; klockhopp bakåt fördröjde STOPP-larm 2 h | **Rättat**: stop/mål/tid ut ges inte upp förrän efter 3 dygn; backoff ignorerar negativ tid |
 | Stoppbevakning | Riktig position som inte kunde beräknas gav bara en medium-händelse utan push; timeout för EN symbol pausade hela Yahoo | **Rättat**: push (high) "kan inte bevaka stop"; fel räknas per symbol |
 | Indata | `hold_days=-5` gav falskt "TID UT"; plan med ogiltigt mål 2, kurs i framtiden, obegränsad strategi-sträng | **Rättat** (validering) |
-| Drift | Skadad databas upptäcktes inte vid start | **Rättat**: `quick_check` + varning. **Kvar**: ingen idempotensnyckel (dubbelt nätverksanrop kan registrera två köp), inget lås mot två samtidiga instanser lokalt, trasig/tom disk på Render återskapar tom databas (varning finns) |
+| Drift | Skadad databas upptäcktes inte vid start | **Rättat**: `quick_check` + varning. **Kvar**: (dubbeltryck på samma affär avvisas numera) inget lås mot två samtidiga instanser lokalt, trasig/tom disk på Render återskapar tom databas (varning finns) |
 | Regression (omgång 3) | Min egen kurs-sanering kunde göra appen blind vid en verklig krasch >60 % (gårdagens kurs märkt LIVE, inget larm); reservutskicket upprepades varje 30 s; nätfel pausade symbolen upp till 6 h; många försenade STOP-larm skickades på en gång utan ålder | **Rättat** (andra gången jag rättar min egen rättning: ny sanering ×0,1…×10, ingen trovärdig kurs ⇒ "kan inte följa stop"-varning i stället för gammal kurs; reservlarm högst 1 ggr/h; nätfel pausar ≤ 2 min; bara senaste försenade larm per position skickas med "larm från HH:MM – kontrollera nuvarande kurs") |
 | Regression (omgång 4) | Verklig krasch >90 % / omvänd split gav bara ett "blind"-larm (högt, tystas nattetid, dedupe per dag); nätfel flaggade aldrig Yahoo; misslyckat reservutskick spärrade nästa försök | **Rättat**: kurs under stop men orimlig ⇒ kritiskt larm "STOP? … kontrollera" (dedupe per timme); nätfel i eget 5-minutersfönster; spärr bara efter lyckat utskick |
 | Regression (omgång 5) | Mitt eget "STOP?"-larm gick varje timme även när marknaden var stängd/kursen gammal, och slog falskt på pence/pund-skalfel; nätfel-räknaren rensades inte vid återhämtning; reservutskick kunde blockera bevakningen vid varje varv | **Rättat**: STOP? kräver öppen marknad, färsk kurs (≤30 min) och ingen skalfelsmönster (×0,01/×0,001/×100/×1000), högst en gång per dag; lyckad hämtning rensar nätfelsfönstret; reservutskick högst en gång per minut |
+| Dubbeltryck vid registrering | Två tryck på "Registrera" skapade två lika affärer (fel antal/PnL) | **Rättat**: identisk affär (samma antal, kurs, ±90 s) avvisas; `allow_duplicate` för avsiktliga dubbletter |
 
 ## 4. Vad som kan gå fel (riskbild)
 
