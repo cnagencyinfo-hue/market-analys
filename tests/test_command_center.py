@@ -391,12 +391,12 @@ def test_public_mode_requires_strong_token_host_and_secure_cookie(tmp_path, monk
         assert r.status_code == 303 and "secure" in r.headers["set-cookie"].lower() and "httponly" in r.headers["set-cookie"].lower()
         c.cookies.set("cc_token", good)
         assert c.get("/api/overview", headers={"X-Requested-With": "cc"}).status_code == 200
-    # brute force-skydd: efter 8 felaktiga försök blockeras även rätt token tillfälligt
+    # brute force-skydd: efter 8 felaktiga försök spärras fler gissningar – men rätt token släpps alltid in (ingen utelåsning av ägaren)
     with TestClient(server.app, base_url="https://min-app.onrender.com") as c:
         for _ in range(8):
             assert c.get("/?token=fel", follow_redirects=False).status_code == 403
         assert c.get("/?token=fel", follow_redirects=False).status_code == 429
-        assert c.get(f"/?token={good}", follow_redirects=False).status_code == 429
+        assert c.get(f"/?token={good}", follow_redirects=False).status_code == 303
     server.FAILS.clear()
 
 

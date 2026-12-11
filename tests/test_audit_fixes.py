@@ -415,3 +415,22 @@ def test_stop_hint_still_pushed_when_price_is_cached_and_bear_can_be_sold(tdb):
     v = positions.register_real(md2, {"side": "buy", "asset_id": "silver", "qty": 10, "price": 20, "instrument_name": "BEAR SILVER X2", "instrument_type": "daily_leveraged", "direction": -1, "leverage": 2, "ts": int(time.time()) - 600})
     positions.register_real(md2, {"side": "sell", "asset_id": "silver", "qty": 10, "price": 21, "instrument_id": v["instrument"]["id"], "direction": -1, "ts": int(time.time()) - 60, "proposal_id": None})
     assert positions._calc(v["id"])["open_qty"] == 0
+
+
+def test_valid_token_never_locked_out_and_bad_input_is_400(tmp_path, monkeypatch):
+    """Säkerhetsgranskning 2: främlingar ska inte kunna låsa ut ägaren; ogiltig indata ger 400, inte 500."""
+    from test_improvements import _client
+    server, c = _client(tmp_path, monkeypatch)
+    with c:
+        server.FAILS.clear()
+        for i in range(45):                                       # fyll den globala räknaren med felaktiga försök
+            c.get(f"/?token=BAD{i}", follow_redirects=False)
+        bad = c.get("/?token=BADX", follow_redirects=False)
+        assert bad.status_code == 429                              # felaktiga försök spärras
+        ok = c.get(f"/?token={server.token()}", follow_redirects=False)
+        assert ok.status_code == 303                               # men rätt token släpps alltid in
+        server.FAILS.clear()
+        h, ck = {"X-Requested-With": "cc"}, {"cc_token": server.token()}
+        assert c.get("/api/forward/replay?since=abc", cookies=ck, headers=h).status_code == 400
+        r = c.post("/api/capital", cookies=ck, headers=h, json={"capital": "notnum"})
+        assert r.status_code == 400 and "could not convert" not in r.text

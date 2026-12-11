@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 205 automatiska tester.
+- 206 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -62,6 +62,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Pengar | Insatsen räknade inte courtage och (i uppspelningen) inte spread i förlusten vid stop | **Rättat**; köpkortet visar nu att förlusten kan bli ca 50 % större med hävstång (dagligt ombalanserade certifikat slits av svängningar: 40–46 % av stopp förlorar mer än antaget, p95 ≈ +46 %) |
 | UI/logik | Beredskapslistan och kom-igång-listan krävde pappersaffärer som inte går att skapa i appen (kunde aldrig bli gröna) | **Rättat**: ersatta av Framåttest-affärer och beviskortet; "registrera första affär" |
 | Stoppalarm | En felaktig kurs (±20 % på en dag) kunde få dig att sälja i panik | **Rättat**: larmet går ändå men med uppmaning att kontrollera kursen |
+| Säkerhet (omgång 2, pentest) | Främling kunde låsa ägarens inloggning (40 felaktiga token → 429 även för rätt token); `since=abc` gav 500; råa Python-fel i svar; XFF styrbar lokalt; logout-kaka med andra attribut | **Rättat**: rätt token släpps alltid in, ogiltig indata ger 400, XFF används bara i publikt läge. Inga kritiska/höga fynd; default-deny, CSRF, CSP, SQL-parametrar, SSRF-citering och ReDoS höll. Kvar (info): `csv`-källa i config kan läsa filer/URL (ej nåbar via API), Actions pinnade till major-tagg, beroenden utan hash |
 
 ## 4. Vad som kan gå fel (riskbild)
 

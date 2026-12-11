@@ -195,7 +195,7 @@ FAILS: dict[str, list[float]] = {}
 
 def _client_ip(request: Request) -> str:
     """Sista värdet i X-Forwarded-For är det som proxyn (Render) själv la till – första värdet styrs av klienten och får inte användas."""
-    xff = request.headers.get("x-forwarded-for")
+    xff = request.headers.get("x-forwarded-for") if config.is_public() else None   # lokalt (ingen proxy) styrs headern av klienten → används inte
     return (xff.split(",")[-1].strip() if xff else (request.client.host if request.client else "?"))[:64]
 
 
@@ -267,9 +267,9 @@ def index(request: Request, t: str | None = None, token_q: str | None = None):
     tk = request.query_params.get("token")
     if tk:
         ip, now_ = _client_ip(request), time.time()
-        if _fail_count(ip, now_) >= 8 or _fail_count("*", now_) >= 40:      # per IP och totalt (skydd mot roterande IP)
-            raise HTTPException(429, "för många felaktiga försök – vänta 10 minuter")
-        if not _same(tk, token()):
+        if not _same(tk, token()):                                       # rätt token släpps alltid in – spärren gäller bara felaktiga försök (annars kan en främling låsa ut ägaren)
+            if _fail_count(ip, now_) >= 8 or _fail_count("*", now_) >= 40:      # per IP och totalt (skydd mot roterande IP)
+                raise HTTPException(429, "för många felaktiga försök – vänta 10 minuter")
             _fail_count(ip, now_, add=True)
             _fail_count("*", now_, add=True)
             raise HTTPException(403, "fel token")
@@ -633,7 +633,7 @@ def chat_hist(asset_id: str | None = None):
 def logout():
     """Rensar inloggningskakan i den här webbläsaren (token byts genom att ändra ANALYST_ACCESS_TOKEN i Render)."""
     r = Response(status_code=204)
-    r.delete_cookie("cc_token", path="/")
+    r.delete_cookie("cc_token", path="/", httponly=True, samesite="strict", secure=config.is_public())
     return r
 
 
@@ -670,8 +670,8 @@ def set_risk(body: dict):
 def set_capital(body: dict):
     try:
         prof = risk.set_capital(body.get("capital"))
-    except (ValueError, TypeError) as e:
-        raise HTTPException(400, str(e))
+    except (ValueError, TypeError):
+        raise HTTPException(400, "ogiltigt kapital – ange ett tal mellan 1 000 och 1 000 000 000 kr")
     strategies._SIG_CACHE.clear()
     return prof
 
@@ -796,7 +796,12 @@ def forward_replay(since: str = "start"):
     if since == "all":
         ts, days = 0, 4000
     else:
-        ts, days = (w["start_ts"] if since == "start" else int(time.time()) - int(max(7, min(int(since), 1100))) * 86400), 1095
+        if since != "start":
+            try:
+                n_days = int(max(7, min(int(since), 1100)))
+            except (TypeError, ValueError):
+                raise HTTPException(400, "since måste vara 'start', 'all' eller antal dagar")
+        ts, days = (w["start_ts"] if since == "start" else int(time.time()) - n_days * 86400), 1095
     from . import risk as _risk
     key = (ts if ts == 0 else ts // 3600, days, _risk.sizing_inputs(), json.dumps(_risk.profile(), sort_keys=True, default=str), strategies.profile_name(), int(time.time() // 900))
     out = _RCACHE.get(key)
