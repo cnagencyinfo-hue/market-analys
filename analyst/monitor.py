@@ -49,12 +49,19 @@ def split_suspect(price, chg_pct, stop=None, target=None) -> bool:
     return bool((stop and stop > prev * 1.3) or (target and target < prev * 0.7))
 
 
+_DIRECT_SENT: dict = {}                                                 # reservutskick: samma larm högst en gång per timme (annars upprepas det varje bevakningsvarv)
+
+
 def _alarm(kind: str, msg: str, sev: str, asset_id=None, proposal_id=None, position_id=None, dedupe: str | None = None):
     """Skriver händelsen (som sedan pushas). Går det inte att skriva (full disk, låst/trasig databas) skickas larmet direkt – ett STOP-larm får aldrig utebli tyst."""
     try:
         return db.event(kind, msg, sev, asset_id, proposal_id, position_id, dedupe=dedupe)
     except Exception:  # noqa: BLE001
-        if sev in ("critical", "high"):
+        key = dedupe or f"{kind}:{msg[:60]}"
+        if kind in ("stop_hit", "target_hit", "time_out", "stop_blind") and time.time() - _DIRECT_SENT.get(key, 0) > 3600:
+            _DIRECT_SENT[key] = time.time()
+            if len(_DIRECT_SENT) > 500:
+                _DIRECT_SENT.clear()
             try:
                 notify.send({"stop_hit": "STOP NÅDD", "target_hit": "MÅL NÅTT", "time_out": "TID UT"}.get(kind, kind), msg + " (larmet kunde inte sparas – databasen är inte skrivbar)", sev)
             except Exception:  # noqa: BLE001

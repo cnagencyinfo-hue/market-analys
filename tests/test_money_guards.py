@@ -305,7 +305,7 @@ def test_backoff_ignores_clock_that_jumped_back(tdb, monkeypatch):
 
 def test_monitor_counts_as_stale_after_repeated_failures():
     from analyst import server
-    server.STATE["workers"]["monitor"] = {"ok": False, "at": int(time.time()), "error": "x", "fails": 3}
+    server.STATE["workers"]["monitor"] = {"ok": False, "at": int(time.time()), "error": "x", "fails": 6}
     server.JOB_EVERY.setdefault("monitor", 60)
     assert "monitor" in server.stale_jobs()
     server.STATE["workers"]["monitor"] = {"ok": True, "at": int(time.time())}
@@ -348,3 +348,61 @@ def test_delayed_alarm_for_closed_position_is_not_sent(tdb, monkeypatch):
     sent = []
     notify.dispatch(lambda url, data, headers: sent.append(data), now=time.time())
     assert not sent and db.one("SELECT notified FROM events WHERE kind='stop_hit'")["notified"] == 1
+
+
+def test_real_crash_over_60_percent_still_alarms(tdb):
+    import json
+    md = marketdata.MarketData()
+    now = int(time.time())
+    rs, re_ = now - 3600 * 5, now + 3600 * 3
+    with db.tx() as c:
+        c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','1d',?,100,101,99,100,0,'t',?)", (rs - 86400, now))
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','1d',?,?,'t')", (json.dumps({"reg_start": rs, "reg_end": re_}), now))
+        c.execute("INSERT OR REPLACE INTO feed_meta(asset_id,tf,json,fetched_at,source) VALUES('gold','5m',?,?,'t')", (json.dumps({"price": 35.0, "price_ts": now, "reg_start": rs, "reg_end": re_}), now))
+        c.execute("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v,source,fetched_at) VALUES('gold','5m',?,40,41,34,35,0,'t',?)", (now // 300 * 300, now))
+    q = md.quote("gold", cache_only=True)
+    assert q["price"] == 35.0                                                   # kraschen (−65 %) är trovärdig och används: STOPP-larmet går
+    v = positions.register_real(FakeMD(), {"side": "buy", "asset_id": "gold", "qty": 10, "price": 50, "instrument_name": "B", "instrument_type": "daily_leveraged", "leverage": 3,
+                                           "plan": {"entry": 100, "stop": 95, "t1": 110, "hold_days": 10}, "ts": now - 600})
+    monitor.check_positions(md)
+    assert db.one("SELECT 1 x FROM events WHERE kind='stop_hit'") and v["id"]
+
+
+def test_fallback_alarm_is_not_repeated_every_cycle(tdb, monkeypatch):
+    import sqlite3
+    monitor._DIRECT_SENT.clear()
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda *a, **k: sent.append(a) or [])
+    real = db.event
+    monkeypatch.setattr(db, "event", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("full")))
+    for _ in range(5):
+        monitor._alarm("stop_hit", "STOP NÅDD: X", "critical", dedupe="stp:1:d")
+    monitor._alarm("buy_signal", "KÖP", "high", dedupe="b")                       # köpsignaler skickas inte som reserv
+    monkeypatch.setattr(db, "event", real)
+    assert len(sent) == 1
+
+
+def test_network_failure_pauses_symbol_only_briefly():
+    marketdata.SYM_FAIL.clear()
+    marketdata._sym_fail("X", "5m", net=True)
+    assert marketdata.SYM_FAIL[("X", "5m")][1] - time.time() <= 21
+    for _ in range(6):
+        marketdata._sym_fail("X", "5m", net=True)
+    assert marketdata.SYM_FAIL[("X", "5m")][1] - time.time() <= 121               # tak 2 min för nätfel
+    marketdata._sym_fail("Y", "1d")
+    assert marketdata.SYM_FAIL[("Y", "1d")][1] - time.time() >= 590                # trasig symbol (404/tomt): lång paus
+    marketdata.SYM_FAIL.clear()
+
+
+def test_only_latest_delayed_stop_alarm_per_position_is_sent_with_age_note(tdb, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "hemlig-topic-123456789012345")
+    monkeypatch.setattr(notify, "QUIET", (24, 0))
+    md = FakeMD(price=90.0)
+    v = _real_with_plan(md)
+    now = time.time()
+    for k, hrs in enumerate((60, 36, 12)):
+        eid = db.event("stop_hit", f"STOP NÅDD: P{k}", "critical", position_id=v["id"], dedupe=f"old{k}")
+        db.x("UPDATE events SET ts=? WHERE id=?", (int(now - hrs * 3600), eid))
+    sent = []
+    notify.dispatch(lambda url, data, headers: sent.append(data.decode()), now=now)
+    assert len(sent) == 1 and "P2" in sent[0] and "kontrollera nuvarande kurs" in sent[0]

@@ -81,8 +81,15 @@ def dispatch(transport=None, now: float | None = None) -> dict:
     # larm som förbrukar sin enda chans (stop/mål/tid ut) ges aldrig upp efter 12 h – de skickas när kanalen kommer tillbaka (upp till 3 dygn); övrigt: 12 h
     pend = db.q("SELECT * FROM events WHERE notified=0 AND severity IN ('high','critical') AND (ts>? OR (ts>? AND (severity='critical' OR kind IN ('target_hit','time_out')))) "
                 "ORDER BY CASE severity WHEN 'critical' THEN 0 ELSE 1 END, id", (now - 12 * 3600, now - 3 * 86400))
+    latest: dict = {}
+    for e in pend:                                           # av flera försenade stop-/målalarm för samma position skickas bara det senaste (annars en hög gamla larm på en gång)
+        if e["kind"] in ("stop_hit", "target_hit", "time_out") and e["position_id"]:
+            latest[(e["position_id"], e["kind"])] = max(latest.get((e["position_id"], e["kind"]), 0), e["id"])
     sent = counted = failed = 0
     for e in pend:
+        if e["kind"] in ("stop_hit", "target_hit", "time_out") and e["position_id"] and latest.get((e["position_id"], e["kind"])) != e["id"]:
+            db.x("UPDATE events SET notified=1 WHERE id=?", (e["id"],))
+            continue
         if quiet and e["severity"] != "critical":
             continue                                         # väntar tills tysta timmar slutat (inom 12 h-fönstret)
         if e["severity"] != "critical" and sent_h + counted >= MAX_PER_HOUR:
@@ -96,7 +103,10 @@ def dispatch(transport=None, now: float | None = None) -> dict:
         if fl["n"] and 0 <= now - (fl["last"] or 0) < min(600, 20 * 2 ** min(fl["n"], 5)):
             continue                                         # inga larm ges upp inom 12 h-fönstret (MÅL NÅTT/TID UT skapas bara en gång): växande paus mellan försök, max 10 min
         title = {"buy_signal": "KÖP", "target_hit": "MÅL NÅTT", "stop_hit": "STOP NÅDD", "time_out": "TID UT"}.get(e["kind"]) or (e["kind"] or "händelse")
-        res = send(title, e["message"], e["severity"], transport)
+        msg = e["message"]
+        if now - e["ts"] > 900:                              # försenat larm: säg det, så att ingen tror att kursen är aktuell
+            msg += f" [larm från {datetime.fromtimestamp(e['ts'], SE):%d/%m %H:%M} – kontrollera nuvarande kurs]"
+        res = send(title, msg, e["severity"], transport)
         for r in res:
             db.x("INSERT INTO notify_log(ts,event_id,channel,ok,info) VALUES(?,?,?,?,?)", (int(now), e["id"], r["channel"], 1 if r["ok"] else 0, r.get("info")))
         if not any(r["ok"] for r in res):

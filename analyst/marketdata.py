@@ -89,14 +89,15 @@ def consistent_suffix(rows: list[dict], tf: str) -> tuple[list[dict], int]:
 SYM_FAIL: dict = {}      # (symbol, tf) -> (antal fel i rad, pausad till)
 
 
-def _sym_fail(symbol: str, tf: str = "1d") -> None:
+def _sym_fail(symbol: str, tf: str = "1d", net: bool = False) -> None:
     k = (symbol, tf)                                                      # ett fel på 5-minutersdata ska inte pausa dagsdatat för samma symbol
     n = SYM_FAIL.get(k, (0, 0))[0] + 1
     if len(SYM_FAIL) > 2000:
         SYM_FAIL.clear()
-    SYM_FAIL[k] = (n, time.time() + min(6 * 3600, 600 * 2 ** min(n - 1, 5)))
+    # nät-/timeoutfel är oftast övergående: kort paus (≤ 2 min) så att bevakningen är tillbaka direkt när nätet är det; 400/404/tomt svar = trasig symbol: lång paus
+    SYM_FAIL[k] = (n, time.time() + (min(120, 20 * 2 ** min(n - 1, 3)) if net else min(6 * 3600, 600 * 2 ** min(n - 1, 5))))
     if len({k_[0] for k_, v in list(SYM_FAIL.items()) if v[1] > time.time()}) >= 10:     # många olika symboler samtidigt = källan har ändrats/ligger nere, inte enskilda dåliga symboler
-        HEALTH.fail("yahoo", "många symboler svarar 404/tomt samtidigt")
+        HEALTH.fail("yahoo", "många symboler svarar inte samtidigt (nät/404/tomt)")
 
 
 def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
@@ -117,7 +118,7 @@ def fetch_yahoo(symbol: str, tf: str, rng: str | None = None):
             HEALTH.fail("yahoo", f"HTTP {e.code}", rate_limited=e.code == 429)
         raise
     except Exception as e:  # noqa: BLE001
-        _sym_fail(symbol, tf)                                          # timeout/nätfel för EN symbol pausar den symbolen; hela Yahoo flaggas först när många olika symboler fallerar (_sym_fail)
+        _sym_fail(symbol, tf, net=True)                                # timeout/nätfel för EN symbol pausar den symbolen kort; hela Yahoo flaggas när många olika symboler fallerar (_sym_fail)
         raise
     res = (j.get("chart", {}).get("result") or [None])[0]
     if not res or not res.get("timestamp"):
@@ -181,9 +182,9 @@ def load_csv(path: str):
 
 def _sane_mask(d: pd.DataFrame) -> pd.Series:
     """True för rader som kan vara riktiga priser. Kräver ändliga positiva h/l/c, h ≥ l, stängning högst 5 % utanför dagens spann
-    och ett rimligt spann (låg ≥ 50 % och hög ≤ 200 % av stängningen: lägre/högre är datafel, t.ex. felaktig splitjustering eller en spik)."""
+    och ett rimligt spann (låg ≥ 30 % och hög ≤ 300 % av stängningen: mer är datafel, t.ex. felaktig splitjustering eller en spik; verkliga krascher på upp till −67 % under dagen släpps igenom)."""
     base = (d.h > 0) & (d.l > 0) & (d.c > 0) & (d.h >= d.l) & (d.c <= d.h * 1.05) & (d.c >= d.l * 0.95)
-    return base & np.isfinite(d.h) & np.isfinite(d.l) & np.isfinite(d.c) & (d.l >= d.c * 0.5) & (d.h <= d.c * 2.0)
+    return base & np.isfinite(d.h) & np.isfinite(d.l) & np.isfinite(d.c) & (d.l >= d.c * 0.3) & (d.h <= d.c * 3.0)
 
 
 def _num(df: pd.DataFrame) -> pd.DataFrame:
@@ -377,19 +378,17 @@ class MarketData:
             return {"asset_id": asset_id, "price": None, "freshness": use["freshness"]}
         meta = use["meta"]
         drows = d["bars"]
-        ref = drows[-1]["c"] if drows else None                      # senaste lagrade dagsstängning: en kurs långt utanför (×0,4…×2,5) är datafel, inte en rörelse
+        ref = drows[-1]["c"] if drows else None                      # senaste lagrade dagsstängning: en kurs utanför ×0,1…×10 är datafel (en verklig krasch på upp till −90 % ska fortfarande larma)
 
         def plausible(x):
-            return isinstance(x, (int, float)) and math.isfinite(x) and x > 0 and (not ref or 0.4 <= x / ref <= 2.5)
+            return isinstance(x, (int, float)) and math.isfinite(x) and x > 0 and (not ref or 0.1 <= x / ref <= 10)
         mp = meta.get("price")
         if plausible(mp):
             price, ts = mp, meta.get("price_ts") or rows[-1]["ts"]
         elif plausible(rows[-1]["c"]):
             price, ts = rows[-1]["c"], rows[-1]["ts"]                  # tidsstämpeln följer med kursen: en gammal stapelkurs blir inte "färsk"
-        elif ref:
-            price, ts = ref, drows[-1]["ts"]
-        else:
-            return {"asset_id": asset_id, "price": None, "freshness": use["freshness"]}
+        else:                                                          # ingen trovärdig kurs: hellre INGEN kurs (bevakningen varnar "kan inte följa stop") än gårdagens kurs märkt LIVE
+            return {"asset_id": asset_id, "price": None, "freshness": {**use["freshness"], "state": "NO_DATA", "label": "OTROVÄRDIG KURS"}}
         prev = None
         if drows:
             rs = meta.get("reg_start") or d["meta"].get("reg_start")

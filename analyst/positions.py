@@ -305,7 +305,7 @@ def _register_real_tx(md, d, side, qty, price, fees, ts, up):
                 if not (st0 < e0 < t10):
                     raise ValueError("planen måste ha stop < entry < mål")
                 t20 = float(pp.get("t2") or t10)
-                hold = int(pp.get("hold_days") or 20)
+                hold = int(pp["hold_days"]) if pp.get("hold_days") is not None else 20
                 if not (all(math.isfinite(v) for v in (e0, st0, t10, t20)) and t20 >= t10):
                     raise ValueError("planens nivåer måste vara ändliga tal och mål 2 minst lika högt som mål 1")
                 if not 1 <= hold <= 400:

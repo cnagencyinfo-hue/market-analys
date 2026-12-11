@@ -17,7 +17,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 - Autentisering: token + cookie (httponly, strict), CSRF-header, Origin-kontroll, host-kontroll, brute-force-spärr, inga SQL-injektioner (parametriserad SQL), ingen `eval`/pickle, CSP utan inline-script, DB-lås och WAL.
 - Dataskydd: konsistenta dagsstaplar, kapar historik före glapp, filtrerar bort orimliga stapelvärden, dubblettskydd per dag.
 - Statistikmodulen (`stats.py`) är matematiskt korrekt: Holm, BH, Wilson, Deflated Sharpe, blockbootstrap, klusterrobust p, Monte Carlo av veckor.
-- 242 automatiska tester.
+- 247 automatiska tester.
 
 ## 3. Vad som var dåligt / kryphål, och vad som är rättat
 
@@ -78,6 +78,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Stoppbevakning | Riktig position som inte kunde beräknas gav bara en medium-händelse utan push; timeout för EN symbol pausade hela Yahoo | **Rättat**: push (high) "kan inte bevaka stop"; fel räknas per symbol |
 | Indata | `hold_days=-5` gav falskt "TID UT"; plan med ogiltigt mål 2, kurs i framtiden, obegränsad strategi-sträng | **Rättat** (validering) |
 | Drift | Skadad databas upptäcktes inte vid start | **Rättat**: `quick_check` + varning. **Kvar**: ingen idempotensnyckel (dubbelt nätverksanrop kan registrera två köp), inget lås mot två samtidiga instanser lokalt, trasig/tom disk på Render återskapar tom databas (varning finns) |
+| Regression (omgång 3) | Min egen kurs-sanering kunde göra appen blind vid en verklig krasch >60 % (gårdagens kurs märkt LIVE, inget larm); reservutskicket upprepades varje 30 s; nätfel pausade symbolen upp till 6 h; många försenade STOP-larm skickades på en gång utan ålder | **Rättat** (andra gången jag rättar min egen rättning: ny sanering ×0,1…×10, ingen trovärdig kurs ⇒ "kan inte följa stop"-varning i stället för gammal kurs; reservlarm högst 1 ggr/h; nätfel pausar ≤ 2 min; bara senaste försenade larm per position skickas med "larm från HH:MM – kontrollera nuvarande kurs") |
 
 ## 4. Vad som kan gå fel (riskbild)
 

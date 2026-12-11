@@ -69,7 +69,7 @@ def stale_jobs(now: float | None = None) -> list[str]:
             out.append(name)
         elif w and now - w["at"] > max(600, 5 * every + 300):
             out.append(name)
-        elif w and name == "monitor" and w.get("fails", 0) >= 3:                  # bevakningen kraschar varje varv (t.ex. full disk): jobbet "lever" men larmar inte
+        elif w and name == "monitor" and w.get("fails", 0) >= 6:                  # bevakningen kraschar varje varv (t.ex. full disk): jobbet "lever" men larmar inte
             out.append(name)
     return out
 
