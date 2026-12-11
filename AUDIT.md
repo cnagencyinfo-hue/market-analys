@@ -126,5 +126,8 @@ Bootstrap-intervall (block), permutationstest, **klusterrobust p-värde** (per m
 4. Ändra kapital under "Ändra kapital" om du vill ha rätt kronbelopp.
 5. Kontrollera produktens barriär/finansieringsnivå och courtageklass på Avanza innan första riktiga affär.
 6. Uppsök en gratis pingtjänst (t.ex. UptimeRobot) mot `/healthz` så att tjänsten inte somnar under börstid.
+7. Lägg alltid ett **eget stop-loss/trailing-stop hos Avanza** när du köpt: appen kan inte flytta stop på en öppen position och kan bara larma (ntfy), den säljer aldrig.
+8. Börja med **små insatser eller övningsläget** tills Framåttest har fler veckor; just nu går resultatet inte att skilja från tur (DSR ca 8 %).
+9. Efter varje omstart på Render: ge appen 1–2 minuter att värma upp uppspelningen innan du bedömer siffrorna i Framåttest.
 
 *Inte finansiell rådgivning. Ingenting här är en prognos.*
