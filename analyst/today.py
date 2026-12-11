@@ -37,8 +37,7 @@ def checklist() -> list[dict]:
     return [
         {"id": "ask_ai", "label": "Fråga AI-analytikern något", "done": n("SELECT COUNT(*) n FROM chat WHERE role='user'") > 0},
         {"id": "watch", "label": "Bevaka ett läge (knappen Bevaka)", "done": n("SELECT COUNT(*) n FROM proposals WHERE user_state IN ('BEVAKAS','PAPER','VERKLIG')") > 0},
-        {"id": "paper_open", "label": "Öppna din första övningsaffär (paper trading)", "done": n("SELECT COUNT(*) n FROM positions WHERE mode='paper'") > 0},
-        {"id": "paper_closed", "label": "Stäng en övningsaffär och se resultatet", "done": n("SELECT COUNT(*) n FROM positions WHERE mode='paper' AND state='closed'") > 0},
+        {"id": "real_first", "label": "Registrera din första affär (när du själv handlat hos mäklaren)", "done": n("SELECT COUNT(*) n FROM positions WHERE mode='real'") > 0},
         {"id": "journal", "label": "Skriv en rad i journalen om varför du gjorde affären", "done": n("SELECT COUNT(*) n FROM journal") > 0},
     ]
 

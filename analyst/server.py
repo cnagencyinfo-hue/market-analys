@@ -971,7 +971,7 @@ RS = {"thread": None}
 
 @app.get("/api/research")
 def get_research():
-    return {"latest": research.latest(), "state": research.STATE, "readiness": research.readiness(md)}
+    return {"latest": research.latest(), "state": research.STATE, "readiness": research.readiness(md, forward_cached())}
 
 
 @app.post("/api/research/run")

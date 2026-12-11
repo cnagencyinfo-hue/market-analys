@@ -145,18 +145,22 @@ def latest() -> dict | None:
     return json.loads(r["json"]) if r else None
 
 
-def readiness(md) -> dict:
-    """Checklista innan riktiga pengar. Alla kriterier bestäms i förväg."""
+def readiness(md, fwd: dict | None = None) -> dict:
+    """Checklista innan riktiga pengar. Alla kriterier bestäms i förväg. Pappershandel går inte längre att göra i appen: Framåttestet (live-signaler sedan teststart,
+    utvärderade utan efterhandsurval) och beviskortet (överskott mot slumpköp) ersätter den."""
     from . import positions, risk
-    res, st = latest(), positions.stats(md, "paper")
+    res = latest()
+    tot = ((fwd or {}).get("total") or {}).get("1") or {}
+    n_closed = int(tot.get("closed") or 0)
+    sv = db.setting("edge_cache", None)
+    rows = (sv or {}).get("rows") or []
+    holm = [r for r in rows if r.get("holm")]
     checks = [
         {"id": "research", "label": "Walk-forward-test: fördel out-of-sample (n≥30, snitt-R>0, p≤0,10)", "ok": bool(res and res.get("verdict") == "PRELIMINÄRT_OK"),
          "detail": (res or {}).get("verdict_text", "Inget test körts ännu.")},
-        {"id": "paper_n", "label": "Minst 30 avslutade pappersaffärer", "ok": st["n_closed"] >= 30, "detail": f"{st['n_closed']} avslutade"},
-        {"id": "paper_pf", "label": "Pappershandel: positivt resultat efter kostnader (profit factor > 1)", "ok": bool(st["profit_factor"] and st["profit_factor"] > 1 and st["realized"] > 0),
-         "detail": f"realiserat {st['realized']:,.0f}, profit factor {round(st['profit_factor'], 2) if st['profit_factor'] else '–'}"},
-        {"id": "paper_dd", "label": "Max drawdown i pappershandel ryms inom din förlustgräns", "ok": st["n_closed"] > 0 and st["max_drawdown"] <= risk.profile()["weekly_loss_limit"] * 2,
-         "detail": f"max drawdown {st['max_drawdown']:,.0f}"},
+        {"id": "fwd_n", "label": "Framåttest: minst 30 avslutade live-affärer (utan hävstång)", "ok": n_closed >= 30, "detail": f"{n_closed} avslutade"},
+        {"id": "edge", "label": "Beviskortet: minst en strategi klarar korrigering för många tester mot slumpköp", "ok": bool(holm),
+         "detail": ("klarar: " + ", ".join(f"{r['cls']}/{r['name']}" for r in holm)) if holm else ("ingen klarar än" if rows else "bevisprövningen har inte körts")},
     ]
     return {"ready": all(c["ok"] for c in checks), "checks": checks,
             "note": "Kriterierna är förhandsbestämda. 'Redo' betyder inte att förlust är osannolik – börja med små belopp och låg hävstång."}

@@ -205,7 +205,7 @@ def test_today_summary_mood_headline_and_next_event(tmp_path, monkeypatch):
         H = {"X-Requested-With": "cc"}
         t = c.get("/api/today", headers=H).json()                                       # tom databas: ingen krasch
         assert t["mood"]["label"] == "Okänd" and "Lugnt" in t["headline"] and t["hot"] == [] and t["next_event"] is None
-        assert [x["id"] for x in t["checklist"]] == ["ask_ai", "watch", "paper_open", "paper_closed", "journal"] and not any(x["done"] for x in t["checklist"])
+        assert [x["id"] for x in t["checklist"]] == ["ask_ai", "watch", "real_first", "journal"] and not any(x["done"] for x in t["checklist"])
         spec = {f"u{k}": A("MÖJLIG ENTRY" if k == 0 else "BEVAKA" if k < 3 else "AVVAKTA", 70, uptrend=k < 8) for k in range(10)}
         _seed(spec)
         db.x("UPDATE analysis_latest SET json=json")                                   # (nöjd med seed)
@@ -224,9 +224,9 @@ def test_today_checklist_follows_what_the_user_actually_did(tdb):
     from analyst import today
     assert not any(x["done"] for x in today.checklist())
     db.x("INSERT INTO chat(ts,asset_id,role,content) VALUES(1,NULL,'user','hej')")
-    db.x("INSERT INTO positions(mode,asset_id,state,opened_at) VALUES('paper','gold','open',1)")
+    db.x("INSERT INTO positions(mode,asset_id,state,opened_at) VALUES('real','gold','open',1)")
     done = {x["id"]: x["done"] for x in today.checklist()}
-    assert done == {"ask_ai": True, "watch": False, "paper_open": True, "paper_closed": False, "journal": False}
+    assert done == {"ask_ai": True, "watch": False, "real_first": True, "journal": False}
     db.x("UPDATE positions SET state='closed'")
     db.x("INSERT INTO journal(ts,kind,reason) VALUES(1,'entry','test')")
     db.x("INSERT INTO proposals(id,asset_id,created_at,user_state) VALUES('p1','gold',1,'BEVAKAS')")

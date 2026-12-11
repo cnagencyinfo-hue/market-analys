@@ -60,6 +60,7 @@ Fyra oberoende genomgångar (säkerhet, robusthet/dataintegritet, backtest-/stra
 | Pengar | Öppen risk räknades mot planens entry i stället för faktisk ingång (−42 % för låg) | **Rättat** |
 | Pengar | Köp-push och grindar tillät dubbel position i samma tillgång; dubbla pushar per händelse | **Rättat** |
 | Pengar | Insatsen räknade inte courtage och (i uppspelningen) inte spread i förlusten vid stop | **Rättat**; köpkortet visar nu att förlusten kan bli ca 50 % större med hävstång (dagligt ombalanserade certifikat slits av svängningar: 40–46 % av stopp förlorar mer än antaget, p95 ≈ +46 %) |
+| UI/logik | Beredskapslistan och kom-igång-listan krävde pappersaffärer som inte går att skapa i appen (kunde aldrig bli gröna) | **Rättat**: ersatta av Framåttest-affärer och beviskortet; "registrera första affär" |
 | Stoppalarm | En felaktig kurs (±20 % på en dag) kunde få dig att sälja i panik | **Rättat**: larmet går ändå men med uppmaning att kontrollera kursen |
 
 ## 4. Vad som kan gå fel (riskbild)
@@ -88,7 +89,6 @@ Bootstrap-intervall (block), permutationstest, **klusterrobust p-värde** (per m
 - Pinna GitHub Actions till commit-SHA (kunde inte slås upp härifrån). Lås exakta beroenden med lockfile.
 - Städa bort död UI-kod (renderJournal, renderProposals m.fl.).
 - Mark-to-market-nedgång (nu mäts nedgång vid avslut).
-- Beredskapslistan på Bevis-sidan kräver pappersaffärer som inte går att skapa i nuvarande UI.
 
 ## 7. Det här måste du göra själv
 
