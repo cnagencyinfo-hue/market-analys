@@ -840,3 +840,20 @@ def test_tradingview_symbols_cover_whole_watchlist_and_endpoint(tdb):
     assert tv.symbol("???") is None and tv.symbol(None) is None
     u = tv.embed_url("NASDAQ:NDX", "bogus")
     assert u.startswith("https://s.tradingview.com/widgetembed/") and "interval=15" in u and "NASDAQ%3ANDX" in u
+
+
+def test_scanner_bull_status_three_states(monkeypatch):
+    import datetime as dt
+    from analyst import hours, scanner
+    Z = hours.TZ
+    fr_open = {"market_open": True, "age_s": 30}
+    real = hours.judge
+    for when, expect in ((dt.datetime(2026, 12, 11, 17, 0, tzinfo=Z), "open"),      # fredag eftermiddag: allt öppet
+                         (dt.datetime(2026, 12, 11, 22, 30, tzinfo=Z), "venue"),    # kväll: terminerna rör sig, certifikaten stängda
+                         (dt.datetime(2026, 12, 12, 12, 0, tzinfo=Z), "venue")):    # lördag med öppen (krypto-lik) marknad
+        monkeypatch.setattr(hours, "judge", lambda fr, price, name="", now=None, _w=when: real(fr, price, name, _w))
+        assert scanner._bull({"freshness": fr_open, "price": 10.0}, "Guld") == expect
+    monkeypatch.setattr(hours, "judge", real)
+    assert scanner._bull(None, "x") is None
+    monkeypatch.setattr(hours, "judge", lambda *a, **k: real(*a[:3], now=dt.datetime(2026, 12, 11, 17, 0, tzinfo=Z)))
+    assert scanner._bull({"freshness": {"market_open": False, "age_s": 7200}, "price": 10.0}, "Guld") == "closed"

@@ -76,35 +76,41 @@ MAX_QUOTE_AGE_S = 900          # äldre kurs än 15 min under öppen marknad = v
 EARLY_CLOSE = {"FTSE 100": dt.time(17, 25)}      # Nordnet: FTSE 100 Bull/Bear stänger 17:25 (Turbos/Minis 21:55)
 
 
+def judge(fr: dict | None, price, name: str = "", now: dt.datetime | None = None) -> dict:
+    """Ren bedömning utan nätverk/databas: certifikatens handelsplats + underliggande marknad + kursens ålder.
+    fr = kursens freshness (market_open, age_s). Okänt räknas som INTE ok."""
+    n = (now or dt.datetime.now(TZ)).astimezone(TZ)
+    reasons: list[str] = []
+    v = status(n)
+    venue_open = v["open"]
+    if not venue_open:
+        reasons.append(v["reason"])
+    else:
+        for key, t in EARLY_CLOSE.items():
+            if key in (name or "").upper() and n.time() > t:
+                venue_open = False
+                reasons.append(f"Stängt för {name.title()} Bull/Bear efter {t.strftime('%H:%M')}.")
+    fr = fr or {}
+    und_open, age = fr.get("market_open"), fr.get("age_s")
+    if und_open is False:
+        reasons.append("Underliggande marknad är stängd – kursen är gammal och produkten har inget riktigt pris.")
+    elif price is None:
+        reasons.append("Ingen pålitlig kurs just nu – kan inte kontrollera att marknaden är öppen.")
+    elif und_open is None:
+        reasons.append("Kan inte avgöra om marknaden är öppen – kontrollera själv.")
+    elif age is None or age > MAX_QUOTE_AGE_S:
+        reasons.append(f"Kursen är {'okänd' if age is None else str(age // 60) + ' min'} gammal – inget köpförslag förrän den är färsk.")
+    return {"ok": not reasons, "reasons": reasons, "underlying_open": und_open, "venue_open": venue_open}
+
+
 def tradable(md, asset_id: str, live: bool = True, now: dt.datetime | None = None) -> dict:
     """Går just den här tillgångens BULL att köpa med ett riktigt läge nu? Kräver BÅDE att certifikatens handelsplats är öppen
     OCH att den underliggande marknaden är öppen med en färsk kurs (annars är priset i produkten en gissning från utställaren).
-    Returnerar {ok, reasons[], underlying_open}. Kan något inte kontrolleras räknas det som INTE ok (hellre vänta än föreslå fel)."""
+    Kan något inte kontrolleras räknas det som INTE ok (hellre vänta än föreslå fel)."""
     from . import db
-    reasons: list[str] = []
-    n = (now or dt.datetime.now(TZ)).astimezone(TZ)
-    v = status(n)
-    if not v["open"]:
-        reasons.append(v["reason"])
-    else:
-        nm = (db.one("SELECT name FROM assets WHERE id=?", (asset_id,)) or {"name": ""})["name"].upper()
-        for key, t in EARLY_CLOSE.items():
-            if key in nm and n.time() > t:
-                reasons.append(f"Stängt för {nm.title()} Bull/Bear efter {t.strftime('%H:%M')}.")
-    und_open = None
+    name = (db.one("SELECT name FROM assets WHERE id=?", (asset_id,)) or {"name": ""})["name"].upper()
     try:
         q = md.quote(asset_id, cache_only=not live)
-        fr = q.get("freshness") or {}
-        und_open = fr.get("market_open")
-        age = fr.get("age_s")
-        if und_open is False:
-            reasons.append("Underliggande marknad är stängd – kursen är gammal och produkten har inget riktigt pris.")
-        elif q.get("price") is None:
-            reasons.append("Ingen pålitlig kurs just nu – kan inte kontrollera att marknaden är öppen.")
-        elif und_open is None:
-            reasons.append("Kan inte avgöra om marknaden är öppen – kontrollera själv.")
-        elif age is None or age > MAX_QUOTE_AGE_S:
-            reasons.append(f"Kursen är {'okänd' if age is None else str(age // 60) + ' min'} gammal – inget köpförslag förrän den är färsk.")
+        return judge(q.get("freshness"), q.get("price"), name, now)
     except Exception:
-        reasons.append("Kunde inte kontrollera marknadens status – inget köpförslag just nu.")
-    return {"ok": not reasons, "reasons": reasons, "underlying_open": und_open}
+        return {"ok": False, "reasons": ["Kunde inte kontrollera marknadens status – inget köpförslag just nu."], "underlying_open": None, "venue_open": status(now)["open"]}

@@ -151,6 +151,17 @@ def _percentiles(vals: dict) -> dict:
     return out
 
 
+def _bull(q, name):
+    """Går en BULL på tillgången att handla nu? ('open' | 'venue' = marknaden öppen men certifikaten stängda | 'closed' | None=okänt)"""
+    from . import hours
+    if not q:
+        return None
+    j = hours.judge(q.get("freshness"), q.get("price"), name)
+    if j["ok"]:
+        return "open"
+    return "venue" if (j["underlying_open"] and not j["venue_open"]) else "closed"
+
+
 def rank(md, force: bool = False) -> dict:
     if not force and _CACHE["v"] and time.time() - _CACHE["t"] < 20:
         return _CACHE["v"]
@@ -180,6 +191,7 @@ def rank(md, force: bool = False) -> dict:
                       "uptrend": bool(a and a.get("ok") and a.get("uptrend")), "downtrend": bool(a and a.get("ok") and a.get("downtrend")),
                       "cls": asset_class(asset["grp"]), "spark": [round(b["c"], 4) for b in bars[-40:]],
                       "market_open": None if not q else (q["freshness"]["state"] not in ("STÄNGD", "NO_DATA")),
+                      "bull": _bull(q, asset["name"]),
                       "signal": _signal(a, blackout, asset["id"]),
                       "freshness": q["freshness"]["label"] if q else None})
     out = {"ts": int(time.time()), "items": tiering(items), "thresholds": {"hot": HOT_MIN, "watch": WATCH_MIN},

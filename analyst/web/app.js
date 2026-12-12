@@ -575,7 +575,7 @@ function renderAssets() {
   const items = (S.scan?.items || []).filter(i => i.cls === S.cls).map(mg), buys = buyItems().map(mg), bid = new Set(buys.map(i => i.id));
   const rest = items.filter(i => !bid.has(i.id)).sort((a, b) => (b.heat || 0) - (a.heat || 0));
   $('#clsName').textContent = `${CLSN[S.cls]} · ${items.length}`;
-  const sig = JSON.stringify([S.cls, S.assetId, S.bq, buys.map(i => [i.id, i.change_pct]), rest.map(i => [i.id, i.change_pct, i.market_open])]);
+  const sig = JSON.stringify([S.cls, S.assetId, S.bq, buys.map(i => [i.id, i.change_pct]), rest.map(i => [i.id, i.change_pct, i.market_open, i.bull])]);
   if (sig === S._listSig) return; S._listSig = sig;
   const pend = items.filter(i => i.tier === 'pending').length;
   $('#assetList').innerHTML = `<div class="hsec buyh"><span>Köpläge nu</span><b>${S.bq ? buys.filter(i => S.bq[i.id] !== false).length : buys.length}${S.bq && buys.some(i => S.bq[i.id] === false) ? ' <small class="mut">+' + buys.filter(i => S.bq[i.id] === false).length + ' väntar</small>' : ''}</b></div>` + (buys.map(i => assetRow(i, true)).join('') || '<div class="inact-note">Inga just nu</div>') +
@@ -601,7 +601,8 @@ function spark(v, up) {
   const pts = v.map((x, k) => `${(k / (v.length - 1) * w).toFixed(1)},${(h - 1 - (x - lo) / rng * (h - 2)).toFixed(1)}`).join(' ');
   return `<svg class="spark ${up ? 'up' : 'dn'}" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 }
-const mkt = i => i.market_open === false ? '<span class="mk off" title="Marknaden är stängd – kursen rör sig inte just nu">● stängd</span>' : i.market_open ? '<span class="mk on" title="Marknaden är öppen – kursen rör sig live">● online</span>' : '';
+const mkt = i => i.bull === 'open' ? '<span class="mk on" title="Marknaden och certifikatens handelsplats är öppna – BULL går att handla nu">● BULL öppen</span>' : i.bull === 'venue' ? '<span class="mk warn" title="Underliggande marknad rör sig men BULL/BEAR-handeln är stängd (kväll/natt/helg/helgdag) – du kan inte köpa eller sälja nu">● marknad öppen · BULL stängd</span>' : mktOld(i);
+const mktOld = i => i.market_open === false ? '<span class="mk off" title="Marknaden är stängd – kursen rör sig inte just nu">● stängd</span>' : i.market_open ? '<span class="mk on" title="Marknaden är öppen – kursen rör sig live">● online</span>' : '';
 function sigBadge(i) { const g = SIG[(i.signal || {}).kind || 'none']; return g[1] ? `<span class="sig ${g[0]}" title="${esc(i.signal.text)}">${esc(i.signal.text)}</span>` : ''; }
 function assetRow(i, big) {
   const up = (i.spark && i.spark.length > 1) ? i.spark[i.spark.length - 1] >= i.spark[0] : (i.change_pct ?? 0) >= 0;

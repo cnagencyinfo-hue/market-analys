@@ -172,7 +172,7 @@ html,body{background:radial-gradient(1200px 600px at 20% -10%,#12203a 0%,transpa
 .sig{font-size:10px;font-weight:800;letter-spacing:.4px;padding:2px 7px;border-radius:6px;white-space:nowrap}
 .sig.buy{background:linear-gradient(90deg,#1fbf7f,#5be3ae);color:#04130c}.sig.watch{background:#3a2f0c;color:var(--yel);border:1px solid #6a5a1d}.sig.blk{background:#2a1018;color:#ff9aa6;border:1px solid #6a2430}
 .asset.buyrow{background:linear-gradient(90deg,rgba(46,204,143,.12),transparent);border-left-color:var(--up)}
-.mk{font-size:10px;color:var(--mut)}.mk.on{color:var(--up)}.mk.off{color:#5a6a85}
+.mk{font-size:10px;color:var(--mut)}.mk.on{color:var(--up)}.mk.off{color:#5a6a85}.mk.warn{color:#e0a030}
 .asset .pr{display:flex;flex-direction:column;align-items:flex-end}.spark{display:block;margin-bottom:1px}.spark.up{color:var(--up)}.spark.dn{color:var(--dn)}
 .asset{border-radius:0}.asset:hover{background:#121d31}
 /* plankort */
