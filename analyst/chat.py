@@ -41,8 +41,14 @@ GLOSSARY = {
     "r": ("R (risk-enhet)", "Din risk i en affär räknas som 1R. Vinner du dubbla risken har du +2R, stoppas du ut −1R. Gör olika affärer jämförbara."),
     "walkforward": ("Walk-forward / out-of-sample", "Reglerna väljs på äldre data och testas på nyare data de aldrig sett. Det är det ärliga testet – annars är det lätt att lura sig själv."),
     "likviditet": ("Likviditet", "Hur lätt det är att köpa och sälja utan att priset rör sig. Stora index, guld och storbolag har hög likviditet."),
+    "aterstallning": ("Återställningsnivå (Reset Level)", "Morgan Stanleys BULL/BEAR AVA har en nivå strax över finansieringsnivån (2–15 % över, olika per produkt – står som Reset Level på produktsidan). Når underliggande den under dagen ombalanseras produkten direkt: i en X10 med 2 % buffert finns då bara ca 18 % kvar, och förlusten är låst även om kursen vänder samma dag."),
+    "finansieringsniva": ("Finansieringsnivå", "Priset i underliggande där BULL-produkten är värd noll (referenskurs × (1 − 1/hävstång) efter dagens ombalansering). Produktens värde följer avståndet mellan kursen och den nivån."),
+    "effektiv": ("Effektiv hävstång", "Hävstången just nu: kurs ÷ (kurs − finansieringsnivå). Faller kursen under dagen stiger den – en X10 som tappat 5 % sedan ombalanseringen har effektivt x20. Den återställs till produktens hävstång vid nästa ombalansering."),
+    "stangning": ("Sälj innan certifikatet stänger", "BULL AVA går bara att handla 08:15–22:00 (råvaror, USA-index, USA-aktier) eller 09:00–17:25 (svenska aktier, övriga index). Efter stängning rör sig underliggande ändå, men du kan inte sälja förrän nästa öppning – ett gap går rakt in i produkten × hävstången. Inför helg är du låst i ca 60 timmar. Sälj senast ca 15 min före stängning om planen inte ska hållas över natten: spreaden vidgas nära stängning."),
 }
-ALIASES = {"entry": ("entry", "ingång", "köppris"), "stop": ("stop", "stoploss", "stop-loss", "nödbroms"), "mal": ("mål", "target", "vinstmål"),
+ALIASES = {"aterstallning": ("återställningsnivå", "återställning", "reset level", "reset-nivå", "resetnivå"), "finansieringsniva": ("finansieringsnivå", "financing level"),
+           "effektiv": ("effektiv hävstång", "verklig hävstång", "faktisk hävstång"), "stangning": ("stänger", "stängning", "låses", "låst", "sälja innan", "sälj innan", "hålla över natten", "över natten", "över helgen"),
+           "entry": ("entry", "ingång", "köppris"), "stop": ("stop", "stoploss", "stop-loss", "nödbroms"), "mal": ("mål", "target", "vinstmål"),
            "rr": ("risk/reward", "risk reward", "r/r", "riskreward"), "atr": ("atr",), "rsi": ("rsi",), "macd": ("macd",), "trend": ("trend", "sma200", "sma 200", "200-dagars"),
            "stod": ("stöd", "support"), "motstand": ("motstånd", "resistance"), "gap": ("gap", "glapp"), "hävstång": ("hävstång", "leverage", "hävstången"),
            "bull": ("bull", "bear"), "mini": ("mini-future", "mini future", "knock-out", "knockout", "knock out", "mini"), "ombalansering": ("ombalans",),
@@ -72,6 +78,7 @@ SYSTEM = """Du är marknadsanalytikern och beslutsmotorn i ett privat trading-da
 - Fundamenta, makro och nyheter är INTE verifierade av systemet – säg det om frågan rör dem.
 - Var beslutsam och konkret: ge en tydlig slutsats (KÖP / VÄNTA / UNDVIK) med insats, stop, mål och längsta hållning (max 7 dagar) när underlaget har dem, och säg rakt ut när det inte finns något bra läge. Rekommendera aldrig ett läge som inte går att handla nu (stängd marknad/produkt).
 - Du lägger inga order och ändrar inga positioner. Det här är inte finansiell rådgivning; ingen vinst kan lovas.
+- Du är expert på BULL/BEAR AVA (Morgan Stanley, daglig hävstång). Använd selected.bull när det finns: sälj-senast-tid före certifikatets stängning, natt-/helggap i produkten, återställningsnivån (förlusten låses när den nås under dagen), effektiv hävstång, nötning och historiskt bästa hävstång. Säg alltid om planen kräver att positionen hålls över natten/helg medan certifikatet är stängt, och att stop inte skyddar mot gap. Säg att Reset Level/Financing Level är uppskattade om reset_estimated är true – produktsidan är facit.
 - Om underlag saknas (ingen data/analys): säg det rakt ut.
 - Skriv kort och konkret på svenska, förklara facktermer med en halv mening och avsluta med vad som ska göras härnäst."""
 
@@ -116,6 +123,18 @@ def context(md, asset_id: str | None) -> dict:
                                    "drawings": [{k: d.get(k) for k in ("id", "kind", "label", "price", "p1", "p2")} for d in j["drawings"]],
                                    "forecast": {"probabilities": fc.get("probabilities"), "confirm": fc.get("confirm"), "invalidate": fc.get("invalidate"),
                                                 "horizon_bars": fc.get("horizon_bars"), "method": fc.get("method")}}
+                try:
+                    from . import bull, playbook, strategies
+                    a = db.one("SELECT name,grp,yahoo FROM assets WHERE id=?", (asset_id,)) or {}
+                    cls = playbook.asset_class(a.get("grp") or "")
+                    sf = strategies.signal_for(asset_id) or {}
+                    hold = int(sf.get("hold") or (j["plan"] or {}).get("horizon_bars") or 5)
+                    b = bull.brief(asset_id, a.get("name") or asset_id, cls, a.get("grp"), a.get("yahoo"), float(risk.LEV_CAP.get(cls, 2)), hold, u_now=j.get("close"),
+                                   max_loss_pct=float(risk.profile()["max_loss_pct_of_stake"]), strategy_key=sf.get("strategy"))
+                    ctx["selected"]["bull"] = {k: b[k] for k in ("lev", "hold_days", "window", "sell_by", "levels", "reset_estimated", "night", "weekend", "max_safe_leverage",
+                                                                 "decay", "best_leverage", "intraday_only", "verdict", "points")}
+                except Exception:  # noqa: BLE001 – BULL-underlaget är ett tillägg, chatten ska fungera utan det
+                    pass
     return ctx
 
 
@@ -138,6 +157,10 @@ def rule_based(question: str, ctx: dict, asset_id: str | None) -> tuple[str, lis
     if term and any(k in ql for k in ("vad är", "vad betyder", "förklara", "vad innebär", "betyder", "what is", "vad gör")) and not any(k in ql for k in ("det jag ser", "sidan", "charten")):
         title, text = GLOSSARY[term]
         return f"{title}: {text}", []
+    if sel and sel.get("bull") and any(k in ql for k in ("stänger", "stängning", "låses", "låst", "sälja innan", "sälj innan", "över natten", "över helgen", "återställ", "reset", "hur länge kan jag hålla", "när måste jag sälja", "hävstång ska", "vilken hävstång")):
+        b = sel["bull"]
+        name = next((a["name"] for a in ctx["assets_overview"] if a["id"] == sel["asset_id"]), sel["asset_id"])
+        return f"{name} med BULL x{b['lev']:g}: {b['verdict']} " + " ".join(b["points"]), []
     if any(k in ql for k in ("det jag ser", "förklara sidan", "förklara charten", "hur läser jag", "vad ser jag", "hur fungerar sidan", "förklara allt")):
         t = ("Så läser du charten: ljusstaplarna är priset (grönt = steg, rött = föll). Blått band = ENTRY-ZON (där köp är intressant), röd linje = STOP-LOSS (nödbroms), gröna linjer = MÅL (där du säljer med vinst), "
              "turkosa streck = STÖD (golv), orange streck = MOTSTÅND (tak), grå linjer = gårdagens högsta/lägsta/stängning, gula lodräta linjer = stora nyheter (t.ex. räntebesked), och den grå konen = osäkerheten framåt.")

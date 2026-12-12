@@ -279,11 +279,77 @@ def check_forward_done() -> int:
     return 1 if _alarm("forward_report", msg, "high", dedupe=f"forward:{w['start']}") else 0
 
 
+def check_bull(md, now=None) -> int:
+    """BULL-specifika larm för öppna RIKTIGA hävstångspositioner (övning pushar inte):
+    1) Certifikatet stänger snart – efter stängning kan du inte sälja, men underliggande rör sig ändå (natt/helg-gap går rakt in × hävstång).
+       Larm ca 30 min före stängning; högre allvar inför helg/helgdag eller när natten är för riskabel för din gräns med den här hävstången.
+    2) Underliggande närmar sig återställningsnivån (Reset Level): når den den under dagen ombalanseras produkten och förlusten låses.
+       Produktens egen nivå används om den är registrerad (fältet knockout_level på instrumentet), annars en uppskattning från gårdagens stängning."""
+    from . import bull, hours, playbook, risk
+    n = 0
+    prof = risk.profile()
+    for r in db.q("SELECT id FROM positions WHERE state='open' AND mode='real'"):
+        try:
+            v = positions.position_view(md, r["id"], with_analysis=False)
+        except Exception:  # noqa: BLE001 – check_positions larmar redan om en position inte går att följa
+            continue
+        ins = v.get("instrument") or {}
+        L = float(ins.get("leverage") or 1)
+        if ins.get("type") != "daily_leveraged" or L <= 1:
+            continue
+        a = db.one("SELECT name,grp,yahoo FROM assets WHERE id=?", (v["asset_id"],)) or {}
+        win = hours.window_for(a.get("grp"), a.get("yahoo"))
+        sb = bull.sell_by(win, now)
+        nm = ins.get("name") or v.get("asset")
+        if sb["open_now"] and sb["minutes_to_close"] is not None and 0 < sb["minutes_to_close"] <= 30:
+            cls = playbook.asset_class(a.get("grp") or "")
+            gp = bull.gaps(v["asset_id"])
+            buf = bull.DEFAULT_BUFFER.get(cls, 0.04)
+            if ins.get("knockout_level") and ins.get("financing_level"):
+                buf = max(0.0, float(ins["knockout_level"]) / float(ins["financing_level"]) - 1)
+            go = bull.gap_outcomes(gp["weekend" if sb["weekend"] and len(gp["weekend"]) >= 30 else "night"], L, bull.levels(100.0, L, buf)["reset_move_pct"]) if gp else None
+            risky = bool(go and go.get("n") and (-go["p1_pct"] > prof["max_loss_pct_of_stake"] or go["p_reset"] >= 0.005))
+            when = f"inför {sb['weekend_reason']} ({sb['locked_hours']:.0f} h)" if sb["weekend"] else f"över natten ({sb['locked_hours']:.0f} h)"
+            risk_txt = (f" Historiskt gav 1 av 100 {'helger' if sb['weekend'] else 'nätter'} −{-go['p1_pct']:.0f} % eller värre i produkten (x{L:g})." if go and go.get("n") else "")
+            plan_txt = (" Det är mer än din gräns – din plan säger: sälj före stängning eller sänk hävstången." if risky else " Stop skyddar inte mot gap vid öppning.")
+            if _alarm("bull_close", f"BULL STÄNGER {sb['close']}: {nm}. Efter det kan du inte sälja {when}.{risk_txt}{plan_txt}",
+                      "high" if (risky or sb["weekend"]) else "medium", v["asset_id"], v.get("proposal_id"), v["id"], dedupe=f"bclose:{v['id']}:{_day()}"):
+                n += 1
+        und = v.get("underlying") or {}
+        u, ref = und.get("price"), und.get("ref_price")
+        fr = und.get("freshness") or {}
+        if not (u and ref and fr.get("market_open") and (fr.get("age_s") or 0) <= 1800):
+            continue                                                                  # bara på färsk kurs under öppen marknad (annars falsklarm)
+        est = not ins.get("knockout_level")
+        if est:
+            cls = playbook.asset_class(a.get("grp") or "")
+            lv = bull.levels(float(ref), L, bull.DEFAULT_BUFFER.get(cls, 0.04))
+            R = lv["reset"]
+        else:
+            R = float(ins["knockout_level"])
+        span = float(ref) - R
+        if span <= 0:
+            continue
+        left = (float(u) - R) / span                                                  # 1 = vid referenskursen, 0 = på återställningsnivån
+        tag = " (uppskattad nivå – registrera produktens Reset Level för exakt larm)" if est else ""
+        if left <= 0:
+            msg, sev, step = f"ÅTERSTÄLLD? {nm}: underliggande {u:.2f} är på/under återställningsnivån {R:.2f}{tag}. Produkten har troligen ombalanserats och förlusten är låst. Kontrollera hos Avanza.", "critical", 3
+        elif left <= 0.15:
+            msg, sev, step = f"NÄRA ÅTERSTÄLLNING: {nm}. Underliggande {u:.2f}, återställningsnivå {R:.2f}{tag} ({(u / R - 1) * 100:.1f} % kvar). Når den nivån låses större delen av förlusten. Din plan säger: sälj vid stop – ligger stop under den här nivån skyddar den inte.", "critical", 2
+        elif left <= 0.35:
+            msg, sev, step = f"Varning {nm}: underliggande har gått en bra bit mot återställningsnivån {R:.2f}{tag} ({(u / R - 1) * 100:.1f} % kvar). Effektiv hävstång nu ca x{bull.effective_leverage(float(u), float(ref) * (1 - 1 / L)):.0f}.", "high", 1
+        else:
+            continue
+        if _alarm("bull_reset", msg, sev, v["asset_id"], v.get("proposal_id"), v["id"], dedupe=f"breset:{v['id']}:{_day()}:{step}"):
+            n += 1
+    return n
+
+
 def run_all(md) -> dict:
     """Varje kontroll körs isolerat: kraschar en (dålig data, trasig post) ska övriga – särskilt STOP/MÅL-larmen – ändå köras och skickas."""
     out = {}
     for name, fn in (("filled", check_pending), ("position_events", check_positions), ("watch_events", check_watched), ("fast", check_fast_moves),
-                     ("hot", check_hot), ("strategy", check_strategy_signals), ("memory", check_memory), ("forward", lambda m: check_forward_done())):
+                     ("hot", check_hot), ("strategy", check_strategy_signals), ("bull", check_bull), ("memory", check_memory), ("forward", lambda m: check_forward_done())):
         try:
             out[name] = fn(md)
         except Exception as e:  # noqa: BLE001

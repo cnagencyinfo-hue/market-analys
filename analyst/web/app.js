@@ -278,6 +278,25 @@ function dayMoves(id) {
   const c = S.overview?.assets.find(x => x.id === id)?.change_pct; if (c == null) return '';
   return `<div class="daymv"><span class="lbl">Beräknad dagsrörelse i produkten idag (underliggande ${pct(c)})</span>${[2, 3, 4, 5, 8, 10, 12, 15, 20].map(l => `<span class="dm ${c * l >= 0 ? 'up' : 'dn'}">x${l} ${pct(c * l)}</span>`).join('')}</div>`;
 }
+function bullBlock(b, compact) {
+  if (!b || !b.lev || b.lev <= 1) return '';
+  const sb = b.sell_by || {}, warn = b.intraday_only;
+  const head = `<div class="bullhd"><b>BULL-experten</b><span class="mut small">x${b.lev} · certifikatet handlas ${esc(b.window[0])}–${esc(b.window[1])}</span></div>`;
+  const verdict = `<div class="${warn ? 'blk' : 'planline'}">${esc(b.verdict)}</div>`;
+  if (compact) return `<div class="bullbox">${verdict}${sb.open_now ? `<div class="small mut">Sälj senast ${esc(sb.sell_by)} om du inte ska hålla över natten${sb.weekend ? ` – sedan låst i ${fmt(sb.locked_hours, 0)} h (${esc(sb.weekend_reason)})` : ''}.</div>` : ''}</div>`;
+  const pts = (b.points || []).map(t => `<li>${esc(t)}</li>`).join('');
+  const isin = `<div class="row small"><input id="bullIsin" placeholder="ISIN, t.ex. GB00BVZV9K78" maxlength="12" style="width:170px"><button class="btn sec small" id="bullIsinBtn">Läs produktens nivåer</button><span id="bullIsinOut" class="mut"></span></div>`;
+  return `<div class="bullbox">${head}${verdict}<ul class="bullpts">${pts}</ul>${isin}<div class="small mut">${b.reset_estimated ? 'Återställningsnivån är uppskattad – läs produktens egen (ISIN ovan). ' : ''}Modell, inte facit: produktens sida hos Avanza/Morgan Stanley gäller.</div></div>`;
+}
+function bindBullIsin(el, id) {
+  const btn = el.querySelector('#bullIsinBtn'); if (!btn) return;
+  btn.onclick = async () => { const out = el.querySelector('#bullIsinOut'), v = (el.querySelector('#bullIsin').value || '').trim().toUpperCase();
+    out.textContent = 'läser…';
+    try { const r = await api(`/api/bull/product/${encodeURIComponent(v)}?asset=${encodeURIComponent(id)}`);
+      if (!r.ok) { out.textContent = r.note || 'kunde inte läsa'; return; }
+      out.innerHTML = `${esc(r.name || v)}: finansiering ${fmt(r.financing_level)}, återställning ${r.reset_level ? fmt(r.reset_level) : '–'}${r.to_reset_pct != null ? ` (${fmt(r.to_reset_pct, 1)} % från kursen)` : ''}${r.effective_leverage ? `, effektiv hävstång x${fmt(r.effective_leverage, 1)}` : ''}${r.called ? ' · <b class="dn">UPPSAGD av utställaren</b>' : ''}${r.reset_hit ? ' · <b class="dn">kursen är under återställningsnivån</b>' : ''}`;
+    } catch (e) { out.textContent = e.message; } };
+}
 async function detailPlan(a, el) {
   const id = a.asset_id;
   if (!a.leverage_plan) { el.innerHTML = '<div class="mut">Ingen plan just nu.</div>'; return; }
@@ -289,12 +308,14 @@ async function detailPlan(a, el) {
     <div class="tc-row"><span class="lbl">Hävstång</span>${p.levs.filter(r => [1, 2, 3, 5, 10].includes(r.lev)).map(r => `<button class="levbtn ${r.lev === p.lev ? 'on' : ''} ${r.ok ? '' : 'off'}" data-l="${r.lev}">x${r.lev}</button>`).join('')}
       <span class="lbl" style="margin-left:14px">Insats</span>${[1000, 2500, 5000, 10000].map(v => `<button class="levbtn ${v === stake ? 'on' : ''}" data-st="${v}">${fmt(v, 0)}</button>`).join('')}${S.stake3 ? '' : `<span class="mut small">förslag ${fmt(z.stake, 0)} kr</span>`}</div>
     <div class="d-plan"><div><span>Förlust vid stop</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Vinst vid mål</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
+    ${bullBlock(p.bull)}
     ${trackBlock(p)}
     ${dayMoves(id)}
     ${a.status === 'BEVAKA' ? `<div class="blk">Ingen köpsignal än – vänta. Siffrorna visar bara hur det skulle se ut om signalen kommer.</div>` : ''}
     ${loss > z.risk_kr * 1.01 + 1 ? `<div class="blk">Med ${fmt(stake, 0)} kr förlorar du ${fmt(loss, 0)} kr vid stop – mer än de ${fmt(z.risk_kr, 0)} kr som passar din risknivå.</div>` : ''}
     ${!p.ok_rules ? `<div class="blk">x${p.lev} bryter mot dina riskregler: ${esc((p.reasons || []).join('; '))}</div>` : ''}</div>`;
   el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { S.lev[id] = Number(b.dataset.l); detailPlan(a, el); });
+  bindBullIsin(el, id);
   el.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { S.stake3 = Number(b.dataset.st); detailPlan(a, el); });
 }
 function applyMode() {
@@ -329,6 +350,7 @@ async function renderBuyBlock() {
       <div class="bc-nums"><div><span>Mål enligt plan</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Stop-loss</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
       ${ven && !ven.open ? `<div class="blk">Certifikaten går inte att handla nu: ${esc(ven.reason)} Order kan inte läggas förrän det öppnar, och kursen kan gappa.</div>` : ''}
       <div class="small mut">${esc(timingLine(p))}</div>
+      ${bullBlock(p.bull, true)}
       ${trackBlock(p)}
       ${v}
       ${Q[i.id] && !Q[i.id].allowed ? `<div class="blk">Köp inte nu: ${esc(Q[i.id].blocks[0])}</div>` : ''}

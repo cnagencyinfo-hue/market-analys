@@ -361,6 +361,19 @@ def sizing(asset_id: str, cls: str, lp: dict, stake_default: float, capital: flo
         why.append(f"prognosticerad volatilitet {vs['ratio']:.2f}× normal nivå → ett steg lägre hävstång")
     elif vs and vs["ratio"] < 0.75:
         why.append(f"lugnt läge (volatilitet {vs['ratio']:.2f}× normal) – ingen höjning ändå, riktningen är inte säkrad")
+    if lev > 1:                                                                              # planerna hålls över natten: certifikatet är stängt då, stop skyddar inte mot gap
+        try:
+            from . import bull
+            gp = bull.gaps(asset_id)
+            if gp is not None:
+                safe = bull.max_safe_leverage(gp["all"], float(profile()["max_loss_pct_of_stake"]), bull.DEFAULT_BUFFER.get(cls, 0.04))
+                if safe < lev:
+                    lower = [l for l in allowed if l <= safe]
+                    lev = max(lower) if lower else 1
+                    why.append(f"nattgap: 1 av 100 nätter rörde sig tillgången så mycket att högre hävstång än x{safe:g} hade kostat mer än "
+                               f"{profile()['max_loss_pct_of_stake']:.0f} % av insatsen medan certifikatet var stängt → x{lev:g}")
+        except Exception:  # noqa: BLE001 – gapkontrollen får aldrig stoppa storleksförslaget
+            pass
     row = next(r for r in lp["rows"] if r["lev"] == lev)
     max_loss = capital * risk_pct / 100
     stake = stake_for(max_loss, row["loss_at_stop_pct"], lev, default=stake_default)

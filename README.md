@@ -90,6 +90,19 @@ Stop = under närmaste stöd (1–3 ATR), mål = motståndsnivå eller ATR-baser
 Främst dagsdata; intradagsinsamling finns men är för kort (ca 48 dagar) för att säga något om dagshandel. Backtesten är liten och delvis in-sample – den visar inte framtida avkastning.
 Stopp/mål i uppspelningen är gapmedvetna, men skatt, valuta och korrelation mellan förslag ingår inte. Ej finansiell rådgivning.
 
+## 🐂 BULL-experten (hävstång, stängning, återställning)
+
+Varje plankort och köpkort har en ruta *BULL-experten* (`analyst/bull.py`, API `/api/asset/{id}/bull?lev=&hold=`) som räknar på hur ett dagligt hävstångscertifikat (BULL/BEAR AVA, Morgan Stanley) faktiskt beter sig:
+- **Sälj senast:** certifikatet stänger 17:25 eller 22:00 (se `hours.py`); sedan kan du inte sälja förrän nästa öppning, men underliggande rör sig ändå. Rutan visar sälj-senast-tid (15 min före stängning, spreaden vidgas), hur många timmar du är låst (helg/helgdag) och en dom: *sälj före stängning* eller *går att hålla över natten med x?*.
+- **Natt- och helggap:** från dagsstaplarna (öppning mot föregående stängning) – vad 1 natt/helg av 100 hade gjort med produkten vid vald hävstång, och hur ofta gapet passerat återställningsnivån.
+- **Återställningsnivå (Reset Level):** når underliggande den under dagen ombalanseras produkten direkt och förlusten låses (X10 med 2 % buffert ⇒ ca 18 % kvar). Bufferten är produktspecifik (2–15 % på produktsidorna); utan ISIN används en uppskattning (råvaror 2 %, index 3 %, aktier 4 %) och det står i rutan.
+- **Effektiv hävstång** just nu (kurs ÷ (kurs − finansieringsnivå)), **nötning** per dag (L(L−1)/2·σ² + finansiering) och **bästa hävstång** enligt Lärlabbets tillväxt utanför urvalsperioden.
+- **Läs produktens egna nivåer:** skriv ISIN i rutan → `/api/bull/product/{isin}` läser Financing Level, Reset Level, ratio, köp/sälj och om produkten är uppsagd från Morgan Stanleys produktsida (bara giltiga ISIN, 2 min cache).
+- **Riskregel:** storleksförslaget sänker hävstången om 1 natt av 100 historiskt hade kostat mer än *max förlust i % av insatsen* medan certifikatet var stängt (motiveringen visas).
+- **Larm för riktiga positioner** (instrumenttyp `daily_leveraged`): *BULL STÄNGER SNART* ca 30 min före stängning (hög nivå inför helg eller när natten är för riskabel för din gräns) och *ÅTERSTÄLLNINGSNIVÅ* när underliggande gått 65 % respektive 85 % av vägen mot nivån. Registrera produktens Reset Level i fältet knockout-nivå och Financing Level i finansieringsnivå för exakta larm.
+- AI-chatten får samma underlag och svarar på t.ex. "när måste jag sälja innan den stänger?" och "vad är återställningsnivå?".
+Allt är modeller för planering och larm; produktens sida hos Avanza/Morgan Stanley är facit.
+
 ## 📊 Historik
 
 Knappen **📊 Historik** i huvudmenyn spelar upp systemets köplägen bakåt (3 mån / 1 år / 3 år) och visar vinster och förluster i kronor: resultat, vinstandel, vinstfaktor, största nedgång, ackumulerad kurva, per månad, per inriktning/strategi och senaste affärer. Du väljer hävstång, insats per affär och max samtidiga affärer. Endpoint: `/api/history`. **Observera:** strategierna är valda på samma historik (in-sample) – siffrorna visar hur systemet beter sig, inte vad du kan förvänta dig framåt. Det ärliga facit är fliken Framåttest.

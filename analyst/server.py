@@ -805,6 +805,10 @@ def asset_playbook(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: 
            "timing": forward.time_to_target(cls, strat_name),
            "track": forward.track_record(cls, strat_name, L) if sfire else None,
            "history": plan_stat, "cls": cls, "regime": regime, "playbook_available": bool(pbk)}
+    try:
+        out["bull"] = _bull_brief(aid, L, hold, (sf or {}).get("strategy") if sfire else None)
+    except Exception:  # noqa: BLE001 – expertrutan får aldrig ta ned planen
+        out["bull"] = None
     if goal and goal > 0:
         need_prod = goal / stake * 100                              # % som krävs i produkten
         need_und = need_prod / L                                    # % i underliggande
@@ -962,6 +966,53 @@ def leverage(aid: str, max_loss: float | None = Query(None, gt=0, le=1e9, allow_
         acct = positions.paper_account()
         free = acct["capital"] + positions._realized_total("paper") - positions._open_cost("paper")
         out["sizing"] = {**risk.size_from_max_loss(max_loss, row["loss_at_stop_pct"], free, risk.profile(), row["lev"]), "lev": row["lev"], "loss_at_stop_pct": row["loss_at_stop_pct"]}
+    return out
+
+
+def _bull_brief(aid: str, L: float, hold: int, skey: str | None = None, reset_level: float | None = None, financing_level: float | None = None) -> dict:
+    """BULL-expertens bedömning för en tillgång och hävstång (se bull.py). Kursen tas ur cachen – ingen nätverksväntan i förfrågan."""
+    from . import bull
+    a = db.one("SELECT name,grp,yahoo FROM assets WHERE id=?", (aid,))
+    if not a:
+        raise HTTPException(404, "okänd tillgång")
+    u = ref = None
+    try:
+        q = md.quote(aid, cache_only=True) if md else {}
+        u, ref = q.get("price"), q.get("ref_price") or q.get("price")
+    except Exception:  # noqa: BLE001 – utan kurs blir det en bedömning utan nivåer, aldrig ett fel
+        pass
+    return bull.brief(aid, a["name"], playbook.asset_class(a["grp"]), a["grp"], a["yahoo"], float(L), int(hold), u_now=u, u_ref=ref,
+                      max_loss_pct=float(risk.profile()["max_loss_pct_of_stake"]), reset_level=reset_level, financing_level=financing_level, strategy_key=skey)
+
+
+@app.get("/api/asset/{aid}/bull")
+def asset_bull(aid: str, lev: float = Query(3, ge=1, le=50, allow_inf_nan=False), hold: int = Query(1, ge=0, le=60),
+               reset_level: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False), financing_level: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False)):
+    """Hävstångsexperten: sälj-senast-tid före certifikatets stängning, natt-/helgrisk, återställningsnivå, nötning och historiskt bästa hävstång."""
+    sf = strategies.signal_for(aid) or {}
+    return _bull_brief(aid, lev, hold, sf.get("strategy"), reset_level, financing_level)
+
+
+@app.get("/api/bull/product/{isin}")
+def bull_product(isin: str, asset: str | None = None):
+    """Produktens egna nyckeltal från Morgan Stanleys produktsida (Financing/Reset Level, ratio, köp/sälj, uppsagd?) + avstånd med aktuell kurs."""
+    from . import msprod
+    if not msprod.valid_isin(isin):
+        raise HTTPException(400, "ogiltigt ISIN (12 tecken, t.ex. GB00BVZV9K78)")
+    try:
+        p = msprod.fetch(isin)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"kunde inte läsa produktsidan just nu ({type(e).__name__}) – öppna produkten hos Avanza") from e
+    if not p.get("ok"):
+        return {**p, "note": "Sidan gick att hämta men nyckeltalen kunde inte läsas – kontrollera produkten hos Avanza."}
+    u = None
+    if asset:
+        try:
+            u = (md.quote(asset, cache_only=True) or {}).get("price") if md else None
+        except Exception:  # noqa: BLE001
+            u = None
+    out = msprod.with_underlying(p, u)
+    out["note"] = "Nivåerna är i underliggande tillgångens valuta. Kontrollera att appens kurs gäller samma underliggande (terminer kan skilja från spot)."
     return out
 
 
