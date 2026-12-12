@@ -14,6 +14,8 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Hämta dagshistorik (Yahoo)
         run: ANALYST_DB=/tmp/research.db PYTHONPATH=. python tools/research_fetch.py
+      - uses: actions/upload-artifact@v4
+        with: { name: research-db, path: /tmp/research.db, retention-days: 7 }
       - name: Volatilitetsstyrd hävstång (förhandsregistrerad)
         run: mkdir -p out && ANALYST_DB=/tmp/research.db PYTHONPATH=. python tools/bull_study.py out/bull_study.json | tee out/bull_study.txt
       - uses: actions/upload-artifact@v4

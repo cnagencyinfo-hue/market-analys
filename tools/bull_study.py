@@ -64,13 +64,16 @@ BAND = 1.5
 
 def banded(target: np.ndarray) -> np.ndarray:
     """Byt produkt bara när målet avviker minst ×1,5 från den du har (eller går till/från kassa) – annars äter spreaden upp vinsten."""
-    out = np.empty(len(target))
-    cur = snap(target[:1])[0]
-    for t, x in enumerate(target):
-        if (cur == 0) != (snap(np.array([x]))[0] == 0) or (cur > 0 and x > 0 and (x / cur >= BAND or cur / x >= BAND)):
-            cur = snap(np.array([x]))[0]
+    sn = snap(target).tolist()
+    tg = target.tolist()
+    out = [0.0] * len(tg)
+    cur = sn[0]
+    for t in range(len(tg)):
+        x, sx = tg[t], sn[t]
+        if (cur == 0) != (sx == 0) or (cur > 0 and x > 0 and (x >= BAND * cur or cur >= BAND * x)):
+            cur = sx
         out[t] = cur
-    return out
+    return np.array(out)
 
 
 def path(r: np.ndarray, L: np.ndarray, cfg: dict) -> np.ndarray:
