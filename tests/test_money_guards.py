@@ -872,3 +872,11 @@ def test_avanza_windows_per_underlying():
     assert hours.window_for("Index", "^GDAXI") == (t(9, 0), t(17, 25))              # övriga index: försiktigt
     assert hours.window_for("Sverige storbolag", "VOLV-B.ST") == (t(9, 0), t(17, 25))
     assert hours.window_for("Aktier", "VOLV-B.ST") == (t(9, 0), t(17, 25))
+
+
+def test_default_profile_never_holds_longer_than_seven_days():
+    ov = strategies.PROFILES[strategies.DEFAULT_PROFILE]
+    for cls, rows in strategies.CLASS_STRATS.items():
+        for key, stop, tgt, hold in rows:
+            h = ov[key][2] if key in ov else hold
+            assert h <= 7, (cls, key, h)

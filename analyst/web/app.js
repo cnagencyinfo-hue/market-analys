@@ -440,7 +440,7 @@ async function renderProfile(set) {
   box.innerHTML = '<div class="mut small">Räknar profiler…</div>';
   let r; try { r = set ? await api('/api/profile', { method: 'POST', body: { profile: set } }) : await api('/api/profile'); } catch (e) { box.innerHTML = ''; return; }
   if (!Object.keys(r.profiles).length) { box.innerHTML = ''; return; }
-  const nm = { standard: 'Standard', stabil: 'Stabil', jamn: 'Jämn' };
+  const nm = { standard: 'Standard', stabil: 'Stabil', jamn: 'Jämn', vecka: 'Max 7 dagar' };
   box.innerHTML = `<div class="profbox"><div class="tr-h">Handelsprofil <span class="mut">(samma signaler, olika stop och mål, efter kostnader)</span></div><div class="profrow">${Object.entries(r.profiles).map(([k, v]) => `<button class="prof ${k === r.current ? 'on' : ''}" data-pf="${k}"><b>${nm[k] || k}</b><span>${esc(v.text)}</span>${v.weekly ? `<span class="pf-big"><b class="${v.weekly.avg >= 0 ? 'up' : 'dn'}">${kr(v.weekly.avg)} per vecka</b> · plus i ${fmt(v.weekly.green * 10, 0)} av 10 veckor</span><span class="mut">Sämsta veckan ${kr(v.weekly.worst)}, sämsta fyra veckor ${kr(v.weekly.worst4)}. ${fmt(v.weekly.trades_per_week, 1)} avslut per vecka. Sedan 2016 på ditt kapital.</span>` : ''}</button>`).join('')}</div></div>`;
   box.querySelectorAll('[data-pf]').forEach(b => b.onclick = async () => { if (b.dataset.pf !== r.current) { await renderProfile(b.dataset.pf); S._listSig = null; renderBuyBlock(); } });
 }
@@ -766,7 +766,7 @@ async function renderReplay() {
   const kp = (lab, val, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="kl">${lab}</div><div class="kv2">${val}</div>${sub ? `<div class="ks">${sub}</div>` : ''}</div>`;
   const rows = r.trades.slice(0, 60).map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">BULL X${x.lev} · ${esc(x.strategy_name)}</div></td><td class="r">${fmt(x.stake, 0)}</td>
     <td>${REASON(x.reason)}${x.state === 'öppen' ? '' : ' · ' + x.bars + ' d'}</td><td class="r ${x.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(x.pnl)}</b></td></tr>`).join('');
-  box.innerHTML = `<div class="card"><h3><span>Köpkorten uppspelade i kronor</span><span class="badge">${esc('profil ' + ({ standard: 'Standard', stabil: 'Stabil', jamn: 'Jämn' }[r.profile] || r.profile || 'Standard'))}</span></h3>
+  box.innerHTML = `<div class="card"><h3><span>Köpkorten uppspelade i kronor</span><span class="badge">${esc('profil ' + ({ standard: 'Standard', stabil: 'Stabil', jamn: 'Jämn', vecka: 'Max 7 dagar' }[r.profile] || r.profile || 'Standard'))}</span></h3>
     <div class="seg small">${opts.map(([v, t]) => `<button data-fs="${v}" class="${S.fwdSince === v ? 'on' : ''}">${t}</button>`).join('')}</div>
     <div class="small mut" style="margin:6px 0">Kapital ${fmt(r.capital, 0)} kr, risk ${fmt(r.risk_kr, 0)} kr per affär, högst ${r.max_positions} samtidiga positioner och ${fmt(r.max_open_risk, 0)} kr öppen risk, hävstång enligt köpkorten. Före teststarten är det in-sample (strategierna valdes på den historiken, men tillgångsurvalet görs utan framtidsinformation): det visar beteende och inget löfte.</div>
     ${r.before_start ? '<div class="warnbox">Bakåtblick, inte test: strategierna är valda på den här datan.</div>' : ''}

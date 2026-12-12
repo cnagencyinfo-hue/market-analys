@@ -600,17 +600,18 @@ def arrays(rows: list[dict]) -> dict:
 
 
 # Handelsprofiler: samma signaler, olika stop/mål. "jamn" = litet mål, bred stop, ofta vinst (testat över hela historiken, se RESEARCH.md §13).
-PROFILES = {"standard": {}, "stabil": {"bb_studs": (3.0, 3.0, 5)}, "jamn": {"bb_studs": (3.0, 1.5, 20)}}
-PROFILE_TEXT = {"stabil": "Bred stop, mål 3 ATR, 5 dagars hållning för Studs från nedre bandet: ungefär hälften så stora nedgångar över hela historiken, snabbare affärer.", "standard": "Större mål, vinst oftast i ungefär hälften av affärerna.", "jamn": "Litet mål och bred stop för Studs från nedre bandet: oftare vinst, men klart mindre pengar per vecka när insatsen styrs av risken."}
+DEFAULT_PROFILE = "vecka"      # ägarens regel: aldrig längre än 7 dagars hållning (byt under Framåttest → Handelsprofil)
+PROFILES = {"standard": {}, "stabil": {"bb_studs": (3.0, 3.0, 5)}, "jamn": {"bb_studs": (3.0, 1.5, 20)}, "vecka": {"bb_studs": (2.0, 3.0, 7)}}
+PROFILE_TEXT = {"stabil": "Bred stop, mål 3 ATR, 5 dagars hållning för Studs från nedre bandet: ungefär hälften så stora nedgångar över hela historiken, snabbare affärer.", "standard": "Större mål, vinst oftast i ungefär hälften av affärerna.", "vecka": "Max 7 dagars hållning (stop 2 ATR, mål 3 ATR) för Studs från nedre bandet – för dig som aldrig vill hålla en position längre än en vecka.", "jamn": "Litet mål och bred stop för Studs från nedre bandet: oftare vinst, men klart mindre pengar per vecka när insatsen styrs av risken."}
 
 
 def profile_name() -> str:
     from . import db
     try:
-        n = db.setting("trade_profile", "standard")
+        n = db.setting("trade_profile", DEFAULT_PROFILE)
     except Exception:  # noqa: BLE001 – ingen inställningstabell (t.ex. minimal testdatabas) ⇒ standard
-        return "standard"
-    return n if n in PROFILES else "standard"
+        return DEFAULT_PROFILE
+    return n if n in PROFILES else DEFAULT_PROFILE
 
 
 def _alts(pk: dict, profile: str | None = None) -> list[dict]:
