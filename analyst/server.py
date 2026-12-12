@@ -864,6 +864,39 @@ def asset_playbook(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: 
     return out
 
 
+class BullIn(BaseModel):
+    asset_id: str = Field(max_length=60)
+    name: str = Field(max_length=80)
+    leverage: float = Field(gt=1, le=50, allow_inf_nan=False)
+    bid: float | None = Field(None, gt=0, le=1e9, allow_inf_nan=False)
+    ask: float | None = Field(None, gt=0, le=1e9, allow_inf_nan=False)
+    spread_pct: float | None = Field(None, ge=0, lt=100, allow_inf_nan=False)
+    isin: str | None = Field(None, max_length=12)
+    note: str | None = Field(None, max_length=200)
+
+
+@app.get("/api/bulls/{asset_id}")
+def bulls_rank(asset_id: str):
+    """Vilken BULL är bäst för dagens plan? Rankar produkter du själv lagt in (inget hämtas från Avanza)."""
+    from . import bullrank
+    return bullrank.rank(asset_id)
+
+
+@app.post("/api/bulls")
+def bulls_add(b: BullIn):
+    from . import bullrank
+    _wrap(lambda: bullrank.add(b.asset_id, b.name, b.leverage, b.bid, b.ask, b.spread_pct, b.isin, b.note))
+    return bullrank.rank(b.asset_id)
+
+
+@app.delete("/api/bulls/{pid}")
+def bulls_del(pid: int):
+    from . import bullrank
+    aid = (db.one("SELECT asset_id FROM bull_products WHERE id=?", (pid,)) or {}).get("asset_id")
+    bullrank.remove(pid)
+    return bullrank.rank(aid) if aid else {"ok": True}
+
+
 @app.get("/api/deals")
 def deals_today():
     """Dagens bästa affärer: samma urval som köpnotiserna (en lista, en sanning)."""

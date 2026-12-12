@@ -176,3 +176,27 @@ def test_deals_list_matches_push_rules(tdb, monkeypatch):
     monkeypatch.setattr(hours, "tradable", lambda *a, **k: openv)
     strategies._CACHE["v"] = {"per_asset": {}, "selection_test": {}}
     assert deals.build(None)["verdict"] == "AVVAKTA"
+
+
+def test_bull_ranking_prefers_cheap_fitting_product_and_flags_wide_spread(tdb, monkeypatch):
+    from analyst import bullrank
+    _seed("gx", series(500, 2, jump=True))
+    strategies._CACHE["v"] = {"per_asset": {"gx": PK}, "selection_test": {"n": 217, "picked_oos_excess_mean": 0.0001}}
+    assert bullrank.rank("gx")["products"] == []
+    bullrank.add("gx", "BULL TEST X3 AVA 1", 3, bid=9.97, ask=10.0)          # spread 0,3 %
+    bullrank.add("gx", "BULL TEST X3 AVA 2", 3, bid=9.0, ask=10.0)           # spread 10 %
+    bullrank.add("gx", "BULL TEST X20 AVA 9", 20, spread_pct=0.5)            # över maxgränsen
+    r = bullrank.rank("gx")
+    names = [p["name"] for p in r["products"]]
+    assert names[0] == "BULL TEST X3 AVA 1" and r["products"][0]["best"] and r["products"][0]["ok"]
+    wide = next(p for p in r["products"] if p["name"].endswith("AVA 2"))
+    assert not wide["ok"] and any("spreaden" in x for x in wide["reasons"]) and wide["reward_risk"] < r["products"][0]["reward_risk"]
+    x20 = next(p for p in r["products"] if "X20" in p["name"])
+    assert not x20["ok"] and any("maxgräns" in x or "förlust" in x for x in x20["reasons"]) and not x20["best"]
+    bullrank.add("gx", "BULL TEST X3 AVA 1", 3, bid=9.5, ask=10.0)           # uppdaterar samma produkt, ingen dubblett
+    assert len(bullrank.rank("gx")["products"]) == 3
+    for bad in (dict(bid=11, ask=10), dict(), dict(leverage=1)):
+        with pytest.raises(ValueError):
+            bullrank.add("gx", "X", **{"leverage": 3, **bad})
+    with pytest.raises(ValueError):
+        bullrank.add("nope", "X", 3, spread_pct=1)

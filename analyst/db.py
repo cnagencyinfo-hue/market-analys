@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS instruments(
   underlying_asset_id TEXT, type TEXT DEFAULT 'plain', direction INTEGER DEFAULT 1,
   leverage REAL DEFAULT 1, financing_level REAL, knockout_level REAL, ratio REAL DEFAULT 1,
   price_symbol TEXT, currency TEXT DEFAULT 'SEK', created_at INTEGER);
+CREATE TABLE IF NOT EXISTS bull_products(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, asset_id TEXT NOT NULL, name TEXT NOT NULL, isin TEXT,
+  leverage REAL NOT NULL, bid REAL, ask REAL, spread_pct REAL, note TEXT, UNIQUE(asset_id, name));
 CREATE TABLE IF NOT EXISTS instrument_quotes(
   id INTEGER PRIMARY KEY AUTOINCREMENT, instrument_id INTEGER, price REAL, ts INTEGER,
   source TEXT);

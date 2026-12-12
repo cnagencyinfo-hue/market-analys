@@ -474,7 +474,19 @@ function dealCard(d, big) {
     <div class="dl-nums"><div><span>Ingång</span><b>${fmt(d.entry)}</b></div><div><span>Mål</span><b class="up">+${fmt(d.gain_kr, 0)} kr</b><em>${fmt(d.target)}</em></div><div><span>Stop</span><b class="dn">−${fmt(d.loss_kr, 0)} kr</b><em>${fmt(d.stop)}</em></div><div><span>Vinst : risk</span><b>${rr}</b></div></div>
     <div class="small mut">${d.days_to_target ? `Brukar nå målet på ca ${fmt(d.days_to_target.median, 0)} dagar (${fmt(d.days_to_target.hit_share * 100, 0)} % av fallen). ` : ''}${esc(ed)}.${d.history ? ' ' + esc(d.history) : ''}</div>
     ${d.blocks && d.blocks.length ? `<div class="blk">${d.verdict === 'KÖP' ? '' : 'Köp inte nu: '}${esc(d.blocks[0])}</div>` : ''}
-    <div class="row">${d.verdict === 'KÖP' ? `<button class="btn" data-dbought="${esc(d.asset_id)}">Jag köpte</button>` : ''}<button class="btn sec small" data-open="${esc(d.asset_id)}">Diagram &amp; plan →</button></div></div>`;
+    <div class="row">${d.verdict === 'KÖP' ? `<button class="btn" data-dbought="${esc(d.asset_id)}">Jag köpte</button>` : ''}<button class="btn sec small" data-bull="${esc(d.asset_id)}" data-bn="${esc(d.name)}">Vilken BULL?</button><button class="btn sec small" data-open="${esc(d.asset_id)}">Diagram &amp; plan →</button></div></div>`;
+}
+async function bullModal(aid, name) {
+  let r; try { r = await api('/api/bulls/' + encodeURIComponent(aid)); } catch (e) { alert(e.message); return; }
+  const rows = r.products.map(p => `<tr class="${p.best ? 'bestrow' : ''}"><td>${p.rank ? '#' + p.rank : ''} ${p.best ? '<b class="up">BÄST</b>' : ''}</td><td>${esc(p.name)}${p.ok === false ? `<div class="small dn">${esc((p.reasons || []).join('; '))}</div>` : ''}${p.age_h > 24 ? `<div class="small mut">gammal kurs (${fmt(p.age_h / 24, 0)} d)</div>` : ''}</td><td class="r">x${fmt(p.leverage, 0)}</td><td class="r">${fmt(p.spread_pct, 2)} %</td><td class="r up">${p.gain_pct != null ? '+' + fmt(p.gain_pct, 0) + ' %' : '–'}</td><td class="r dn">${p.loss_pct != null ? '−' + fmt(p.loss_pct, 0) + ' %' : '–'}</td><td class="r">${p.reward_risk != null ? fmt(p.reward_risk, 1) + ':1' : '–'}</td><td><button type="button" class="btn sec small" data-bdel="${p.id}" title="Ta bort" aria-label="Ta bort">✕</button></td></tr>`).join('');
+  const info = `<div class="small mut">Skriv in de BULL-certifikat du överväger (namn, hävstång och köp-/säljkurs precis som på Avanza). Appen hämtar aldrig produktdata själv. ${r.plan ? `Planen: ingång ${fmt(r.plan.entry)}, stop ${fmt(r.plan.stop)}, mål ${fmt(r.plan.target)}, max ${r.plan.hold} dagar${r.plan.recommended_lev ? `, din rekommenderade hävstång x${r.plan.recommended_lev}` : ''}.` : esc(r.note || '')}</div>
+    ${rows ? `<div style="overflow-x:auto"><table class="bulltbl"><tr><th></th><th>Produkt</th><th class="r">Häv.</th><th class="r">Spread</th><th class="r">Mål</th><th class="r">Stop</th><th class="r">V:R</th><th></th></tr>${rows}</table></div><div class="small mut">Vinst/förlust är i produkten efter spread (före courtage). Spreaden ändras under dagen och är mycket bredare när marknaden är stängd – kontrollera precis innan du handlar.</div>` : '<div class="small mut">Inga produkter inlagda än.</div>'}`;
+  modal('Vilken BULL är bäst – ' + name, [{ type: 'info', html: info },
+    { name: 'pname', label: 'Produktnamn (t.ex. BULL NASDAQ X5 AVA 12)' }, { name: 'lev', label: 'Hävstång', type: 'number', step: 'any' },
+    { name: 'bid', label: 'Säljkurs (bid)', type: 'number', step: 'any' }, { name: 'ask', label: 'Köpkurs (ask)', type: 'number', step: 'any' }],
+    async v => { if (!v.pname || !num(v.lev) || !num(v.bid) || !num(v.ask)) throw new Error('Fyll i namn, hävstång, säljkurs och köpkurs.');
+      await api('/api/bulls', { method: 'POST', body: { asset_id: aid, name: v.pname, leverage: num(v.lev), bid: num(v.bid), ask: num(v.ask) } }); setTimeout(() => bullModal(aid, name), 0); }, 'Lägg till & ranka');
+  document.querySelectorAll('#modalRoot [data-bdel]').forEach(b => b.onclick = async () => { await api('/api/bulls/' + b.dataset.bdel, { method: 'DELETE' }); bullModal(aid, name); });
 }
 async function renderDeals() {
   const box = $('#dealsBox'); if (!box) return;
@@ -489,6 +501,7 @@ async function renderDeals() {
   else body = '<div class="quiet"><b>Inget köpläge just nu – avvakta.</b> Att inte handla är också ett beslut. Notis kommer när något går in i köpläge och går att handla.</div>';
   box.innerHTML = `<div class="dealsbox">${head}${body}<div class="small mut dl-foot">Inga order läggs av appen – du köper själv hos Avanza och trycker sedan ”Jag köpte”. Planen är ingen prognos och ingen garanti.</div></div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  box.querySelectorAll('[data-bull]').forEach(b => b.onclick = () => bullModal(b.dataset.bull, b.dataset.bn));
   box.querySelectorAll('[data-dbought]').forEach(b => b.onclick = async () => { const d = r.deals.find(x => x.asset_id === b.dataset.dbought); const L = S.lev[d.asset_id];
     try { const p = await api(`/api/asset/${d.asset_id}/playbook${L ? '?lev=' + L : ''}`); boughtModal({ id: d.asset_id, name: d.name }, p); } catch (e) { alert(e.message); } });
 }
