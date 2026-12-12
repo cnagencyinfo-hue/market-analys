@@ -864,6 +864,13 @@ def asset_playbook(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: 
     return out
 
 
+@app.get("/api/deals")
+def deals_today():
+    """Dagens bästa affärer: samma urval som köpnotiserna (en lista, en sanning)."""
+    from . import deals
+    return deals.build(md)
+
+
 @app.get("/api/buy/queue")
 def buy_queue(ids: str):
     """Vilka av köplägena får du köpa nu enligt dina riskregler (ackumulerat, mest volatila först)? Samma urval som köpnotiserna."""

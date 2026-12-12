@@ -420,3 +420,17 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 .tvframe{flex:1;width:100%;border:0;background:#0b0e14}
 
 .bullbox{border:1px solid #2b4a7a;background:#0b1424;border-radius:10px;padding:8px 11px;margin:8px 0}.bullhd{display:flex;gap:10px;align-items:baseline;margin-bottom:4px}.bullpts{margin:6px 0 6px 18px;padding:0;font-size:13.5px;line-height:1.45}.bullpts li{margin:3px 0}
+
+/* Dagens bästa affärer */
+.dealsbox{margin:0 0 22px}.dl-h{display:flex;gap:10px;align-items:center;margin:0 0 10px;font-size:19px}
+.dealgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.deal{border-radius:16px;padding:16px 18px;border:1px solid #3a4050;background:rgba(255,255,255,.03)}
+.deal.buy{border-color:rgba(46,204,143,.55);background:linear-gradient(160deg,rgba(46,204,143,.16),rgba(46,204,143,.03))}
+.dl-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.dl-rank{font-weight:800;color:#8da0c0}.dl-name{font-size:17px}
+.bc-tag.w{background:#e0b341;color:#2a2108}
+.dl-sub{margin:6px 0 10px}
+.dl-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0 12px}
+.dl-nums div{background:rgba(0,0,0,.25);border-radius:10px;padding:8px 10px}.dl-nums span{display:block;font-size:11px;color:#8da0c0}.dl-nums b{display:block;font-size:16px;margin-top:2px}.dl-nums em{font-style:normal;font-size:11px;color:#8da0c0}
+.dl-foot{margin-top:10px}
+.fullplans{margin:0 0 20px}.fullplans>summary{cursor:pointer;color:#8da0c0;padding:6px 0}
+@media (max-width:640px){.dealgrid{grid-template-columns:1fr}.dl-nums{grid-template-columns:repeat(2,1fr)}.deal .btn{min-height:44px;flex:1}}

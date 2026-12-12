@@ -385,7 +385,7 @@ function manualBuyModal(id) {
     const xm = /\bX(\d+)\b/i.exec(v.iname), lev = xm ? Number(xm[1]) : (num(v.lev) || 1);
     const body = { side: 'buy', asset_id: id, qty: num(v.qty), price: num(v.price), fees: num(v.fees) || 0, broker: 'Avanza', instrument_name: v.iname, instrument_type: lev > 1 ? 'daily_leveraged' : 'plain', direction: 1, leverage: lev,
       plan: pl ? { entry: pl.entries[0].price, stop: pl.stop, t1: pl.t1, t2: pl.t2, hold_days: 20 } : null, note: 'Registrerad från diagrammet' };
-    await api('/api/real/trades', { method: 'POST', body }); S.rightTab = 'pos'; renderRight(); renderBuyBlock();
+    await api('/api/real/trades', { method: 'POST', body }); S.rightTab = 'pos'; renderRight(); renderDeals(); renderBuyBlock();
   }, 'Lägg i Mina affärer');
 }
 async function chartBuy() {
@@ -454,13 +454,43 @@ async function renderHome() {
   const ev = t.next_event ? `<div class="evline">Nästa stora händelse: <b>${esc(t.next_event.name)}</b> om ca ${t.next_event.hours_to < 48 ? Math.round(t.next_event.hours_to) + ' timmar' : Math.round(t.next_event.hours_to / 24) + ' dagar'}</div>` : '';
   const n = buyItems().length, total = (S.scan?.items || []).length;
   el.innerHTML = `<h2>Översikt</h2>
-    <div id="buyBlock"></div>
+    <div id="dealsBox"></div>
+    <details class="fullplans"><summary>Fullständiga planer (alla köplägen)</summary><div id="buyBlock"></div></details>
     <div id="capBox"></div>
     <div id="profBox"></div>
     ${n ? '' : `<div class="quiet">Inga köplägen just nu. ${total} tillgångar bevakas och dyker upp här direkt när de går in i köpläge.</div>`}
     ${t.hot.length ? `<h3>Rör sig just nu</h3><div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.head)}</span> <span class="small ${(h.change_pct ?? 0) >= 0 ? 'up' : 'dn'}">${pct(h.change_pct)}</span></div><button class="btn small" data-open="${esc(h.id)}">Öppna</button></div>`; }).join('')}</div>` : ''}
     ${ev}`;
-  renderBuyBlock(); renderCapital(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  renderDeals(); renderBuyBlock(); renderCapital(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+}
+/* Dagens bästa affärer: EN lista (samma som köpnotiserna). Beslutet först, siffrorna i kronor, ärlig rad om bevisen. */
+const _hhmm = iso => { try { const d = new Date(iso); return d.toLocaleString('sv-SE', { weekday: 'long', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
+function dealCard(d, big) {
+  const ed = d.edge ? (d.edge.confirmed ? 'Fördel mot slump syns i historiken (osäker)' : 'Fördel mot slump ej bekräftad') : 'Bevisprövning ej klar';
+  const rr = d.reward_risk ? `${fmt(d.reward_risk, 1)} : 1` : '–';
+  return `<div class="deal ${d.verdict === 'KÖP' ? 'buy' : 'wait'}">
+    <div class="dl-top"><span class="dl-rank">${d.rank ? '#' + d.rank : ''}</span><span class="bc-tag ${d.verdict === 'KÖP' ? '' : 'w'}">${esc(d.verdict)}</span><b class="dl-name">${esc(d.product)}</b></div>
+    <div class="dl-sub mut small">${esc(d.strategy)} · insats <b>${fmt(d.stake, 0)} kr</b> · max ${d.hold_days} dagar</div>
+    <div class="dl-nums"><div><span>Ingång</span><b>${fmt(d.entry)}</b></div><div><span>Mål</span><b class="up">+${fmt(d.gain_kr, 0)} kr</b><em>${fmt(d.target)}</em></div><div><span>Stop</span><b class="dn">−${fmt(d.loss_kr, 0)} kr</b><em>${fmt(d.stop)}</em></div><div><span>Vinst : risk</span><b>${rr}</b></div></div>
+    <div class="small mut">${d.days_to_target ? `Brukar nå målet på ca ${fmt(d.days_to_target.median, 0)} dagar (${fmt(d.days_to_target.hit_share * 100, 0)} % av fallen). ` : ''}${esc(ed)}.${d.history ? ' ' + esc(d.history) : ''}</div>
+    ${d.blocks && d.blocks.length ? `<div class="blk">${d.verdict === 'KÖP' ? '' : 'Köp inte nu: '}${esc(d.blocks[0])}</div>` : ''}
+    <div class="row">${d.verdict === 'KÖP' ? `<button class="btn" data-dbought="${esc(d.asset_id)}">Jag köpte</button>` : ''}<button class="btn sec small" data-open="${esc(d.asset_id)}">Diagram &amp; plan →</button></div></div>`;
+}
+async function renderDeals() {
+  const box = $('#dealsBox'); if (!box) return;
+  let r; try { r = await api('/api/deals'); } catch (e) { box.innerHTML = ''; return; }
+  const head = r.verdict === 'KÖP' ? `<h3 class="dl-h">Dagens bästa affärer <span class="chip ENTRY">${r.deals.length} att köpa nu</span></h3>`
+    : r.verdict === 'VÄNTA' ? '<h3 class="dl-h">Dagens bästa affärer <span class="chip">vänta</span></h3>' : '<h3 class="dl-h">Dagens bästa affärer <span class="chip">avvakta</span></h3>';
+  let body = '';
+  if (r.blackout) body = `<div class="quiet"><b>Avvakta.</b> ${esc(r.blackout)}</div>`;
+  else if (r.deals.length) body = `<div class="dealgrid">${r.deals.map(d => dealCard(d)).join('')}</div>${r.more ? `<div class="small mut">+${r.more} fler lägen finns under Fullständiga planer.</div>` : ''}`;
+  else if (r.waiting.length) body = `<div class="quiet"><b>Köpläge finns men marknaden är stängd.</b> ${esc((r.venue && r.venue.reason) || '')}${r.venue && r.venue.next_open ? ` Öppnar ${esc(_hhmm(r.venue.next_open))}.` : ''} Notisen kommer när det går att handla.</div><div class="dealgrid">${r.waiting.map(d => dealCard(d)).join('')}</div>`;
+  else if (r.held.length) body = `<div class="quiet"><b>Köpläge finns, men dina riskregler säger vänta.</b></div><div class="dealgrid">${r.held.map(d => dealCard(d)).join('')}</div>`;
+  else body = '<div class="quiet"><b>Inget köpläge just nu – avvakta.</b> Att inte handla är också ett beslut. Notis kommer när något går in i köpläge och går att handla.</div>';
+  box.innerHTML = `<div class="dealsbox">${head}${body}<div class="small mut dl-foot">Inga order läggs av appen – du köper själv hos Avanza och trycker sedan ”Jag köpte”. Planen är ingen prognos och ingen garanti.</div></div>`;
+  box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  box.querySelectorAll('[data-dbought]').forEach(b => b.onclick = async () => { const d = r.deals.find(x => x.asset_id === b.dataset.dbought); const L = S.lev[d.asset_id];
+    try { const p = await api(`/api/asset/${d.asset_id}/playbook${L ? '?lev=' + L : ''}`); boughtModal({ id: d.asset_id, name: d.name }, p); } catch (e) { alert(e.message); } });
 }
 async function renderCapital() {
   const box = $('#capBox'); if (!box) return;

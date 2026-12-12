@@ -152,3 +152,27 @@ def test_partial_bar_is_not_a_signal(tdb):
     db.x("DELETE FROM feed_meta WHERE asset_id='a'")
     assert len(strategies._drop_partial("a", rows, now=rows[-1]["ts"] + 3600)) in (3, 4)   # utan sessionsdata: konservativ gissning
     assert strategies._drop_partial("a", [], now=now) == []
+
+
+def test_deals_list_matches_push_rules(tdb, monkeypatch):
+    from analyst import deals, hours
+    _seed("gx", series(500, 2, jump=True))
+    strategies._CACHE["v"] = {"per_asset": {"gx": PK}, "selection_test": {"n": 217, "picked_oos_excess_mean": 0.0001}}
+    openv = {"ok": True, "reasons": [], "underlying_open": True}
+    monkeypatch.setattr(hours, "tradable", lambda *a, **k: openv)
+    d = deals.build(None)
+    assert d["verdict"] == "KÖP" and len(d["deals"]) == 1
+    x = d["deals"][0]
+    assert x["rank"] == 1 and x["name"] == "Testguld" and x["stop"] < x["entry"] < x["target"] and x["hold_days"] == 10
+    assert x["loss_kr"] > 0 and x["gain_kr"] > 0 and x["stake"] > 0 and ("BULL" in x["product"] or x["lev"] == 1)
+    assert "ej bekräftad" in x["honesty"]                                                              # ingen bekräftad fördel utan beviskort
+    # skärmen och notisen väljer samma
+    assert monitor.check_strategy_signals(None) == 1
+    # stängd marknad: ingen köp-rad, men väntar-rad
+    monkeypatch.setattr(hours, "tradable", lambda *a, **k: {"ok": False, "reasons": ["Stängt"], "underlying_open": False})
+    d = deals.build(None)
+    assert d["verdict"] == "VÄNTA" and not d["deals"] and d["waiting"][0]["verdict"] == "VÄNTA PÅ ÖPPNING"
+    # ingen validerad strategi alls: tydligt 'avvakta'
+    monkeypatch.setattr(hours, "tradable", lambda *a, **k: openv)
+    strategies._CACHE["v"] = {"per_asset": {}, "selection_test": {}}
+    assert deals.build(None)["verdict"] == "AVVAKTA"

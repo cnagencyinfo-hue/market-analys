@@ -212,7 +212,7 @@ def check_strategy_signals(md) -> int:
     """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, insats, stop och mål (dedupe per stapel).
     Bara de lägen som klarar dina riskregler skickas, i prioritetsordning (mest volatila först: ger bäst riskjusterat utfall i alla delar av historiken) och med ackumulerad risk –
     annars kunde 10 korrelerade aktier ge 10 köpnotiser samma dag."""
-    from . import config, db, events_cal, forward, hours, memory, playbook, risk, strategies
+    from . import config, db, deals, events_cal, forward, hours, memory, playbook, risk, strategies
     n = 0
     t = strategies.table()
     if not t:
@@ -221,24 +221,7 @@ def check_strategy_signals(md) -> int:
     if events_cal.blackout(prof):
         return 0
     cap_, rpct_ = risk.sizing_inputs()
-    cands = []
-    for aid, pk in t["per_asset"].items():
-        if not pk.get("validated"):
-            continue
-        sf = strategies.signal_for(aid)
-        if not (sf and sf.get("fires")):
-            continue
-        if db.one("SELECT 1 x FROM positions WHERE mode='real' AND asset_id=? AND state IN ('open','PENDING')", (aid,)):
-            continue                                                                              # du har redan en öppen position i tillgången: ingen ny köppush
-        if not hours.tradable(md, aid)["ok"]:
-            continue                                                                              # marknaden/certifikatet stängt eller kursen gammal: ingen push nu (nyckeln förbrukas inte, så den kommer när det öppnar)
-        lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
-        grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
-        z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cap_, rpct_)
-        row = next(r for r in lp["rows"] if r["lev"] == z["lev"])
-        cands.append({"asset_id": aid, "pk": pk, "sf": sf, "z": z, "row": row, "grp": grp, "stake": z["stake"], "lev": z["lev"],
-                      "loss_pct": row["loss_at_stop_pct"], "risk_kr": z["risk_kr"], "prio": sf["atr"] / sf["entry"] * 100})
-    cands.sort(key=lambda c: -c["prio"])
+    cands, _waiting = deals.candidates(md)                                                      # samma urval som skärmen 'Dagens bästa affärer'
     sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")
     kr = lambda x: f"{x:,.0f}".replace(",", " ")
     for c in risk.pick_buys(cands):
