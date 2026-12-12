@@ -248,3 +248,32 @@ def test_signal_logbook_is_automatic_and_never_downgrades(tdb, monkeypatch):
     memory.log_signal("gx", "Testguld", sf, 3, 1000.0, "blockerad av riskregel: x")
     assert memory.focus_log("gx")["signals"][0]["status"] == "pushad"                               # ingen nedgradering
     assert db.one("SELECT COUNT(*) n FROM decisions WHERE asset_id='gx'")["n"] == 1                 # aldrig dubbletter
+
+
+def test_autopsy_variants_and_honest_lines(tdb):
+    from analyst import autopsy
+    a = series(500, 2, jump=True)
+    _seed("gx", a)
+    rows = db.q("SELECT ts FROM bars WHERE asset_id='gx' AND tf='1d' ORDER BY ts")
+    ts = rows[300]["ts"]
+    r = autopsy.signal("gx", ts, "brytning20", 1.5, 2.0, 10)
+    assert r and len(r["variants"]) == len(autopsy.ENTRIES) * len(autopsy.EXITS)
+    base = next(v for v in r["variants"] if v["entry_key"] == "close" and v["exit"] == "Systemets plan")
+    assert isinstance(base["entry"], str) and base["entry_price"] > 0                                   # etiketten skrivs inte över av kursen
+    assert base["state"] in ("STOP", "MÅL", "TID") and base["lev"]["1"] == pytest.approx(base["ret"], abs=1e-9)
+    assert all(l.startswith("OBSERVERAT") or l.startswith("Detta beskriver") for l in r["lines"])           # bara beskrivning, inga orsaksanspråk
+    assert r["lines"][-1].startswith("Detta beskriver vad som hände")
+    assert autopsy.signal("gx", 12345) is None
+    w = autopsy.window_report([{"asset_id": "gx", "name": "Testguld", "signal_ts": ts, "strategy": "brytning20", "state": "stängd", "stop_atr": 1.5, "target_atr": 2.0, "hold": 10}])
+    assert w["enough"] is False and "För få" in w["note"] and w["signals"][0]["variants"]
+
+
+def test_forward_open_trade_is_json_serialisable():
+    import json
+    import numpy as np
+    from analyst import forward
+    from analyst.config import load_config
+    a = strategies.arrays([{"ts": 1_600_000_000 + 86400 * i, "o": 100 + i * 0.1, "h": 101 + i * 0.1, "l": 99 + i * 0.1, "c": 100 + i * 0.1} for i in range(80)])
+    sim = forward._simulate(a, np.int64(77), 2.0, 3.0, 7, load_config()["paper"])          # signalen 2 staplar före slutet: affären är fortfarande öppen
+    assert sim["state"] == "öppen"
+    json.dumps(sim, default=None)                                                          # får inte kasta TypeError (numpy-heltal)

@@ -856,8 +856,21 @@ async function renderForward(el) {
   const tr = r.trades.length ? `<div class="sec-t">Senaste signaler</div><table><tr><th>Datum</th><th>Marknad</th><th>Utfall</th><th class="r">x5</th></tr>${r.trades.slice().reverse().map(x => `<tr><td>${new Date(x.signal_ts * 1000).toLocaleDateString('sv-SE')}</td><td>${esc(x.name)}<div class="mut small">${esc(x.strategy_name)}</div></td><td>${esc(x.reason)}${x.bars ? ' · ' + x.bars + ' d' : ''}</td><td class="r ${x.ret['5'] >= 0 ? 'up' : 'dn'}">${pc(x.ret['5'])}</td></tr>`).join('')}</table>` : '';
   const ki = `<details class="more"><summary>Kända svagheter (${r.known_issues.length})</summary><ul class="ul">${r.known_issues.map(k => `<li class="small">${esc(k)}</li>`).join('')}</ul></details>`;
   el.innerHTML = head + '<div id="fwdRep"></div><div id="fwdEv"></div>' + notes + sum + byc + vs + tr + ki;
+  el.insertAdjacentHTML('beforeend', '<div id="fwdAuto"></div>');
   renderReplay();
   renderEvidence();
+  renderAutopsy();
+}
+async function renderAutopsy() {
+  const box = $('#fwdAuto'); if (!box) return;
+  box.innerHTML = '<div class="mut small">Analyserar varje köpläge…</div>';
+  let r; try { r = await api('/api/forward/autopsy'); } catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  if (!$('#fwdAuto')) return;
+  const pc = x => x == null ? '–' : (x >= 0 ? '+' : '−') + fmt(Math.abs(x) * 100, 1) + ' %';
+  if (!r.signals.length) { box.innerHTML = '<div class="card"><h3>Efterhandsanalys</h3><div class="small mut">Inga köplägen i testfönstret än. Varje läge analyseras här automatiskt när det uppstått: samma signal testad med olika köp, och vad charten gjorde.</div></div>'; return; }
+  const vs = r.variant_summary.map(v => `<tr><td>${esc(v.entry)}</td><td>${esc(v.exit)}</td><td class="r">${v.n}</td><td class="r">${fmt(v.win * 100, 0)} %</td><td class="r ${v.mean >= 0 ? 'up' : 'dn'}">${pc(v.mean)}</td><td class="r ${v.mean_x5 >= 0 ? 'up' : 'dn'}">${pc(v.mean_x5)}</td><td class="r dn">${pc(v.worst_x5)}</td></tr>`).join('');
+  const sg = r.signals.slice().reverse().map(s => `<details class="more"><summary>${new Date(s.signal_ts * 1000).toLocaleDateString('sv-SE')} · ${esc(s.name)} <span class="mut small">${esc(s.strategy_name || '')}</span></summary><ul class="ul">${s.lines.map(l => `<li class="small">${esc(l)}</li>`).join('')}</ul><div style="overflow-x:auto"><table class="bulltbl"><tr><th>Ingång</th><th>Utgång</th><th>Utfall</th><th class="r">Tillgång</th><th class="r">x3</th><th class="r">x5</th><th class="r">x10</th></tr>${s.variants.map(v => `<tr><td>${esc(v.entry)}</td><td>${esc(v.exit)}</td><td>${esc(v.state)}${v.days ? ' · ' + v.days + ' d' : ''}</td><td class="r ${v.ret >= 0 ? 'up' : 'dn'}">${pc(v.ret)}</td><td class="r">${pc(v.lev['3'])}</td><td class="r">${pc(v.lev['5'])}</td><td class="r">${pc(v.lev['10'])}</td></tr>`).join('')}</table></div></details>`).join('');
+  box.innerHTML = `<div class="card"><h3>Efterhandsanalys: samma läge, olika köp</h3><div class="small mut">${esc(r.note)}</div>${vs ? `<div style="overflow-x:auto"><table class="bulltbl"><tr><th>Ingång</th><th>Utgång</th><th class="r">n</th><th class="r">Vinst</th><th class="r">Snitt</th><th class="r">Snitt x5</th><th class="r">Sämsta x5</th></tr>${vs}</table></div>` : ''}</div><div class="card"><h3>Varje köpläge: vad hände i charten?</h3>${sg}</div>`;
 }
 S.fwdSince = localStorage.getItem('cc.fwd.since') || 'start';
 const REASON = s => String(s).startsWith('mål') ? 'Mål' : String(s).startsWith('stop') ? 'Stop' : s === 'tid' ? 'Tid ut' : s === 'öppen' ? 'Öppen' : s;

@@ -133,6 +133,13 @@ def resolve_open(now: float | None = None) -> int:
         bits = [f"vol {ctx['vol_ratio']:.2f}× normalt" if ctx.get("vol_ratio") else None, ctx.get("regime_text")]
         txt = (f"{d['name'] or d['asset_id']} ({d['strategy']}, profil {d['profile']}): {r['state']} efter {r['days']} dag(ar), underliggande {ret * 100:+.1f} %"
                f", i x{d['lev']}-produkten ca {lr.get(str(d['lev']), lr['5']) * 100:+.0f} %. Läge vid signalen: {', '.join(b for b in bits if b) or 'okänt'}.")
+        try:                                                                                   # vad charten gjorde (faktabeskrivning) sparas med lärdomen
+            from . import autopsy
+            a_ = autopsy.signal(d["asset_id"], d["bar_ts"], d["strategy"], hold=d["hold"], plan_abs=(d["entry"], d["stop"], d["target"]))
+            if a_:
+                txt += " " + " ".join(l for l in a_["lines"][1:-1] if "olika köp" not in l)
+        except Exception:  # noqa: BLE001
+            pass
         db.x("INSERT INTO lessons(ts,kind,asset_id,decision_id,text,source) VALUES(?,?,?,?,?,'auto')", (int(now or time.time()), r["state"], d["asset_id"], d["id"], txt))
         n += 1
     return n

@@ -1013,6 +1013,14 @@ def get_forward():
     return r
 
 
+@app.get("/api/forward/autopsy")
+def forward_autopsy():
+    """Varje köpläge i testfönstret: samma signal med olika köp (ingång/utgång) och en faktabaserad beskrivning av vad charten gjorde."""
+    from . import autopsy
+    r = dict(forward_cached())
+    return {"window": r["window"], **autopsy.window_report(r["trades"])}
+
+
 @app.get("/api/intraday")
 def api_intraday():
     return {"pilot": intraday.table(), "collect": intraday.status(), "stored": intraday.evaluate_stored("NQ=F")}

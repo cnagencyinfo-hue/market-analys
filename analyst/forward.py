@@ -33,6 +33,7 @@ def window() -> dict:
 def _simulate(a: dict, e: int, stop_atr: float, tgt_atr: float, hold: int, cfg: dict) -> dict:
     """En affär från signalstapel e. Gapmedveten: öppnar marknaden förbi stop/mål fylls den på öppningen; stop före mål samma dag."""
     n = len(a["c"])
+    e = int(e)                                                    # numpy-heltal gör svaret icke-JSON-serialiserbart (500 på /api/forward när en affär är öppen)
     c, o, h, l, atr = a["c"], a["o"], a["h"], a["l"], a["atr"][e]
     stop, tgt = c[e] - stop_atr * atr, c[e] + tgt_atr * atr
     kx, px, reason, state = None, None, None, "öppen"
