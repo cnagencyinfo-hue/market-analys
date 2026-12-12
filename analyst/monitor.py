@@ -250,6 +250,67 @@ def check_strategy_signals(md) -> int:
     return n
 
 
+def check_month_turn(md, now=None) -> int:
+    """Månadsskiftet: på USA:s sista handelsdag i månaden, ca 20–30 min före stängning (15:30–15:55 New York-tid), skickas köpnotisen så att du kan
+    köpa SAMMA dag nära signalpriset i stället för nästa dags öppning (som historiskt kostat ca 0,3 % per affär). Samma dedupe-nyckel som
+    efterhandssignalen => ingen dubbelnotis. Ingen automatik: du handlar själv, och inget skickas om certifikaten är stängda (t.ex. svensk helgdag)."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from . import deals, events_cal, forward, hours, memory, playbook, risk, strategies
+    ny = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    if ny.date() != deals.us_last_trading_day(ny.year, ny.month) or not (dt.time(15, 30) <= ny.time() < dt.time(15, 55)):
+        return 0
+    t = strategies.table()
+    if not t:
+        return 0
+    prof = risk.profile()
+    if events_cal.blackout(prof):
+        return 0
+    cap_, rpct_ = risk.sizing_inputs()
+    open_bar = ny.replace(hour=9, minute=30, second=0, microsecond=0).timestamp()
+    bar_ts = int((db.one("SELECT MAX(ts) t FROM bars WHERE tf='1d' AND ts>=? AND ts<? ", (open_bar - 7200, open_bar + 7200)) or {}).get("t") or open_bar)   # dagens stapel om den finns, annars öppningstiden
+    cands, closed = [], []
+    for aid in (a for a in deals.FOCUS + tuple(k for k in t["per_asset"] if k not in deals.FOCUS) if a in t["per_asset"]):
+        pk = t["per_asset"][aid]
+        if not pk.get("validated") or not any(x["strategy"] == "manadsskifte" for x in strategies._alts(pk)):
+            continue
+        if (db.one("SELECT yahoo FROM assets WHERE id=?", (aid,)) or {}).get("yahoo") not in hours.US_INDEX:
+            continue
+        if db.one("SELECT 1 x FROM positions WHERE mode='real' AND asset_id=? AND state IN ('open','PENDING')", (aid,)):
+            continue
+        try:
+            q = md.quote(aid)
+            sf = strategies.plan_now(aid, "manadsskifte", q.get("price"))
+        except Exception:  # noqa: BLE001
+            continue
+        if not sf:
+            continue
+        sf["bar_ts"] = bar_ts
+        c = deals.make_cand(md, aid, pk, sf, prof, cap_, rpct_)
+        (cands if c["venue"]["ok"] else closed).append(c)
+    for c in closed:                                                                             # inget köp möjligt: logga som väntande, pusha inte
+        memory.log_signal(c["asset_id"], c["pk"]["name"], c["sf"], c["lev"], c["z"]["stake"], "väntar på öppning")
+    n = 0
+    sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")
+    kr = lambda x: f"{x:,.0f}".replace(",", " ")
+    for c in risk.pick_buys(cands):
+        if not c["allowed"]:
+            memory.log_signal(c["asset_id"], c["pk"]["name"], c["sf"], c["lev"], c["z"]["stake"], "blockerad av riskregel: " + (c["blocks"][0] if c["blocks"] else ""))
+            continue
+        pk, sf, z, row, L = c["pk"], c["sf"], c["z"], c["row"], c["lev"]
+        prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (utan hävstång)"
+        gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
+        msg = (f"MÅNADSSKIFTE – köp före stängning: {pk['name']}. Börsen i USA stänger om ca 20 min (kl 22:00 svensk tid). Produkt: {prod}. Insats ca {kr(z['stake'])} kr. "
+               f"Nu ca {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), stop {sv(sf['stop'])} (−{kr(loss)} kr). Ge upp efter {sf['hold']} dagar oavsett resultat. "
+               f"Köper du nära stängning får du ungefär signalpriset – väntar du till nästa dags öppning har det i historiken kostat ca 0,3 % per affär. Registrera köpet i appen när du handlat. "
+               f"Ingen garanti: spreaden kan vara bred nära stängning och strategin har inte visat någon säker fördel mot slump.")
+        if _alarm("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(bar_ts + 14400) // 86400}"):
+            n += 1
+            memory.log_signal(c["asset_id"], pk["name"], sf, L, z["stake"], "pushad")
+            memory.mark(c["asset_id"], bar_ts, "manadsskifte", strategies.profile_name(), venue_checked=True, pre_close=True)
+    return n
+
+
 def check_memory(md) -> int:
     """Avgör öppna rekommendationer i minnet mot dagsstaplarna (ingen push, bara lärdomar)."""
     from . import memory
@@ -339,7 +400,7 @@ def run_all(md) -> dict:
     """Varje kontroll körs isolerat: kraschar en (dålig data, trasig post) ska övriga – särskilt STOP/MÅL-larmen – ändå köras och skickas."""
     out = {}
     for name, fn in (("filled", check_pending), ("position_events", check_positions), ("watch_events", check_watched), ("fast", check_fast_moves),
-                     ("hot", check_hot), ("strategy", check_strategy_signals), ("bull", check_bull), ("memory", check_memory), ("forward", lambda m: check_forward_done())):
+                     ("hot", check_hot), ("strategy", check_strategy_signals), ("month_turn", check_month_turn), ("bull", check_bull), ("memory", check_memory), ("forward", lambda m: check_forward_done())):
         try:
             out[name] = fn(md)
         except Exception as e:  # noqa: BLE001

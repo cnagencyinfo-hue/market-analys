@@ -688,6 +688,32 @@ def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
     return {"fires": False, "regime": reg, "blocked": blocked, "strategy": first["strategy"], "name": STRATS[first["strategy"]]["name"], "rule": STRATS[first["strategy"]]["rule"], "pk": pk}
 
 
+def plan_now(aid: str, strat_key: str, price: float) -> dict | None:
+    """Plan för en kalenderstrategi INNAN dagens stapel är klar (t.ex. månadsskifte ~20 min före stängning): ingång = aktuell kurs,
+    stop/mål/tid enligt profilens värden och ATR från senaste AVSLUTADE stapeln. Samma form som fires(). None om något saknas."""
+    pk = for_asset(aid)
+    if not pk or not pk.get("validated") or not price or price <= 0:
+        return None
+    alt = next((x for x in _alts(pk) if x["strategy"] == strat_key), None)
+    if not alt:
+        return None
+    from . import db
+    from .marketdata import consistent_suffix
+    rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 700", (aid,))[::-1]
+    rows, _ = consistent_suffix(rows, "1d")
+    rows = _drop_partial(aid, rows)
+    if len(rows) < 300:
+        return None
+    a = arrays(rows)
+    atr = float(a["atr"][-1])
+    if not np.isfinite(atr) or atr <= 0:
+        return None
+    e = float(price)
+    return {"fires": True, "strategy": strat_key, "name": STRATS[strat_key]["name"], "rule": STRATS[strat_key]["rule"], "entry": e,
+            "stop": e - alt["stop_atr"] * atr, "target": e + alt["target_atr"] * atr, "hold": alt["hold"], "atr": atr, "pre_close": True,
+            "pk": pk, "cls": pk.get("cls"), "last_bar_ts": int(a["ts"][-1])}
+
+
 # ------------------------------------------------------------------ integration: signal, plan, hävstångsprodukt
 _SIG_CACHE: dict = {}
 MAX_SIGNAL_AGE_DAYS = 6          # helg + helgdag ryms; längre än så = datat är inte färskt

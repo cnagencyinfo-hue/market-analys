@@ -20,6 +20,17 @@ def _order(c: dict) -> tuple:
     return (f, -c["prio"])
 
 
+def make_cand(md, aid: str, pk: dict, sf: dict, prof: dict, cap_, rpct_) -> dict:
+    """Kandidat (plan + hävstångsprodukt + insats + marknadsstatus) för en signal – delas av skärmen och notiserna."""
+    tr = hours.tradable(md, aid)
+    grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
+    lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
+    z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cap_, rpct_)
+    row = next(r for r in lp["rows"] if r["lev"] == z["lev"])
+    return {"asset_id": aid, "pk": pk, "sf": sf, "z": z, "row": row, "grp": grp, "stake": z["stake"], "lev": z["lev"],
+            "loss_pct": row["loss_at_stop_pct"], "risk_kr": z["risk_kr"], "prio": sf["atr"] / sf["entry"] * 100, "venue": tr}
+
+
 def candidates(md, skip_owned: bool = True, only_open: bool = True) -> tuple[list[dict], list[dict]]:
     """(köpbara kandidater, lägen som väntar på att marknaden öppnar). Båda i prioritetsordning (mest volatila först)."""
     t = strategies.table()
@@ -36,13 +47,8 @@ def candidates(md, skip_owned: bool = True, only_open: bool = True) -> tuple[lis
             continue
         if skip_owned and db.one("SELECT 1 x FROM positions WHERE mode='real' AND asset_id=? AND state IN ('open','PENDING')", (aid,)):
             continue
-        tr = hours.tradable(md, aid)
-        grp = (db.one("SELECT grp FROM assets WHERE id=?", (aid,)) or {"grp": ""})["grp"]
-        lp = risk.product_table(aid, strategies.plan_of(sf), sf["atr"], sf["hold"], prof)
-        z = risk.sizing(aid, playbook.asset_class(grp), lp, 5000, cap_, rpct_)
-        row = next(r for r in lp["rows"] if r["lev"] == z["lev"])
-        c = {"asset_id": aid, "pk": pk, "sf": sf, "z": z, "row": row, "grp": grp, "stake": z["stake"], "lev": z["lev"],
-             "loss_pct": row["loss_at_stop_pct"], "risk_kr": z["risk_kr"], "prio": sf["atr"] / sf["entry"] * 100, "venue": tr}
+        c = make_cand(md, aid, pk, sf, prof, cap_, rpct_)
+        tr = c["venue"]
         (cands if tr["ok"] else waiting).append(c)
     cands.sort(key=_order)
     waiting.sort(key=_order)
@@ -101,18 +107,54 @@ def build(md) -> dict:
     return out
 
 
+def us_holiday(d) -> str | None:
+    """NYSE/Nasdaq-helgdagar (stängd). Räcker för att hitta månadens sista handelsdag."""
+    import datetime as dt
+    y = d.year
+
+    def nth(month, wd, n):                      # n:te veckodagen wd i månaden (n=-1 sista)
+        if n > 0:
+            first = dt.date(y, month, 1)
+            return first + dt.timedelta(days=(wd - first.weekday()) % 7 + 7 * (n - 1))
+        last = (dt.date(y + (month == 12), month % 12 + 1, 1) - dt.timedelta(days=1))
+        return last - dt.timedelta(days=(last.weekday() - wd) % 7)
+
+    def obs(x):                                 # lör => fredagen före, sön => måndagen efter
+        return x - dt.timedelta(days=1) if x.weekday() == 5 else x + dt.timedelta(days=1) if x.weekday() == 6 else x
+    easter = hours._easter(y)
+    days = {obs(dt.date(y, 1, 1)): "Nyårsdagen", nth(1, 0, 3): "Martin Luther King-dagen", nth(2, 0, 3): "Presidents' Day",
+            easter - dt.timedelta(days=2): "Långfredagen", nth(5, 0, -1): "Memorial Day", obs(dt.date(y, 6, 19)): "Juneteenth",
+            obs(dt.date(y, 7, 4)): "Independence Day", nth(9, 0, 1): "Labor Day", nth(11, 3, 4): "Thanksgiving", obs(dt.date(y, 12, 25)): "Juldagen"}
+    return days.get(d)
+
+
+def us_last_trading_day(y: int, m: int):
+    """Månadens sista handelsdag på de amerikanska börserna (det är DEN stapeln månadsskiftesstrategin köper på)."""
+    import datetime as dt
+    d = dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1)
+    while d.weekday() >= 5 or us_holiday(d):
+        d -= dt.timedelta(days=1)
+    return d
+
+
 def _next_month_turn(today=None):
-    """Nästa 'sista handelsdag i månaden' (månadsskiftesstrategins signaldag). Svenska helgdagar räknas som stängda."""
+    """Nästa 'sista handelsdag i månaden' enligt USA:s börskalender (strategin är byggd på de amerikanska dagsstaplarna)."""
     import datetime as dt
     d = today or dt.date.today()
     for add in (0, 1):
         y, m = (d.year, d.month + add) if d.month + add <= 12 else (d.year + 1, 1)
-        last = (dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1))
-        while hours._is_trading_day(last):
-            last -= dt.timedelta(days=1)
+        last = us_last_trading_day(y, m)
         if last >= d:
             return last
     return None
+
+
+def _turn_note(d) -> str | None:
+    """Varning om certifikaten (Avanza) är stängda just den dagen, t.ex. svensk helgdag fast USA handlar."""
+    if not d:
+        return None
+    why = hours._is_trading_day(d)
+    return (f"Obs: certifikaten går inte att handla den dagen (Sverige: {why.lower()}). Då kan du inte köpa före stängning – månadsskiftet hoppas över." if why else None)
 
 
 def focus(md, aid: str = "nasdaq-100") -> dict:
@@ -128,7 +170,8 @@ def focus(md, aid: str = "nasdaq-100") -> dict:
     tr = hours.tradable(md, aid, live=False) if md else {"ok": False, "reasons": []}
     out = {"asset_id": aid, "available": True, "name": row["name"], "price": q.get("price"), "change_pct": q.get("change_pct"),
            "tradable": tr["ok"], "reasons": tr.get("reasons", []), "signal": bool(sf and sf.get("fires")), "strategy": (sf or {}).get("name"),
-           "next_month_turn": (_next_month_turn().isoformat() if _next_month_turn() else None)}
+           "next_month_turn": (_next_month_turn().isoformat() if _next_month_turn() else None),
+           "next_month_turn_note": _turn_note(_next_month_turn())}
     pk = strategies.for_asset(aid)
     out["validated"] = bool(pk and pk.get("validated"))
     try:

@@ -209,8 +209,13 @@ def test_focus_order_and_month_turn(tdb):
     xs = sorted([mk("gold", 5.0), mk("xixic", 1.0), mk("nasdaq-100", 0.5), mk("aapl", 9.0)], key=deals._order)
     assert [x["asset_id"] for x in xs] == ["nasdaq-100", "xixic", "aapl", "gold"]              # fokus först, sedan volatilitet
     d = deals._next_month_turn(dt.date(2026, 12, 12))
-    assert d == dt.date(2026, 12, 30)                                                           # 31 dec (nyårsafton) är stängd: sista handelsdagen är 30:e
-    assert deals._next_month_turn(dt.date(2026, 12, 31)) == dt.date(2027, 1, 29)
+    assert d == dt.date(2026, 12, 31)                                                           # strategin följer USA:s kalender: 31 dec är en handelsdag där
+    assert "nyårsafton" in deals._turn_note(d)                                                  # men svenska certifikat är stängda den dagen => varning
+    assert deals._turn_note(dt.date(2026, 11, 30)) is None
+    assert deals._next_month_turn(dt.date(2026, 12, 31)) == dt.date(2026, 12, 31) and deals._next_month_turn(dt.date(2027, 1, 1)) == dt.date(2027, 1, 29)
+    assert deals.us_last_trading_day(2026, 5) == dt.date(2026, 5, 29)                           # Memorial Day (mån 25/5) påverkar inte, men fredag 29:e är sista
+    assert deals.us_last_trading_day(2024, 3) == dt.date(2024, 3, 28)                           # långfredag 29/3 stängd
+    assert deals.us_last_trading_day(2026, 9) == dt.date(2026, 9, 30) and deals.us_last_trading_day(2026, 1) == dt.date(2026, 1, 30)
     assert deals.focus(None, "nope") == {"asset_id": "nope", "available": False}
     db.x("INSERT INTO assets(id,name,grp,sort) VALUES('nasdaq-100','Nasdaq 100','Index',1)")
     f = deals.focus(None)
@@ -307,3 +312,54 @@ def test_execlab_mechanics_and_no_lookahead(tdb):
     assert not cf["filled"].any()
     d = execlab._recommend([])
     assert "För lite" in d["headline"]
+
+
+def test_month_turn_push_before_us_close(tdb, monkeypatch):
+    import datetime as dt
+    from analyst import hours
+    db.x("INSERT INTO assets(id,name,grp,yahoo,sort) VALUES('nasdaq-100','Nasdaq 100','Index','^NDX',1)")
+    a = series(500, 2)
+    for i in range(len(a["c"])):
+        db.x("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v) VALUES('nasdaq-100','1d',?,?,?,?,?,1000)", (int(a["ts"][i]), a["o"][i], a["h"][i], a["l"][i], a["c"][i]))
+    pk = {**PK, "strategy": "bb_studs", "cls": "index", "name": "Nasdaq 100", "alts": [{"strategy": "bb_studs", "stop_atr": 2.0, "target_atr": 3.0, "hold": 10},
+                                                                                       {"strategy": "manadsskifte", "stop_atr": 2.0, "target_atr": 3.0, "hold": 3}]}
+    strategies._CACHE["v"] = {"per_asset": {"nasdaq-100": pk}, "selection_test": {}}
+    class MD:
+        def quote(self, aid, **k):
+            return {"price": float(a["c"][-1]), "freshness": "live"}
+    monkeypatch.setattr(hours, "tradable", lambda *a_, **k: {"ok": True, "reasons": [], "underlying_open": True})
+    utc = dt.timezone.utc
+    t = lambda y, m, d, hh, mm: dt.datetime(y, m, d, hh, mm, tzinfo=utc)
+    assert monitor.check_month_turn(MD(), t(2026, 12, 31, 18, 0)) == 0                         # 13:00 New York: för tidigt
+    assert monitor.check_month_turn(MD(), t(2026, 12, 30, 20, 40)) == 0                        # inte månadens sista handelsdag
+    assert monitor.check_month_turn(MD(), t(2026, 12, 31, 21, 5)) == 0                         # 16:05: börsen stängd
+    assert not db.one("SELECT 1 x FROM events WHERE kind='buy_signal'")
+    n = monitor.check_month_turn(MD(), t(2026, 12, 31, 20, 40))                                # 15:40 New York
+    ev = db.one("SELECT * FROM events WHERE kind='buy_signal'")
+    assert n == 1 and ev["severity"] == "high" and ev["message"].startswith("MÅNADSSKIFTE – köp före stängning: Nasdaq 100") and "22:00" in ev["message"] and "Insats ca" in ev["message"]
+    assert monitor.check_month_turn(MD(), t(2026, 12, 31, 20, 50)) == 0                        # en notis per dag
+    from analyst import memory
+    d = db.one("SELECT strategy,context FROM decisions WHERE asset_id='nasdaq-100' AND profile NOT LIKE 'hist:%'")
+    assert d["strategy"] == "manadsskifte" and '"pushad"' in d["context"]
+
+
+def test_month_turn_silent_when_venue_closed_or_owned(tdb, monkeypatch):
+    import datetime as dt
+    from analyst import hours
+    db.x("INSERT INTO assets(id,name,grp,yahoo,sort) VALUES('nasdaq-100','Nasdaq 100','Index','^NDX',1)")
+    a = series(500, 2)
+    for i in range(len(a["c"])):
+        db.x("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v) VALUES('nasdaq-100','1d',?,?,?,?,?,1000)", (int(a["ts"][i]), a["o"][i], a["h"][i], a["l"][i], a["c"][i]))
+    pk = {**PK, "strategy": "manadsskifte", "cls": "index", "name": "Nasdaq 100"}
+    strategies._CACHE["v"] = {"per_asset": {"nasdaq-100": pk}, "selection_test": {}}
+    class MD:
+        def quote(self, aid, **k):
+            return {"price": float(a["c"][-1]), "freshness": "live"}
+    now = dt.datetime(2026, 12, 31, 20, 40, tzinfo=dt.timezone.utc)
+    monkeypatch.setattr(hours, "tradable", lambda *a_, **k: {"ok": False, "reasons": ["Stängt (nyårsafton)"], "underlying_open": True})
+    assert monitor.check_month_turn(MD(), now) == 0 and not db.one("SELECT 1 x FROM events WHERE kind='buy_signal'")      # svensk helgdag: inget köp kan göras
+    monkeypatch.setattr(hours, "tradable", lambda *a_, **k: {"ok": True, "reasons": [], "underlying_open": True})
+    db.x("INSERT INTO positions(mode,asset_id,state,opened_at) VALUES('real','nasdaq-100','open',1)")
+    assert monitor.check_month_turn(MD(), now) == 0                                                                        # redan ägd: ingen ny köpnotis
+    db.x("DELETE FROM positions")
+    assert monitor.check_month_turn(MD(), now) == 1                                                                        # utan position och med öppet: notis
