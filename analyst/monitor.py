@@ -212,7 +212,7 @@ def check_strategy_signals(md) -> int:
     """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, insats, stop och mål (dedupe per stapel).
     Bara de lägen som klarar dina riskregler skickas, i prioritetsordning (mest volatila först: ger bäst riskjusterat utfall i alla delar av historiken) och med ackumulerad risk –
     annars kunde 10 korrelerade aktier ge 10 köpnotiser samma dag."""
-    from . import config, db, events_cal, forward, hours, playbook, risk, strategies
+    from . import config, db, events_cal, forward, hours, memory, playbook, risk, strategies
     n = 0
     t = strategies.table()
     if not t:
@@ -256,7 +256,14 @@ def check_strategy_signals(md) -> int:
                f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Ge upp efter {sf['hold']} dagar oavsett resultat. Registrera köpet i appen när du handlat.{en}")
         if _alarm("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(sf['bar_ts'] + 14400) // 86400}"):
             n += 1
+            memory.record(c["asset_id"], pk["name"], sf, sf["strategy"], strategies.profile_name(), L, z["stake"], {"venue_checked": True})
     return n
+
+
+def check_memory(md) -> int:
+    """Avgör öppna rekommendationer i minnet mot dagsstaplarna (ingen push, bara lärdomar)."""
+    from . import memory
+    return memory.resolve_open()
 
 
 def check_forward_done() -> int:
@@ -276,7 +283,7 @@ def run_all(md) -> dict:
     """Varje kontroll körs isolerat: kraschar en (dålig data, trasig post) ska övriga – särskilt STOP/MÅL-larmen – ändå köras och skickas."""
     out = {}
     for name, fn in (("filled", check_pending), ("position_events", check_positions), ("watch_events", check_watched), ("fast", check_fast_moves),
-                     ("hot", check_hot), ("strategy", check_strategy_signals), ("forward", lambda m: check_forward_done())):
+                     ("hot", check_hot), ("strategy", check_strategy_signals), ("memory", check_memory), ("forward", lambda m: check_forward_done())):
         try:
             out[name] = fn(md)
         except Exception as e:  # noqa: BLE001

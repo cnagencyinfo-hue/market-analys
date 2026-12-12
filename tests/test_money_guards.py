@@ -880,3 +880,51 @@ def test_default_profile_never_holds_longer_than_seven_days():
         for key, stop, tgt, hold in rows:
             h = ov[key][2] if key in ov else hold
             assert h <= 7, (cls, key, h)
+
+
+def _bars(rows):
+    return [{"ts": 86400 * (i + 1), "o": o, "h": h, "l": l, "c": c} for i, (o, h, l, c) in enumerate(rows)]
+
+
+def test_memory_resolve_rules():
+    from analyst import memory
+    # stop först om både stop och mål ryms samma dag
+    r = memory.resolve(_bars([(100, 106, 94, 100)]), 100, 95, 105, 5)
+    assert r["state"] == "STOP" and r["exit_price"] == 95 and r["days"] == 1
+    # gap över målet fyller vid öppning
+    r = memory.resolve(_bars([(101, 102, 100, 101), (108, 109, 107, 108)]), 100, 95, 105, 5)
+    assert r["state"] == "MÅL" and r["exit_price"] == 108 and r["days"] == 2
+    # tid ut: sista dagens stängning
+    r = memory.resolve(_bars([(100, 101, 99, 100.5), (100.5, 101, 99.5, 101)]), 100, 95, 105, 2)
+    assert r["state"] == "TID" and r["exit_price"] == 101
+    # inte avgjord än
+    assert memory.resolve(_bars([(100, 101, 99, 100.5)]), 100, 95, 105, 5) is None
+    # produkt med daglig nollställning: -5 % dag nollar x20, x3 tappar 15 %
+    lr = memory.lev_returns([-0.05])
+    assert lr["20"] == -1.0 and abs(lr["3"] + 0.15) < 1e-9 and abs(lr["1"] + 0.05) < 1e-9
+    lo, hi = memory.beta_ci(3, 5)
+    assert 0 < lo < 0.6 < hi < 1 and memory.beta_ci(0, 0) is None
+    assert (memory.beta_ci(30, 50)[1] - memory.beta_ci(30, 50)[0]) < (memory.beta_ci(3, 5)[1] - memory.beta_ci(3, 5)[0])
+
+
+def test_memory_persists_resolves_and_learns(tdb):
+    from analyst import memory
+    db.x("INSERT INTO assets(id,name,grp,sort) VALUES('mx','Memtest','Index',1)")
+    sf = {"bar_ts": 1000, "entry": 100.0, "stop": 95.0, "target": 105.0, "hold": 3}
+    did = memory.record("mx", "Memtest", sf, "bb_studs", "vecka", 5, 3000.0, {"x": 1})
+    assert did and memory.record("mx", "Memtest", sf, "bb_studs", "vecka", 5, 3000.0) is None        # idempotent
+    assert memory.resolve_open() == 0                                                                  # inga staplar än
+    for i, (o, h, l, c) in enumerate([(100, 101, 99, 100), (100, 106, 99, 105)]):
+        db.x("INSERT INTO bars(asset_id,tf,ts,o,h,l,c,v) VALUES('mx','1d',?,?,?,?,?,1)", (1000 + 86400 * (i + 1), o, h, l, c))
+    assert memory.resolve_open() == 1
+    d = db.one("SELECT * FROM decisions WHERE id=?", (did,))
+    assert d["state"] == "MÅL" and d["days"] == 2 and d["ret"] == pytest.approx(0.05)
+    les = db.q("SELECT * FROM lessons WHERE decision_id=?", (did,))
+    assert len(les) == 1 and "MÅL" in les[0]["text"]
+    s = memory.summary()
+    assert s["total"]["n"] == 1 and s["total"]["goal"] == 1 and s["by"]["profile:vecka"]["n"] == 1 and s["total"]["enough"] is False
+    lid = memory.add_lesson("Köp inte före räntebesked", "mx")
+    assert lid and memory.search("räntebesked")[0]["source"] == "du"
+    with pytest.raises(ValueError):
+        memory.add_lesson("   ")
+    assert memory.resolve_open() == 0                                                                  # redan avgjord: ingen dubblett

@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS journal(
   reason TEXT, emotion TEXT, plan_followed INTEGER, text TEXT, lesson TEXT);
 CREATE TABLE IF NOT EXISTS research_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kind TEXT, json TEXT);
 CREATE TABLE IF NOT EXISTS notify_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, event_id INTEGER, channel TEXT, ok INTEGER, info TEXT);
+CREATE TABLE IF NOT EXISTS decisions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, asset_id TEXT NOT NULL, name TEXT, strategy TEXT, profile TEXT, bar_ts INTEGER,
+  entry REAL, stop REAL, target REAL, hold INTEGER, lev INTEGER, stake REAL, context TEXT,
+  state TEXT DEFAULT 'ÖPPEN', exit_ts INTEGER, exit_price REAL, days INTEGER, ret REAL, lev_ret TEXT, note TEXT,
+  UNIQUE(asset_id, bar_ts, strategy, profile));
+CREATE INDEX IF NOT EXISTS ix_dec_state ON decisions(state, asset_id);
+CREATE TABLE IF NOT EXISTS lessons(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT, asset_id TEXT, decision_id INTEGER, text TEXT NOT NULL, source TEXT DEFAULT 'auto');
 CREATE INDEX IF NOT EXISTS ix_pos ON positions(mode, state);
 CREATE INDEX IF NOT EXISTS ix_prop ON proposals(asset_id, engine_state);
 CREATE INDEX IF NOT EXISTS ix_trades_pos ON trades(position_id);

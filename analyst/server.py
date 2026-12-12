@@ -687,6 +687,25 @@ def tv_chart(asset_id: str, interval: str = "15"):
     return {"symbol": sym, "embed": tv.embed_url(sym, interval), "page": tv.page_url(sym)}
 
 
+@app.get("/api/memory")
+def memory_view(limit: int = Query(50, ge=1, le=200)):
+    """Beständigt minne: rekommendationer (med marknadsläge vid beslutet), utfall och lärdomar + sammanfattning med osäkerhet."""
+    from . import memory
+    return {**memory.recent(limit), "summary": memory.summary()}
+
+
+@app.get("/api/memory/search")
+def memory_search(q: str = Query("", max_length=100)):
+    from . import memory
+    return memory.search(q)
+
+
+@app.post("/api/memory/lesson")
+def memory_lesson(body: dict):
+    from . import memory
+    return _wrap(lambda b: {"id": memory.add_lesson(str(b.get("text", "")), b.get("asset_id") if isinstance(b.get("asset_id"), str) else None)}, body)
+
+
 @app.get("/api/venue")
 def venue():
     """Är certifikatens handelsplats öppen just nu? (svensk tid + svenska helgdagar; ingen orderfunktion)"""
