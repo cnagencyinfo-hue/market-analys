@@ -69,10 +69,11 @@ def _add_version(pid: str, snap: dict, reason: str) -> int:
     return v
 
 
-def _venue_note() -> str:
+def _venue_note(asset_id: str) -> str:
     from . import hours
-    v = hours.status()
-    return "" if v["open"] else " OBS: BULL/BEAR går inte att handla just nu – " + v["reason"][0].lower() + v["reason"][1:]
+    a = db.one("SELECT grp,yahoo FROM assets WHERE id=?", (asset_id,)) or {}
+    r = hours.venue_reason(hours.window_for(a.get("grp"), a.get("yahoo")))
+    return "" if not r else " OBS: BULL/BEAR går inte att handla just nu – " + r[0].lower() + r[1:]
 
 
 def buy_message(asset_id: str, a: dict) -> str:
@@ -86,9 +87,9 @@ def buy_message(asset_id: str, a: dict) -> str:
     if lp:
         r = next((x for x in lp["rows"] if x["lev"] == lp["recommended"]), None)
         if r and lp["recommended"] > 1:
-            return base + f" Hävstång enligt dina regler x{r['lev']}: stop ≈ −{r['loss_at_stop_pct']:.0f} % och mål ≈ +{r['gain_t1_pct']:.0f} % i produkten." + _venue_note()
-        return base + " Ingen hävstång passar dina regler – använd x1 eller avstå." + _venue_note()
-    return base + _venue_note()
+            return base + f" Hävstång enligt dina regler x{r['lev']}: stop ≈ −{r['loss_at_stop_pct']:.0f} % och mål ≈ +{r['gain_t1_pct']:.0f} % i produkten." + _venue_note(asset_id)
+        return base + " Ingen hävstång passar dina regler – använd x1 eller avstå." + _venue_note(asset_id)
+    return base + _venue_note(asset_id)
 
 
 def _legacy_buy() -> bool:

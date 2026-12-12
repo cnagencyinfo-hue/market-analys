@@ -151,12 +151,12 @@ def _percentiles(vals: dict) -> dict:
     return out
 
 
-def _bull(q, name):
+def _bull(q, grp, yahoo=None):
     """Går en BULL på tillgången att handla nu? ('open' | 'venue' = marknaden öppen men certifikaten stängda | 'closed' | None=okänt)"""
     from . import hours
     if not q:
         return None
-    j = hours.judge(q.get("freshness"), q.get("price"), name)
+    j = hours.judge(q.get("freshness"), q.get("price"), hours.window_for(grp, yahoo))
     if j["ok"]:
         return "open"
     return "venue" if (j["underlying_open"] and not j["venue_open"]) else "closed"
@@ -170,7 +170,7 @@ def rank(md, force: bool = False) -> dict:
         blackout = events_cal.blackout(risk.profile())
     except Exception:  # noqa: BLE001
         blackout = None
-    for asset in db.q("SELECT id,name,grp FROM assets WHERE active=1"):
+    for asset in db.q("SELECT id,name,grp,yahoo FROM assets WHERE active=1"):
         row = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (asset["id"],))
         a = json.loads(row["json"]) if row else None
         bars = db.q("SELECT ts,c,v FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 70", (asset["id"],))[::-1]
@@ -191,7 +191,7 @@ def rank(md, force: bool = False) -> dict:
                       "uptrend": bool(a and a.get("ok") and a.get("uptrend")), "downtrend": bool(a and a.get("ok") and a.get("downtrend")),
                       "cls": asset_class(asset["grp"]), "spark": [round(b["c"], 4) for b in bars[-40:]],
                       "market_open": None if not q else (q["freshness"]["state"] not in ("STÄNGD", "NO_DATA")),
-                      "bull": _bull(q, asset["name"]),
+                      "bull": _bull(q, asset["grp"], asset.get("yahoo")),
                       "signal": _signal(a, blackout, asset["id"]),
                       "freshness": q["freshness"]["label"] if q else None})
     out = {"ts": int(time.time()), "items": tiering(items), "thresholds": {"hot": HOT_MIN, "watch": WATCH_MIN},

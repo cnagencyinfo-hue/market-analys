@@ -782,7 +782,8 @@ def test_venue_hours_and_holidays():
     from analyst import hours
     Z = hours.TZ
     assert hours.status(dt.datetime(2026, 12, 11, 12, 0, tzinfo=Z))["open"]
-    assert not hours.status(dt.datetime(2026, 12, 11, 22, 0, tzinfo=Z))["open"]       # efter 21:55
+    assert hours.status(dt.datetime(2026, 12, 11, 21, 59, tzinfo=Z))["open"]          # Avanza: 08:15–22:00
+    assert not hours.status(dt.datetime(2026, 12, 11, 22, 1, tzinfo=Z))["open"]
     assert not hours.status(dt.datetime(2026, 12, 11, 8, 0, tzinfo=Z))["open"]        # före 08:15
     assert not hours.status(dt.datetime(2026, 12, 12, 12, 0, tzinfo=Z))["open"]       # lördag
     k = hours.status(dt.datetime(2026, 5, 14, 12, 0, tzinfo=Z))                       # Kristi himmelsfärd: USA öppet, certifikaten stängda
@@ -791,12 +792,12 @@ def test_venue_hours_and_holidays():
     assert hours._easter(2026) == dt.date(2026, 4, 5) and hours._easter(2027) == dt.date(2027, 3, 28)
 
 
-def test_buy_message_warns_when_venue_closed(monkeypatch):
+def test_buy_message_warns_when_venue_closed(monkeypatch, tdb):
     from analyst import hours, proposals
-    monkeypatch.setattr(hours, "status", lambda *a, **k: {"open": False, "reason": "Stängt (helg) – certifikaten går inte att handla."})
-    assert "går inte att handla just nu" in proposals._venue_note()
-    monkeypatch.setattr(hours, "status", lambda *a, **k: {"open": True, "reason": "Öppet"})
-    assert proposals._venue_note() == ""
+    monkeypatch.setattr(hours, "venue_reason", lambda *a, **k: "Stängt (helg) – certifikaten går inte att handla.")
+    assert "går inte att handla just nu" in proposals._venue_note("x")
+    monkeypatch.setattr(hours, "venue_reason", lambda *a, **k: None)
+    assert proposals._venue_note("x") == ""
 
 
 class _FakeMD:
@@ -822,10 +823,11 @@ def test_tradable_requires_open_venue_open_underlying_and_fresh_quote(tdb):
     assert not hours.tradable(_FakeMD(boom=True), "x", now=mid)["ok"]                     # fel vid kontroll = inte ok
     assert not hours.tradable(_FakeMD(), "x", now=dt.datetime(2026, 12, 11, 22, 30, tzinfo=Z))["ok"]   # certifikaten stängda
     assert not hours.tradable(_FakeMD(), "x", now=dt.datetime(2026, 5, 14, 17, 0, tzinfo=Z))["ok"]      # Kristi himmelsfärd
-    db.x("INSERT INTO assets(id,name,grp,sort) VALUES('ft','FTSE 100','Index',1)")
+    db.x("INSERT INTO assets(id,name,grp,yahoo,sort) VALUES('ft','FTSE 100','Index','^FTSE',1)")        # Avanza: övriga index 09:00–17:25
     r = hours.tradable(_FakeMD(), "ft", now=dt.datetime(2026, 12, 11, 18, 0, tzinfo=Z))
     assert not r["ok"] and "17:25" in r["reasons"][0]
     assert hours.tradable(_FakeMD(), "ft", now=dt.datetime(2026, 12, 11, 16, 0, tzinfo=Z))["ok"]
+    assert not hours.tradable(_FakeMD(), "ft", now=dt.datetime(2026, 12, 11, 8, 30, tzinfo=Z))["ok"]     # före 09:00
 
 
 def test_tradingview_symbols_cover_whole_watchlist_and_endpoint(tdb):
@@ -851,9 +853,22 @@ def test_scanner_bull_status_three_states(monkeypatch):
     for when, expect in ((dt.datetime(2026, 12, 11, 17, 0, tzinfo=Z), "open"),      # fredag eftermiddag: allt öppet
                          (dt.datetime(2026, 12, 11, 22, 30, tzinfo=Z), "venue"),    # kväll: terminerna rör sig, certifikaten stängda
                          (dt.datetime(2026, 12, 12, 12, 0, tzinfo=Z), "venue")):    # lördag med öppen (krypto-lik) marknad
-        monkeypatch.setattr(hours, "judge", lambda fr, price, name="", now=None, _w=when: real(fr, price, name, _w))
-        assert scanner._bull({"freshness": fr_open, "price": 10.0}, "Guld") == expect
+        monkeypatch.setattr(hours, "judge", lambda fr, price, window=(hours.OPEN, hours.CLOSE), now=None, _w=when: real(fr, price, window, _w))
+        assert scanner._bull({"freshness": fr_open, "price": 10.0}, "Råvaror", "GC=F") == expect
     monkeypatch.setattr(hours, "judge", real)
-    assert scanner._bull(None, "x") is None
+    assert scanner._bull(None, "Index") is None
     monkeypatch.setattr(hours, "judge", lambda *a, **k: real(*a[:3], now=dt.datetime(2026, 12, 11, 17, 0, tzinfo=Z)))
-    assert scanner._bull({"freshness": {"market_open": False, "age_s": 7200}, "price": 10.0}, "Guld") == "closed"
+    assert scanner._bull({"freshness": {"market_open": False, "age_s": 7200}, "price": 10.0}, "Råvaror", "GC=F") == "closed"
+
+
+def test_avanza_windows_per_underlying():
+    import datetime as dt
+    from analyst import hours
+    t = lambda h, m: dt.time(h, m)
+    assert hours.window_for("Råvaror", "GC=F") == (t(8, 15), t(22, 0))
+    assert hours.window_for("USA storbolag", "AAPL") == (t(8, 15), t(22, 0))
+    assert hours.window_for("USA storbolag", "BRK-B") == (t(8, 15), t(22, 0))
+    assert hours.window_for("Index", "^NDX") == (t(8, 15), t(22, 0))                # amerikanskt index
+    assert hours.window_for("Index", "^GDAXI") == (t(9, 0), t(17, 25))              # övriga index: försiktigt
+    assert hours.window_for("Sverige storbolag", "VOLV-B.ST") == (t(9, 0), t(17, 25))
+    assert hours.window_for("Aktier", "VOLV-B.ST") == (t(9, 0), t(17, 25))
