@@ -224,7 +224,13 @@ def check_strategy_signals(md) -> int:
     cands, _waiting = deals.candidates(md)                                                      # samma urval som skärmen 'Dagens bästa affärer'
     sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")
     kr = lambda x: f"{x:,.0f}".replace(",", " ")
-    for c in risk.pick_buys(cands):
+    for c in _waiting:                                                                             # loggbok: signalen finns även om marknaden är stängd
+        memory.log_signal(c["asset_id"], c["pk"]["name"], c["sf"], c["lev"], c["z"]["stake"], "väntar på öppning")
+    picked = risk.pick_buys(cands)
+    for c in picked:
+        if not c["allowed"]:
+            memory.log_signal(c["asset_id"], c["pk"]["name"], c["sf"], c["lev"], c["z"]["stake"], "blockerad av riskregel: " + (c["blocks"][0] if c["blocks"] else ""))
+    for c in picked:
         if not c["allowed"]:
             continue
         pk, sf, z, row, L = c["pk"], c["sf"], c["z"], c["row"], c["lev"]
@@ -239,7 +245,8 @@ def check_strategy_signals(md) -> int:
                f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Ge upp efter {sf['hold']} dagar oavsett resultat. Registrera köpet i appen när du handlat.{en}")
         if _alarm("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(sf['bar_ts'] + 14400) // 86400}"):
             n += 1
-            memory.record(c["asset_id"], pk["name"], sf, sf["strategy"], strategies.profile_name(), L, z["stake"], {"venue_checked": True})
+            memory.log_signal(c["asset_id"], pk["name"], sf, L, z["stake"], "pushad")
+            memory.mark(c["asset_id"], sf["bar_ts"], sf["strategy"], strategies.profile_name(), venue_checked=True)
     return n
 
 

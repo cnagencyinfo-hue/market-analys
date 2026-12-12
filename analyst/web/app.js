@@ -495,6 +495,11 @@ async function bullModal(aid, name) {
       boughtModal({ id: aid, name }, { ...p0, lev: pr.leverage, sizing: z, t1_product_pct: pr.gain_pct, stop_product_pct: pr.loss_pct }); } catch (e) { alert(e.message); } });
   document.querySelectorAll('#modalRoot [data-bdel]').forEach(b => b.onclick = async () => { await api('/api/bulls/' + b.dataset.bdel, { method: 'DELETE' }); bullModal(aid, name); });
 }
+async function logModal(aid, name) {
+  let r; try { r = await api('/api/memory/log?asset_id=' + encodeURIComponent(aid) + '&limit=40'); } catch (e) { alert(e.message); return; }
+  const rows = r.signals.map(x => `<tr><td>${esc(new Date(x.bar_ts * 1000).toLocaleDateString('sv-SE'))}</td><td>${esc(x.strategy)}</td><td class="small">${esc(x.status)}</td><td>${x.state === 'ÖPPEN' ? 'pågår' : esc(x.state)}</td><td class="r ${x.ret >= 0 ? 'up' : 'dn'}">${x.ret != null ? (x.ret >= 0 ? '+' : '−') + fmt(Math.abs(x.ret) * 100, 1) + ' %' : ''}</td><td class="r">${x.x3 != null ? (x.x3 >= 0 ? '+' : '−') + fmt(Math.abs(x.x3) * 100, 0) + ' %' : ''}</td><td>${x.mine ? 'ja' : ''}</td></tr>`).join('');
+  infoModal(`Loggbok – ${esc(name)}`, `<div class="small mut">${esc(r.note)}</div>${rows ? `<div style="overflow-x:auto"><table class="bulltbl"><tr><th>Signal</th><th>Strategi</th><th>Status</th><th>Utfall</th><th class="r">Underl.</th><th class="r">x3</th><th>Du</th></tr>${rows}</table></div>` : '<div class="small mut">Inga signaler loggade än – nästa loggas automatiskt när den uppstår.</div>'}`);
+}
 async function renderFocus() {
   const box = $('#focusBox'); if (!box) return;
   let f; try { f = await api('/api/focus'); } catch (e) { box.innerHTML = ''; return; }
@@ -504,8 +509,10 @@ async function renderFocus() {
   const mk = f.tradable ? '<span class="up small">● BULL öppen</span>' : `<span class="mut small">● ${esc((f.reasons && f.reasons[0]) || 'stängd')}</span>`;
   box.innerHTML = `<div class="focusbox"><div class="fb-top"><b>Nasdaq 100 – i fokus</b> ${st} ${mk}${f.price ? `<span class="mut small"> · ${fmt(f.price)} ${f.change_pct != null ? `(<span class="${f.change_pct >= 0 ? 'up' : 'dn'}">${f.change_pct >= 0 ? '+' : '−'}${fmt(Math.abs(f.change_pct), 2)} %</span>)` : ''}</span>` : ''}
     <button class="btn sec small" data-open="${esc(f.asset_id)}">Diagram</button></div>
-    <div class="small mut">${f.next_month_turn ? `Nästa kända signaldag (månadsskifte): <b>${esc(f.next_month_turn)}</b>. ` : ''}${h ? 'Historik (in-sample, före spread): ' + h + '.' : ''} Nasdaq går först i listan när flera lägen konkurrerar om samma risk.</div></div>`;
+    <div class="small mut">${f.next_month_turn ? `Nästa kända signaldag (månadsskifte): <b>${esc(f.next_month_turn)}</b>. ` : ''}${h ? 'Historik (in-sample, före spread): ' + h + '.' : ''} Nasdaq går först i listan när flera lägen konkurrerar om samma risk.</div>
+    ${f.log ? `<div class="small" style="margin-top:6px"><b>Loggbok</b> (automatisk, ren framåtstatistik): ${f.log.counts.signals} signaler loggade, ${f.log.counts.resolved} avgjorda${f.log.summary && f.log.summary.n ? `, vinst i ${fmt(f.log.summary.win * 100, 0)} % (${fmt(f.log.summary.win_ci[0] * 100, 0)}–${fmt(f.log.summary.win_ci[1] * 100, 0)} %)` : ''}, ${f.log.counts.taken_by_you} av dina egna affärer. ${f.log.counts.resolved < 30 ? '<span class="mut">Under 30 avgjorda säger siffrorna lite.</span>' : ''} <button class="btn sec small" id="logOpen">Visa loggboken</button></div>` : ''}</div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  const lo = $('#logOpen'); if (lo) lo.onclick = () => logModal(f.asset_id, f.name);
 }
 async function renderDeals() {
   const box = $('#dealsBox'); if (!box) return;

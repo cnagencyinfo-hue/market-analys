@@ -132,6 +132,12 @@ def focus(md, aid: str = "nasdaq-100") -> dict:
     pk = strategies.for_asset(aid)
     out["validated"] = bool(pk and pk.get("validated"))
     try:
+        from . import memory
+        lg = memory.focus_log(aid, 8)
+        out["log"] = {"counts": lg["counts"], "summary": {k: lg["summary"]["total"].get(k) for k in ("n", "win", "win_ci", "mean_underlying")}}
+    except Exception:  # noqa: BLE001
+        out["log"] = None
+    try:
         rows = db.q("SELECT strategy,ret,bar_ts FROM decisions WHERE asset_id=? AND profile=? AND state!='ÖPPEN'", (aid, "hist:" + strategies.profile_name()))
         by = {}
         for r in rows:

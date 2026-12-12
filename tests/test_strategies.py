@@ -226,3 +226,25 @@ def test_override_is_logged_not_executed(tdb):
     assert db.one("SELECT 1 x FROM events WHERE kind='override' AND severity='low'")
     assert "avvikelse" == db.one("SELECT kind FROM lessons WHERE id=?", (r["lesson_id"],))["kind"]
     assert not db.one("SELECT 1 x FROM positions") and not db.one("SELECT 1 x FROM trades")  # inget köps/registreras
+
+
+def test_signal_logbook_is_automatic_and_never_downgrades(tdb, monkeypatch):
+    from analyst import hours, memory
+    _seed("gx", series(500, 2, jump=True))
+    strategies._CACHE["v"] = {"per_asset": {"gx": PK}, "selection_test": {"n": 217, "picked_oos_excess_mean": 0.0001}}
+    ok = hours.tradable
+    monkeypatch.setattr(hours, "tradable", lambda *a, **k: {"ok": False, "reasons": ["Stängt"], "underlying_open": False})
+    assert monitor.check_strategy_signals(None) == 0
+    lg = memory.focus_log("gx")
+    assert lg["counts"]["signals"] == 1 and lg["signals"][0]["status"] == "väntar på öppning" and lg["signals"][0]["state"] == "ÖPPEN"      # loggad trots stängd marknad
+    entry, stop = lg["signals"][0]["entry"], lg["signals"][0]["stop"]
+    monkeypatch.setattr(hours, "tradable", ok)
+    monkeypatch.setattr(hours, "tradable", lambda *a, **k: {"ok": True, "reasons": [], "underlying_open": True})
+    assert monitor.check_strategy_signals(None) == 1
+    lg = memory.focus_log("gx")
+    assert lg["counts"]["signals"] == 1 and lg["signals"][0]["status"] == "pushad" and lg["counts"]["pushed"] == 1
+    assert lg["signals"][0]["entry"] == entry and lg["signals"][0]["stop"] == stop                 # planen låst vid signalen
+    sf = strategies.signal_for("gx")
+    memory.log_signal("gx", "Testguld", sf, 3, 1000.0, "blockerad av riskregel: x")
+    assert memory.focus_log("gx")["signals"][0]["status"] == "pushad"                               # ingen nedgradering
+    assert db.one("SELECT COUNT(*) n FROM decisions WHERE asset_id='gx'")["n"] == 1                 # aldrig dubbletter

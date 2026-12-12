@@ -694,6 +694,13 @@ def memory_view(limit: int = Query(50, ge=1, le=200)):
     return {**memory.recent(limit), "summary": memory.summary()}
 
 
+@app.get("/api/memory/log")
+def memory_log(asset_id: str = Query("nasdaq-100", max_length=60), limit: int = Query(30, ge=1, le=200)):
+    """Loggbok: varje signal (automatiskt loggad), status, utfall och dina egna affärer."""
+    from . import memory
+    return memory.focus_log(asset_id, limit)
+
+
 @app.get("/api/memory/search")
 def memory_search(q: str = Query("", max_length=100)):
     from . import memory

@@ -147,10 +147,10 @@ def add_lesson(text: str, asset_id: str | None = None, kind: str = "anteckning")
 
 
 # ----------------------------------------------------------------- läsa och sammanfatta
-def summary() -> dict:
+def summary(asset_id: str | None = None) -> dict:
     """Utfall av avgjorda rekommendationer: totalt, per strategi/profil/regim och per hävstång, med Bayesiansk osäkerhet. Få affärer => brett intervall (och ingen slutsats)."""
     init()
-    rows = [r for r in db.q("SELECT * FROM decisions WHERE state!='ÖPPEN' AND profile NOT LIKE 'hist:%'")]
+    rows = [r for r in db.q("SELECT * FROM decisions WHERE state!='ÖPPEN' AND profile NOT LIKE 'hist:%'" + (" AND asset_id=?" if asset_id else ""), (asset_id,) if asset_id else ())]
 
     def agg(sub: list[dict]) -> dict:
         n = len(sub)
@@ -179,7 +179,7 @@ def summary() -> dict:
         if g:
             reg.setdefault(g, []).append(r)
     by.update({f"regim:{g}": agg(v) for g, v in sorted(reg.items())})
-    open_n = db.one("SELECT COUNT(*) n FROM decisions WHERE state='ÖPPEN' AND profile NOT LIKE 'hist:%'")["n"]
+    open_n = db.one("SELECT COUNT(*) n FROM decisions WHERE state='ÖPPEN' AND profile NOT LIKE 'hist:%'" + (" AND asset_id=?" if asset_id else ""), (asset_id,) if asset_id else ())["n"]
     return {"total": agg(rows), "by": by, "open": open_n,
             "note": "Mäter utfallet av det som rekommenderats – ändrar inga regler automatiskt. Under 30 avgjorda affärer säger siffrorna lite; titta på intervallet."}
 
@@ -473,3 +473,61 @@ def similar_note(aid: str, min_n: int = 30) -> str:
         return f" Historik: i {s['n']} liknande lägen vann {s['win'] * 100:.0f} % (normalt {s['base_win'] * 100:.0f} % för strategin) – {word}. Ingen garanti."
     except Exception:  # noqa: BLE001
         return ""
+
+
+# ======================================================================================================
+# LOGGBOK: varje signal loggas automatiskt när den uppstår (även de du inte fick notis om eller inte kunde handla),
+# med plan och regelversion fastlåsta vid signalen (INSERT OR IGNORE – ändras aldrig i efterhand). Det är den enda rena framåtstatistiken.
+def mark(aid: str, bar_ts: int, strategy: str, profile: str, **fields) -> None:
+    """Uppdatera statusfält i context för en loggad signal (planen, ingång/stop/mål, rörs aldrig)."""
+    try:
+        with db.tx() as c:
+            r = c.execute("SELECT id,context FROM decisions WHERE asset_id=? AND bar_ts=? AND strategy=? AND profile=?", (aid, int(bar_ts), strategy, profile)).fetchone()
+            if not r:
+                return
+            ctx = json.loads(r["context"] or "{}")
+            ctx.update(fields)
+            c.execute("UPDATE decisions SET context=? WHERE id=?", (json.dumps(ctx, ensure_ascii=False), r["id"]))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def log_signal(aid: str, name: str, sf: dict, lev: int, stake: float, status: str) -> None:
+    """Logga (om ny) och sätt status: 'pushad' | 'väntar på öppning' | 'blockerad av riskregel: …'. Får aldrig kasta."""
+    from . import strategies
+    prof = strategies.profile_name()
+    record(aid, name, sf, sf["strategy"], prof, lev, stake, {"status": status})
+    try:
+        r = db.one("SELECT context FROM decisions WHERE asset_id=? AND bar_ts=? AND strategy=? AND profile=?", (aid, int(sf["bar_ts"]), sf["strategy"], prof))
+        if r and json.loads(r["context"] or "{}").get("status") == "pushad" and status != "pushad":
+            return                                                                     # en skickad notis nedgraderas aldrig
+    except Exception:  # noqa: BLE001
+        pass
+    mark(aid, sf["bar_ts"], sf["strategy"], prof, status=status)
+
+
+def focus_log(aid: str, limit: int = 30) -> dict:
+    """Loggbok för en tillgång: signaler, status, utfall och dina egna affärer, plus ren framåtsammanfattning."""
+    init()
+    rows = db.q("SELECT id,ts,name,strategy,profile,bar_ts,entry,stop,target,hold,lev,stake,state,exit_ts,exit_price,days,ret,lev_ret,context FROM decisions "
+                "WHERE asset_id=? AND profile NOT LIKE 'hist:%' ORDER BY bar_ts DESC LIMIT ?", (aid, max(1, min(int(limit), 200))))
+    out = []
+    for d in rows:
+        ctx = json.loads(d.pop("context") or "{}")
+        lr = json.loads(d.pop("lev_ret") or "{}")
+        pos = db.q("SELECT id,state,opened_at FROM positions WHERE mode='real' AND asset_id=? AND opened_at>=? AND opened_at<=? ORDER BY opened_at",
+                   (aid, d["bar_ts"], d["bar_ts"] + (int(d["hold"]) + 3) * 86400))
+        mine = None
+        if pos:
+            try:
+                from . import positions
+                mine = {"id": pos[0]["id"], "state": pos[0]["state"], "realized": positions._calc(pos[0]["id"])["realized"] if pos[0]["state"] == "closed" else None}
+            except Exception:  # noqa: BLE001
+                mine = {"id": pos[0]["id"], "state": pos[0]["state"], "realized": None}
+        out.append({**d, "status": ctx.get("status", "pushad" if ctx.get("venue_checked") else "loggad"), "x3": lr.get("3"), "x5": lr.get("5"), "mine": mine})
+    allrows = db.q("SELECT state,context FROM decisions WHERE asset_id=? AND profile NOT LIKE 'hist:%'", (aid,))
+    st = {"signals": len(allrows), "resolved": sum(1 for r in allrows if r["state"] != "ÖPPEN"), "open": sum(1 for r in allrows if r["state"] == "ÖPPEN"),
+          "pushed": sum(1 for r in allrows if json.loads(r["context"] or "{}").get("status") == "pushad" or json.loads(r["context"] or "{}").get("venue_checked")),
+          "taken_by_you": sum(1 for o in out if o["mine"])}
+    return {"asset_id": aid, "counts": st, "summary": summary(aid), "signals": out,
+            "note": "Signalerna loggas automatiskt, med plan låst vid signalen. Under ca 30 avgjorda säger statistiken lite – titta på intervallet. Dina egna affärer kopplas in när du registrerat köpet (inom hållningstiden efter signalen)."}
