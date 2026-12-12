@@ -331,3 +331,30 @@ Det är den välkända "nattdriften": nästan hela uppgången sker mellan stäng
 
 ### 18k. Deflated Sharpe på kontots veckoresultat
 Metod: Bailey & López de Prado – sannolikheten att den sanna veckovinsten är > 0 när man tar hänsyn till att flera varianter prövats (här 22 strategier) och till skevhet/tjocka svansar. Kört på uppspelningens veckoserie (3 år, 156 veckor, standardprofil): snitt +39 kr/vecka (95 %: −128…+167), Sharpe (år) ca 0,31, skevhet +0,24, kurtosis 4,7. **Sannolikhet att den sanna vinsten > 0: 70 % utan avdrag, 8 % efter avdrag för 22 prövade strategier** (över 95 % krävs för "hållbart"). Slutsats: tre års veckoresultat går inte att skilja från tur när man räknar med urvalet. Visas som "Sannolikt > 0 (DSR)" i Framåttest. Siffran är live och ändras med data.
+
+## 19. Volatilitetsstyrd hävstång för dagliga BULL (förhandsregistrerad, 2026-12-12) – nollresultat
+
+Fråga: väx kapitalet mer om hävstången väljs efter väntad volatilitet (lägre när marknaden är orolig, högre när den är lugn) än med samma
+hävstång hela tiden? Metod, kostnader och beslutsregel låstes i `tools/bull_study.py` innan riktig data kördes (bytesbandet ×1,5 lades till
+efter ett prov på syntetisk data, före riktig data). Data: hela bevakningslistan via Yahoo i GitHub Actions (223 av 224 tillgångar),
+träning före 2013, test 2013→. Samma genomsnittliga hävstång i träningen, byte av produkt kostar spread + slippage, ca 3 byten/år.
+
+| Klass (antal) | x | Styrd bättre än konstant | Tillväxt/år median konstant → styrd | Årsskillnad 95 % (bootstrap år) | Dom |
+|---|---|---|---|---|---|
+| Index (48) | 2 | 6 % | 7,3 % → 4,3 % | −5,5 … −0,5 % | sämre |
+| Index | 3 | 17 % | 4,1 % → 0,5 % | −10,2 … −1,2 % | sämre |
+| Index | 5 | 31 % | −11,5 % → −18,3 % | −14,3 … +10,9 % | ingen förbättring |
+| Råvaror (16) | 2 | 31 % | −14,8 % → −14,5 % | −7,6 … +3,6 % | ingen förbättring |
+| Råvaror | 3 | 50 % | −40,7 % → −38,0 % | −10,5 … +18,0 % | ingen förbättring |
+| Råvaror | 5 | 75 % | −129 % → −119 % | −11,3 … +79,4 % | ingen förbättring (båda förstör kapitalet) |
+| Aktier (139) | 2 | 27 % | 8,8 % → 5,3 % | −6,1 … 0,0 % | sämre |
+| Aktier | 3 | 23 % | 1,2 % → −8,3 % | −16,5 … −4,4 % | sämre |
+| Aktier | 5 | 27 % | −42,5 % → −61,6 % | −35,8 … −0,9 % | sämre |
+
+Slutsatser: (1) Volatilitetsstyrning ger **ingen förbättring** för någon klass enligt den låsta regeln – för index och aktier är den till och med
+sämre (att öka hävstången när det är lugnt straffas när oron kommer tillbaka, plus byteskostnader). Styrd slår oftast den blandade kontrollen,
+så volatilitetens timing innehåller lite information – men inte tillräckligt för att slå att ligga still. Appens regel att gå ett steg NED i
+hävstång vid hög prognosticerad volatilitet (aldrig upp) lämnas som en riskbroms, inte som en avkastningskälla. (2) Att HÅLLA dagliga
+hävstångsprodukter länge förstör kapital: medianindex vid x5 −11,5 %/år, medianråvara redan vid x2 −14,8 %/år (terminsrullning,
+finansiering och nötning; terminsserierna från Yahoo är inte rullningsjusterade, så råvarusiffrorna är osäkra), medianaktie x3 ≈ 0. Det stöder
+hävstångstaken i `risk.LEV_CAP` och att BULL ska användas för korta affärer. Överlevnadsbias: aktierna är dagens storbolag.
