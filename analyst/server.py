@@ -1013,6 +1013,17 @@ def get_forward():
     return r
 
 
+_EXEC_LOCK = threading.Lock()
+
+
+@app.get("/api/execlab")
+def exec_lab():
+    """Utförandelabbet: samma signal, 400 sätt att köpa/gå ur, hela historiken, walk-forward. Single-flight och cachat per timme (några sekunder att räkna)."""
+    from . import execlab
+    with _EXEC_LOCK:
+        return execlab.report()
+
+
 @app.get("/api/forward/autopsy")
 def forward_autopsy():
     """Varje köpläge i testfönstret: samma signal med olika köp (ingång/utgång) och en faktabaserad beskrivning av vad charten gjorde."""

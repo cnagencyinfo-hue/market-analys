@@ -857,9 +857,24 @@ async function renderForward(el) {
   const ki = `<details class="more"><summary>Kända svagheter (${r.known_issues.length})</summary><ul class="ul">${r.known_issues.map(k => `<li class="small">${esc(k)}</li>`).join('')}</ul></details>`;
   el.innerHTML = head + '<div id="fwdRep"></div><div id="fwdEv"></div>' + notes + sum + byc + vs + tr + ki;
   el.insertAdjacentHTML('beforeend', '<div id="fwdAuto"></div>');
+  el.insertAdjacentHTML('afterbegin', '<div id="fwdExec"></div>');
+  renderExecLab();
   renderReplay();
   renderEvidence();
   renderAutopsy();
+}
+async function renderExecLab() {
+  const box = $('#fwdExec'); if (!box) return;
+  box.innerHTML = '<div class="card"><h3>Utförandelabb: hur ska man köpa?</h3><div class="mut small">Räknar 400 sätt att köpa och gå ur på hela historiken…</div></div>';
+  let r; try { r = await api('/api/execlab'); } catch (e) { box.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  if (!$('#fwdExec')) return;
+  const pc = (x, d = 2) => x == null ? '–' : (x >= 0 ? '+' : '−') + fmt(Math.abs(x) * 100, d) + ' %';
+  const nm = { 'nasdaq-100': 'Nasdaq 100', xixic: 'Nasdaq Composite', sp500: 'S&P 500' };
+  const tbl = r.results.map(x => `<details class="more"><summary>${esc(nm[x.asset_id] || x.asset_id)} · ${esc(x.strategy)} <span class="mut small">${x.n_signals} signaler ${x.from}–${x.to}${x.walk_forward ? ' · walk-forward: <b>' + esc(x.walk_forward.verdict) + '</b>' : ''}</span></summary>
+    <div style="overflow-x:auto"><table class="bulltbl"><tr><th>Ingång</th><th class="r">Fylls</th><th class="r">Snitt x1</th><th class="r">Snitt x5</th><th class="r">mot signalkurs (x5)</th></tr>${x.entries.map(e => `<tr><td>${esc(e.label)}</td><td class="r">${fmt(e.fill_rate * 100, 0)} %</td><td class="r">${pc(e.mean_x1)}</td><td class="r ${e.mean_x5 >= 0 ? 'up' : 'dn'}">${pc(e.mean_x5)}</td><td class="r">${e.diff_x5_ci ? pc(e.diff_x5) + ' <span class="mut small">(' + pc(e.diff_x5_ci[0], 1) + ' … ' + pc(e.diff_x5_ci[1], 1) + ')</span>' : '–'}</td></tr>`).join('')}</table></div>
+    ${x.walk_forward ? `<div class="small" style="margin:6px 0">Walk-forward ${x.walk_forward.years[0]}–${x.walk_forward.years[1]} (${x.walk_forward.n_oos} affärer): valt utförande ${pc(x.walk_forward.selected_mean_x3)} mot standardplanen ${pc(x.walk_forward.baseline_mean_x3)} per affär i X3. Skillnad ${pc(x.walk_forward.diff_x3)} (intervall ${pc(x.walk_forward.diff_ci[0])} … ${pc(x.walk_forward.diff_ci[1])}).</div>` : ''}
+    <div class="small mut">Känslighet, stop (rader) × mål (kolumner), snitt per signal i X3, köp på signalkursen:</div><div style="overflow-x:auto"><table class="bulltbl"><tr><th></th>${x.heatmap.targets.map(t => `<th class="r">${t == null ? 'inget mål' : 'mål ' + t}</th>`).join('')}</tr>${x.heatmap.close0.map((row, i) => `<tr><td>stop ${x.heatmap.stops[i]}</td>${row.map((v, j) => `<td class="r ${v >= 0 ? 'up' : 'dn'}${x.plan.stop_atr === x.heatmap.stops[i] && x.plan.target_atr === x.heatmap.targets[j] ? ' bestrow' : ''}">${pc(v)}</td>`).join('')}</tr>`).join('')}</table></div></details>`).join('');
+  box.innerHTML = `<div class="card"><h3>Utförandelabb: hur ska man köpa?</h3><div style="font-size:16px;margin:4px 0 8px"><b>${esc(r.recommendation.headline)}</b></div><ul class="ul">${r.recommendation.lines.map(l => `<li class="small">${esc(l.trim())}</li>`).join('')}</ul>${tbl}<div class="small mut" style="margin-top:6px">Hela historiken (US-index sedan 1970-talet), 400 sätt att köpa/gå ur, kostnader inräknade, före courtage. Beslut tas bara på walk-forward (varje år väljs på tidigare år) med intervall klustrade per månad – aldrig på det som ser bäst ut i efterhand.</div></div>`;
 }
 async function renderAutopsy() {
   const box = $('#fwdAuto'); if (!box) return;

@@ -277,3 +277,33 @@ def test_forward_open_trade_is_json_serialisable():
     sim = forward._simulate(a, np.int64(77), 2.0, 3.0, 7, load_config()["paper"])          # signalen 2 staplar före slutet: affären är fortfarande öppen
     assert sim["state"] == "öppen"
     json.dumps(sim, default=None)                                                          # får inte kasta TypeError (numpy-heltal)
+
+
+def test_execlab_mechanics_and_no_lookahead(tdb):
+    import numpy as np
+    from analyst import execlab
+    a = series(1500, 4)
+    _seed("gx", a)
+    r = execlab.run("gx", "brytning20")
+    assert r is None or r["n_designs"] == 400
+    # ren mekanik: syntetiskt fönster där stop/mål/gap är kända
+    n = 3
+    W = {"o": np.array([[100, 100, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99]] * n, float), "h": np.full((n, 13), 101.0), "l": np.full((n, 13), 99.0), "c": np.full((n, 13), 100.0),
+         "atr": np.full(n, 2.0), "ts": np.arange(n)}
+    W["l"][0, 1] = 90.0                                     # signal 0: stop (100-2*2=96) slås dag 1
+    W["h"][1, 1] = 110.0                                    # signal 1: mål (100+3*2=106) nås dag 1
+    s = execlab.simulate(W, "close0", 2.0, 3.0, 3)
+    assert s["days"][0] == 1 and s["days"][1] == 1 and s["days"][2] == 3
+    assert s["und"][0] == pytest.approx(96 / 100 - 1) and s["und"][1] == pytest.approx(106 / 100 - 1) and abs(s["und"][2]) < 0.02
+    assert s[1][0] < 0 < s[1][1]                             # förlust vid stop, vinst vid mål (efter kostnader)
+    lim = execlab.simulate(W, "limit", 2.0, 3.0, 3)         # limit 100-0,5*2=99: dag 1 low 90 (signal 0) och 99 (övriga) => alla fylls dag 1
+    assert lim["filled"].all()
+    W2 = {k: v.copy() for k, v in W.items()}
+    W2["l"][:, 1:3] = 99.5                                   # ingen dipp till 99 => väntande order fylls inte, och ger 0 (ingen affär)
+    W2["o"][:, 1:3] = 100.0
+    lim2 = execlab.simulate(W2, "limit", 2.0, 3.0, 3)
+    assert not lim2["filled"].any() and (lim2[3] == 0).all()
+    cf = execlab.simulate(W2, "confirm", 2.0, 3.0, 3)       # dag 1 stänger 100 = inte över signaldagens 100 => ingen bekräftelse
+    assert not cf["filled"].any()
+    d = execlab._recommend([])
+    assert "För lite" in d["headline"]
