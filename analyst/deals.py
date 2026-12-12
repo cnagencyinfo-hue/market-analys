@@ -12,6 +12,12 @@ import time
 from . import db, events_cal, forward, hours, playbook, risk, strategies
 
 TOP_N = 3
+FOCUS = ("nasdaq-100", "xixic")        # användarens huvudfokus (Avanzas BULL NASDAQ följer sannolikt Nasdaq 100): vid lika läge och delad risk går dessa först
+
+
+def _order(c: dict) -> tuple:
+    f = FOCUS.index(c["asset_id"]) if c["asset_id"] in FOCUS else len(FOCUS)
+    return (f, -c["prio"])
 
 
 def candidates(md, skip_owned: bool = True, only_open: bool = True) -> tuple[list[dict], list[dict]]:
@@ -38,8 +44,8 @@ def candidates(md, skip_owned: bool = True, only_open: bool = True) -> tuple[lis
         c = {"asset_id": aid, "pk": pk, "sf": sf, "z": z, "row": row, "grp": grp, "stake": z["stake"], "lev": z["lev"],
              "loss_pct": row["loss_at_stop_pct"], "risk_kr": z["risk_kr"], "prio": sf["atr"] / sf["entry"] * 100, "venue": tr}
         (cands if tr["ok"] else waiting).append(c)
-    cands.sort(key=lambda c: -c["prio"])
-    waiting.sort(key=lambda c: -c["prio"])
+    cands.sort(key=_order)
+    waiting.sort(key=_order)
     return cands, waiting
 
 
@@ -92,4 +98,46 @@ def build(md) -> dict:
     out["verdict"] = "KÖP" if out["deals"] else ("VÄNTA" if (out["held"] or out["waiting"]) else "AVVAKTA")
     st = hours.status()
     out["venue"] = {"open": st["open"], "reason": st["reason"], "next_open": st["next_open"]}
+    return out
+
+
+def _next_month_turn(today=None):
+    """Nästa 'sista handelsdag i månaden' (månadsskiftesstrategins signaldag). Svenska helgdagar räknas som stängda."""
+    import datetime as dt
+    d = today or dt.date.today()
+    for add in (0, 1):
+        y, m = (d.year, d.month + add) if d.month + add <= 12 else (d.year + 1, 1)
+        last = (dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1))
+        while hours._is_trading_day(last):
+            last -= dt.timedelta(days=1)
+        if last >= d:
+            return last
+    return None
+
+
+def focus(md, aid: str = "nasdaq-100") -> dict:
+    """Nasdaq i fokus: läge nu, när nästa kända signal kommer och vad strategin historiskt gett (in-sample)."""
+    row = db.one("SELECT name,grp FROM assets WHERE id=?", (aid,))
+    if not row:
+        return {"asset_id": aid, "available": False}
+    sf = strategies.signal_for(aid)
+    try:
+        q = md.quote(aid, cache_only=True) if md else {}
+    except Exception:  # noqa: BLE001
+        q = {}
+    tr = hours.tradable(md, aid, live=False) if md else {"ok": False, "reasons": []}
+    out = {"asset_id": aid, "available": True, "name": row["name"], "price": q.get("price"), "change_pct": q.get("change_pct"),
+           "tradable": tr["ok"], "reasons": tr.get("reasons", []), "signal": bool(sf and sf.get("fires")), "strategy": (sf or {}).get("name"),
+           "next_month_turn": (_next_month_turn().isoformat() if _next_month_turn() else None)}
+    pk = strategies.for_asset(aid)
+    out["validated"] = bool(pk and pk.get("validated"))
+    try:
+        rows = db.q("SELECT strategy,ret,bar_ts FROM decisions WHERE asset_id=? AND profile=? AND state!='ÖPPEN'", (aid, "hist:" + strategies.profile_name()))
+        by = {}
+        for r in rows:
+            by.setdefault(r["strategy"], []).append(r)
+        out["history"] = [{"strategy": k, "n": len(v), "win": sum(1 for x in v if x["ret"] > 0) / len(v), "mean": sum(x["ret"] for x in v) / len(v),
+                           "per_year": len(v) / max(1.0, (max(x["bar_ts"] for x in v) - min(x["bar_ts"] for x in v)) / 31556952)} for k, v in by.items() if len(v) >= 30]
+    except Exception:  # noqa: BLE001
+        out["history"] = []
     return out

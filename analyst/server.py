@@ -897,6 +897,30 @@ def bulls_del(pid: int):
     return bullrank.rank(aid) if aid else {"ok": True}
 
 
+@app.get("/api/focus")
+def focus_view():
+    """Nasdaq i fokus: status nu, nästa kända signaldag och historik (in-sample)."""
+    from . import deals
+    return deals.focus(md)
+
+
+class OverrideIn(BaseModel):
+    asset_id: str = Field(max_length=60)
+    name: str = Field(max_length=80)
+    leverage: float = Field(gt=1, le=50, allow_inf_nan=False)
+    reasons: list[str] = Field(default_factory=list, max_length=10)
+
+
+@app.post("/api/bulls/override")
+def bulls_override(o: OverrideIn):
+    """Du väljer en produkt som bryter mot dina regler. Det loggas (händelse + lärdom) så att utfallet kan jämföras med de som följde reglerna. Inget köps."""
+    from . import memory
+    why = "; ".join(r[:120] for r in o.reasons) or "okänd"
+    msg = f"Regelavvikelse vald av dig: {o.name} (x{o.leverage:g}) – {why}"
+    db.event("override", msg, "low", asset_id=o.asset_id)
+    return {"ok": True, "lesson_id": _wrap(memory.add_lesson, msg, o.asset_id, "avvikelse")}
+
+
 @app.get("/api/deals")
 def deals_today():
     """Dagens bästa affärer: samma urval som köpnotiserna (en lista, en sanning)."""

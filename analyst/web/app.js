@@ -454,6 +454,7 @@ async function renderHome() {
   const ev = t.next_event ? `<div class="evline">Nästa stora händelse: <b>${esc(t.next_event.name)}</b> om ca ${t.next_event.hours_to < 48 ? Math.round(t.next_event.hours_to) + ' timmar' : Math.round(t.next_event.hours_to / 24) + ' dagar'}</div>` : '';
   const n = buyItems().length, total = (S.scan?.items || []).length;
   el.innerHTML = `<h2>Översikt</h2>
+    <div id="focusBox"></div>
     <div id="dealsBox"></div>
     <details class="fullplans"><summary>Fullständiga planer (alla köplägen)</summary><div id="buyBlock"></div></details>
     <div id="capBox"></div>
@@ -461,7 +462,7 @@ async function renderHome() {
     ${n ? '' : `<div class="quiet">Inga köplägen just nu. ${total} tillgångar bevakas och dyker upp här direkt när de går in i köpläge.</div>`}
     ${t.hot.length ? `<h3>Rör sig just nu</h3><div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.head)}</span> <span class="small ${(h.change_pct ?? 0) >= 0 ? 'up' : 'dn'}">${pct(h.change_pct)}</span></div><button class="btn small" data-open="${esc(h.id)}">Öppna</button></div>`; }).join('')}</div>` : ''}
     ${ev}`;
-  renderDeals(); renderBuyBlock(); renderCapital(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+  renderFocus(); renderDeals(); renderBuyBlock(); renderCapital(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
 }
 /* Dagens bästa affärer: EN lista (samma som köpnotiserna). Beslutet först, siffrorna i kronor, ärlig rad om bevisen. */
 const _hhmm = iso => { try { const d = new Date(iso); return d.toLocaleString('sv-SE', { weekday: 'long', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
@@ -478,7 +479,7 @@ function dealCard(d, big) {
 }
 async function bullModal(aid, name) {
   let r; try { r = await api('/api/bulls/' + encodeURIComponent(aid)); } catch (e) { alert(e.message); return; }
-  const rows = r.products.map(p => `<tr class="${p.best ? 'bestrow' : ''}"><td>${p.rank ? '#' + p.rank : ''} ${p.best ? '<b class="up">BÄST</b>' : ''}</td><td>${esc(p.name)}${p.ok === false ? `<div class="small dn">${esc((p.reasons || []).join('; '))}</div>` : ''}${p.age_h > 24 ? `<div class="small mut">gammal kurs (${fmt(p.age_h / 24, 0)} d)</div>` : ''}</td><td class="r">x${fmt(p.leverage, 0)}</td><td class="r">${fmt(p.spread_pct, 2)} %</td><td class="r up">${p.gain_pct != null ? '+' + fmt(p.gain_pct, 0) + ' %' : '–'}</td><td class="r dn">${p.loss_pct != null ? '−' + fmt(p.loss_pct, 0) + ' %' : '–'}</td><td class="r">${p.reward_risk != null ? fmt(p.reward_risk, 1) + ':1' : '–'}</td><td><button type="button" class="btn sec small" data-bdel="${p.id}" title="Ta bort" aria-label="Ta bort">✕</button></td></tr>`).join('');
+  const rows = r.products.map(p => `<tr class="${p.best ? 'bestrow' : ''}"><td>${p.rank ? '#' + p.rank : ''} ${p.best ? '<b class="up">BÄST</b>' : ''}</td><td>${esc(p.name)}${p.ok === false ? `<div class="small dn">${esc((p.reasons || []).join('; '))}</div>` : ''}${p.age_h > 24 ? `<div class="small mut">gammal kurs (${fmt(p.age_h / 24, 0)} d)</div>` : ''}</td><td class="r">x${fmt(p.leverage, 0)}</td><td class="r">${fmt(p.spread_pct, 2)} %</td><td class="r up">${p.gain_pct != null ? '+' + fmt(p.gain_pct, 0) + ' %' : '–'}</td><td class="r dn">${p.loss_pct != null ? '−' + fmt(p.loss_pct, 0) + ' %' : '–'}</td><td class="r">${p.reward_risk != null ? fmt(p.reward_risk, 1) + ':1' : '–'}</td><td>${p.ok === false ? `<button type="button" class="btn sec small" data-bforce="${p.id}" title="Välj ändå – bryter mot dina regler">Välj ändå</button> ` : ''}<button type="button" class="btn sec small" data-bdel="${p.id}" title="Ta bort" aria-label="Ta bort">✕</button></td></tr>`).join('');
   const info = `<div class="small mut">Skriv in de BULL-certifikat du överväger (namn, hävstång och köp-/säljkurs precis som på Avanza). Appen hämtar aldrig produktdata själv. ${r.plan ? `Planen: ingång ${fmt(r.plan.entry)}, stop ${fmt(r.plan.stop)}, mål ${fmt(r.plan.target)}, max ${r.plan.hold} dagar${r.plan.recommended_lev ? `, din rekommenderade hävstång x${r.plan.recommended_lev}` : ''}.` : esc(r.note || '')}</div>
     ${rows ? `<div style="overflow-x:auto"><table class="bulltbl"><tr><th></th><th>Produkt</th><th class="r">Häv.</th><th class="r">Spread</th><th class="r">Mål</th><th class="r">Stop</th><th class="r">V:R</th><th></th></tr>${rows}</table></div><div class="small mut">Vinst/förlust är i produkten efter spread (före courtage). Spreaden ändras under dagen och är mycket bredare när marknaden är stängd – kontrollera precis innan du handlar.</div>` : '<div class="small mut">Inga produkter inlagda än.</div>'}`;
   modal('Vilken BULL är bäst – ' + name, [{ type: 'info', html: info },
@@ -486,7 +487,25 @@ async function bullModal(aid, name) {
     { name: 'bid', label: 'Säljkurs (bid)', type: 'number', step: 'any' }, { name: 'ask', label: 'Köpkurs (ask)', type: 'number', step: 'any' }],
     async v => { if (!v.pname || !num(v.lev) || !num(v.bid) || !num(v.ask)) throw new Error('Fyll i namn, hävstång, säljkurs och köpkurs.');
       await api('/api/bulls', { method: 'POST', body: { asset_id: aid, name: v.pname, leverage: num(v.lev), bid: num(v.bid), ask: num(v.ask) } }); setTimeout(() => bullModal(aid, name), 0); }, 'Lägg till & ranka');
+  document.querySelectorAll('#modalRoot [data-bforce]').forEach(b => b.onclick = async () => { const pr = r.products.find(x => String(x.id) === b.dataset.bforce); if (!pr) return;
+    if (!confirm(`Den här produkten bryter mot dina regler:\n\n• ${(pr.reasons || []).join('\n• ')}\n\nDet innebär större risk än du själv bestämt. Vid stop förlorar du ca ${fmt(pr.loss_pct, 0)} % av insatsen, och en vanlig dagsrörelse kan ta ut stopet. Appen sänker insatsen så att förlusten i kronor blir densamma som i planen.\n\nVälja den ändå? Valet loggas i minnet.`)) return;
+    try { await api('/api/bulls/override', { method: 'POST', body: { asset_id: aid, name: pr.name, leverage: pr.leverage, reasons: pr.reasons || [] } });
+      const p0 = await api(`/api/asset/${aid}/playbook`), rec = p0.lev || 1, k = pr.leverage / rec, z = { ...p0.sizing, stake: p0.sizing.stake / k, risk_kr: p0.sizing.risk_kr };
+      localStorage.setItem('cc.prod.' + aid, pr.name); $('#modalRoot').innerHTML = '';
+      boughtModal({ id: aid, name }, { ...p0, lev: pr.leverage, sizing: z, t1_product_pct: pr.gain_pct, stop_product_pct: pr.loss_pct }); } catch (e) { alert(e.message); } });
   document.querySelectorAll('#modalRoot [data-bdel]').forEach(b => b.onclick = async () => { await api('/api/bulls/' + b.dataset.bdel, { method: 'DELETE' }); bullModal(aid, name); });
+}
+async function renderFocus() {
+  const box = $('#focusBox'); if (!box) return;
+  let f; try { f = await api('/api/focus'); } catch (e) { box.innerHTML = ''; return; }
+  if (!f.available) { box.innerHTML = ''; return; }
+  const h = (f.history || []).map(x => `${esc(x.strategy === 'manadsskifte' ? 'månadsskifte' : x.strategy)}: ${fmt(x.per_year, 0)} signaler/år, vinst i ${fmt(x.win * 100, 0)} %, snitt ${(x.mean >= 0 ? '+' : '−') + fmt(Math.abs(x.mean) * 100, 2)} % per affär`).join(' · ');
+  const st = f.signal ? '<span class="chip ENTRY">KÖPLÄGE</span>' : '<span class="chip">inget läge nu</span>';
+  const mk = f.tradable ? '<span class="up small">● BULL öppen</span>' : `<span class="mut small">● ${esc((f.reasons && f.reasons[0]) || 'stängd')}</span>`;
+  box.innerHTML = `<div class="focusbox"><div class="fb-top"><b>Nasdaq 100 – i fokus</b> ${st} ${mk}${f.price ? `<span class="mut small"> · ${fmt(f.price)} ${f.change_pct != null ? `(<span class="${f.change_pct >= 0 ? 'up' : 'dn'}">${f.change_pct >= 0 ? '+' : '−'}${fmt(Math.abs(f.change_pct), 2)} %</span>)` : ''}</span>` : ''}
+    <button class="btn sec small" data-open="${esc(f.asset_id)}">Diagram</button></div>
+    <div class="small mut">${f.next_month_turn ? `Nästa kända signaldag (månadsskifte): <b>${esc(f.next_month_turn)}</b>. ` : ''}${h ? 'Historik (in-sample, före spread): ' + h + '.' : ''} Nasdaq går först i listan när flera lägen konkurrerar om samma risk.</div></div>`;
+  box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
 }
 async function renderDeals() {
   const box = $('#dealsBox'); if (!box) return;

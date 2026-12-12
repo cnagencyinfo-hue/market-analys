@@ -392,11 +392,16 @@ def _analyze_one(rows: list[dict], X: np.ndarray, y: np.ndarray) -> dict:
     return {"n": n, "base_win": float(win.mean()), "base_mean": float(y.mean()), "tests": m, "findings": srt}
 
 
-def analyze(strategy: str | None = None, prefix: str = "hist:") -> dict:
+def _hist_prefix() -> str:
+    from . import strategies
+    return "hist:" + strategies.profile_name()
+
+
+def analyze(strategy: str | None = None, prefix: str | None = None) -> dict:
     """Vad skiljer vinnare från förlorare? Görs PER STRATEGI (olika strategier har olika normal träffprocent). För varje chartfunktion: träffprocent i lägsta/mellersta/högsta tredjedelen,
     månadsklustrat test (affärer i samma månad är beroende), Holm-korrigering över alla funktioner och krav på samma riktning i båda halvorna av tiden.
     Ärligt: de flesta samband är brus; bara 'SAMBAND' får kallas lärdom, och även det är in-sample."""
-    rows, X, y, strat = _dataset(prefix)
+    rows, X, y, strat = _dataset(prefix or _hist_prefix())
     out = {}
     for key in sorted(set(strat)):
         if strategy and key != strategy:
@@ -422,7 +427,7 @@ def similar(aid: str, k: int = 100) -> dict | None:
     key = sf.get("strategy")
     a = strategies.arrays(rows_b)
     now = features_at(a, strategies._prep(a))
-    rows, X, y, strat = _dataset("hist:")
+    rows, X, y, strat = _dataset(_hist_prefix())
     if key:
         keep = np.array([s == key for s in strat])
         X, y = X[keep], y[keep]
@@ -446,7 +451,7 @@ def similar(aid: str, k: int = 100) -> dict | None:
 
 def hist_count() -> int:
     init()
-    return db.one("SELECT COUNT(*) n FROM decisions WHERE profile LIKE 'hist:%'")["n"]
+    return db.one("SELECT COUNT(*) n FROM decisions WHERE profile=?", (_hist_prefix(),))["n"]
 
 
 def similar_note(aid: str, min_n: int = 30) -> str:

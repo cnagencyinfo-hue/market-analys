@@ -436,3 +436,4 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 @media (max-width:640px){.dealgrid{grid-template-columns:1fr}.dl-nums{grid-template-columns:repeat(2,1fr)}.deal .btn{min-height:44px;flex:1}}
 .bulltbl{width:100%;border-collapse:collapse;margin:8px 0;font-size:13px}.bulltbl th,.bulltbl td{padding:5px 6px;text-align:left;border-bottom:1px solid #26324a}.bulltbl .r{text-align:right}.bulltbl .bestrow{background:rgba(46,204,143,.1)}
 @media (max-width:640px){.bulltbl{font-size:12px}.bulltbl td,.bulltbl th{padding:5px 3px}}
+.focusbox{border:1px solid #2b3b5a;border-radius:14px;padding:12px 16px;margin:0 0 16px;background:rgba(255,255,255,.03)}.fb-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:4px}

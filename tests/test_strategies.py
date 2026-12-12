@@ -200,3 +200,29 @@ def test_bull_ranking_prefers_cheap_fitting_product_and_flags_wide_spread(tdb, m
             bullrank.add("gx", "X", **{"leverage": 3, **bad})
     with pytest.raises(ValueError):
         bullrank.add("nope", "X", 3, spread_pct=1)
+
+
+def test_focus_order_and_month_turn(tdb):
+    import datetime as dt
+    from analyst import deals
+    mk = lambda a, p: {"asset_id": a, "prio": p}
+    xs = sorted([mk("gold", 5.0), mk("xixic", 1.0), mk("nasdaq-100", 0.5), mk("aapl", 9.0)], key=deals._order)
+    assert [x["asset_id"] for x in xs] == ["nasdaq-100", "xixic", "aapl", "gold"]              # fokus först, sedan volatilitet
+    d = deals._next_month_turn(dt.date(2026, 12, 12))
+    assert d == dt.date(2026, 12, 30)                                                           # 31 dec (nyårsafton) är stängd: sista handelsdagen är 30:e
+    assert deals._next_month_turn(dt.date(2026, 12, 31)) == dt.date(2027, 1, 29)
+    assert deals.focus(None, "nope") == {"asset_id": "nope", "available": False}
+    db.x("INSERT INTO assets(id,name,grp,sort) VALUES('nasdaq-100','Nasdaq 100','Index',1)")
+    f = deals.focus(None)
+    assert f["available"] and f["signal"] is False and f["history"] == []
+
+
+def test_override_is_logged_not_executed(tdb):
+    from analyst import memory
+    from analyst.server import OverrideIn, bulls_override
+    db.x("INSERT INTO assets(id,name,grp,sort) VALUES('gx','Testguld','Råvaror',1)")
+    r = bulls_override(OverrideIn(asset_id="gx", name="BULL TEST X20", leverage=20, reasons=["över din maxgräns x5"]))
+    assert r["ok"] and r["lesson_id"]
+    assert db.one("SELECT 1 x FROM events WHERE kind='override' AND severity='low'")
+    assert "avvikelse" == db.one("SELECT kind FROM lessons WHERE id=?", (r["lesson_id"],))["kind"]
+    assert not db.one("SELECT 1 x FROM positions") and not db.one("SELECT 1 x FROM trades")  # inget köps/registreras
