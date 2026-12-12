@@ -928,3 +928,78 @@ def test_memory_persists_resolves_and_learns(tdb):
     with pytest.raises(ValueError):
         memory.add_lesson("   ")
     assert memory.resolve_open() == 0                                                                  # redan avgjord: ingen dubblett
+
+
+def _synth_bars(n=900, seed=3):
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    c = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.012, n)))
+    o = np.r_[c[0], c[:-1]] * (1 + rng.normal(0, 0.002, n))
+    h = np.maximum(o, c) * (1 + np.abs(rng.normal(0, 0.004, n)))
+    l = np.minimum(o, c) * (1 - np.abs(rng.normal(0, 0.004, n)))
+    ts = 1_500_000_000 + 86400 * np.arange(n)
+    return {"ts": ts, "o": o, "h": h, "l": l, "c": c, "v": np.ones(n)}
+
+
+def test_memory_features_and_heikin_ashi():
+    import numpy as np
+    from analyst import memory, strategies
+    rows = [{"ts": int(t), "o": float(o), "h": float(h), "l": float(l), "c": float(c)} for t, o, h, l, c in zip(*(_synth_bars()[k] for k in ("ts", "o", "h", "l", "c")))]
+    a = strategies.arrays(rows)
+    f = memory.features_at(a, strategies._prep(a))
+    assert set(f) == set(memory.FEATURES)
+    assert 0 <= f["rsi14"] <= 100 and f["bb_pos"] is not None
+    ha = memory.heikin_ashi(a)
+    assert len(ha["bull"]) == len(a["c"]) and ha["bull"].dtype == bool and ha["nolower"].dtype == bool
+    i = len(a["c"]) - 1                                                    # manuell kontroll av sista Heikin Ashi-ljuset
+    hc = [(a["o"][j] + a["h"][j] + a["l"][j] + a["c"][j]) / 4 for j in range(i + 1)]
+    ho = [(a["o"][0] + a["c"][0]) / 2]
+    for j in range(1, i + 1):
+        ho.append((ho[-1] + hc[j - 1]) / 2)
+    assert bool(ha["bull"][i]) == (hc[i] > ho[i])
+    # framtiden får inte läcka: ändra sista stapeln -> funktioner för stapel -2 oförändrade
+    rows2 = [dict(r) for r in rows]
+    rows2[-1]["c"] *= 1.2
+    a2 = strategies.arrays(rows2)
+    assert memory.features_at(a, strategies._prep(a), len(rows) - 2) == memory.features_at(a2, strategies._prep(a2), len(rows) - 2)
+
+
+def _fill_hist(tdb, planted: bool):
+    import json
+    import numpy as np
+    from analyst import memory
+    memory.init()
+    rng = np.random.default_rng(7)
+    rows = []
+    for i in range(1500):
+        x = float(rng.normal())
+        win = (rng.random() < (0.72 if x > 0.43 else 0.5)) if planted else (rng.random() < 0.55)
+        ctx = {k: float(rng.normal()) for k in memory.FEATURES}
+        ctx["rsi14"] = x
+        ts = 1_500_000_000 + 86400 * (i % 900) + i
+        rows.append((ts, "a%d" % (i % 20), "A", "bb_studs", "hist:vecka", ts, 100.0, 95.0, 105.0, 5, 1, 0.0, json.dumps(ctx), "MÅL" if win else "STOP", ts + 86400, 105.0 if win else 95.0, 2, 0.05 if win else -0.05, "{}"))
+    with db.tx() as c:
+        c.executemany("INSERT OR IGNORE INTO decisions(ts,asset_id,name,strategy,profile,bar_ts,entry,stop,target,hold,lev,stake,context,state,exit_ts,exit_price,days,ret,lev_ret) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+
+
+def test_memory_analyze_finds_planted_pattern_but_not_noise(tdb):
+    from analyst import memory
+    _fill_hist(tdb, planted=True)
+    f = {x["feature"]: x for x in memory.analyze()["strategies"]["bb_studs"]["findings"]}
+    assert f["rsi14"]["verdict"] == "SAMBAND" and f["rsi14"]["high"]["win"] > f["rsi14"]["low"]["win"] + 0.1
+    assert sum(1 for k, v in f.items() if k != "rsi14" and v["verdict"] == "SAMBAND") <= 1          # övriga är brus (högst ett falsklarm)
+    # live-sammanfattningen blandas inte med historiken
+    assert memory.summary()["total"]["n"] == 0 and memory.recent()["decisions"] == [] and memory.hist_count() == 1500
+
+
+def test_memory_analyze_pure_noise_gives_no_samband(tdb):
+    from analyst import memory
+    _fill_hist(tdb, planted=False)
+    res = memory.analyze()["strategies"]["bb_studs"]["findings"]
+    assert sum(1 for v in res if v["verdict"] == "SAMBAND") == 0
+
+
+def test_similar_note_silent_without_history(tdb):
+    from analyst import memory
+    assert memory.similar_note("nope") == ""
+    assert memory.hist_count() == 0

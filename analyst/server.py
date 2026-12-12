@@ -700,6 +700,52 @@ def memory_search(q: str = Query("", max_length=100)):
     return memory.search(q)
 
 
+@app.get("/api/memory/analyze")
+def memory_analyze(strategy: str | None = Query(None, max_length=40)):
+    """Vad skiljer vinnare från förlorare i historiken? (per strategi, korrigerat för många tester; se 'note')."""
+    from . import memory
+    return {**memory.analyze(strategy), "history_trades": memory.hist_count()}
+
+
+@app.get("/api/memory/similar/{asset_id}")
+def memory_similar(asset_id: str):
+    from . import memory
+    return memory.similar(asset_id) or {"n": 0, "note": "För lite historik för tillgången."}
+
+
+_backfill = {"running": False, "last": None}
+
+
+@app.post("/api/memory/backfill")
+def memory_backfill(body: dict | None = None):
+    """Fyll minnet med strategiernas historiska affärer. Tar en halv till flera minuter på liten server, därför i bakgrundstråd med låg prioritet; en körning åt gången."""
+    import threading
+    from . import memory
+    if _backfill["running"]:
+        return {"started": False, "running": True, "last": _backfill["last"]}
+
+    def job():
+        try:
+            os.nice(10)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            _backfill["last"] = {**memory.backfill(), "done": int(time.time())}
+        except Exception as e:  # noqa: BLE001
+            _backfill["last"] = {"error": type(e).__name__}
+        finally:
+            _backfill["running"] = False
+    _backfill["running"] = True
+    threading.Thread(target=job, daemon=True, name="memory-backfill").start()
+    return {"started": True, "running": True}
+
+
+@app.get("/api/memory/backfill")
+def memory_backfill_status():
+    from . import memory
+    return {"running": _backfill["running"], "last": _backfill["last"], "history_trades": memory.hist_count()}
+
+
 @app.post("/api/memory/lesson")
 def memory_lesson(body: dict):
     from . import memory

@@ -76,6 +76,14 @@ def _venue_note(asset_id: str) -> str:
     return "" if not r else " OBS: BULL/BEAR går inte att handla just nu – " + r[0].lower() + r[1:]
 
 
+def _similar_note(asset_id: str) -> str:
+    try:
+        from . import memory
+        return memory.similar_note(asset_id)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def buy_message(asset_id: str, a: dict) -> str:
     """Kort, konkret instruktion: produkt, stop och mål i produktens termer. Insatsen i kr står i köpnotisen (se monitor.check_strategy_signals)."""
     name = (db.one("SELECT name FROM assets WHERE id=?", (asset_id,)) or {"name": asset_id})["name"]
@@ -83,7 +91,7 @@ def buy_message(asset_id: str, a: dict) -> str:
     p = a["plan"]
     e = p["entries"][0]["price"]
     sv = lambda x: f"{x:,.2f}".replace(",", " ").replace(".", ",")            # svenskt talformat: 1 234,56
-    base = f" KÖPLÄGE: {name}. Köp runt {sv(e)}, stop {sv(p['stop'])}, mål {sv(p['t1'])}."
+    base = f" KÖPLÄGE: {name}. Köp runt {sv(e)}, stop {sv(p['stop'])}, mål {sv(p['t1'])}." + _similar_note(asset_id)
     if lp:
         r = next((x for x in lp["rows"] if x["lev"] == lp["recommended"]), None)
         if r and lp["recommended"] > 1:

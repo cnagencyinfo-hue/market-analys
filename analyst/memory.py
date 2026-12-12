@@ -91,10 +91,12 @@ def _context(aid: str) -> dict:
         rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 700", (aid,))[::-1]
         rows, _ = consistent_suffix(rows, "1d")
         if len(rows) >= 300:
-            r = regime.current(strategies.arrays(rows))
+            a = strategies.arrays(rows)
+            r = regime.current(a)
             if r:
                 ctx["regime"] = r["regime"]
                 ctx["regime_text"] = r["text"]
+            ctx.update({k: v for k, v in features_at(a, strategies._prep(a)).items()})    # chartens 'fingeravtryck' vid köptillfället
     except Exception:  # noqa: BLE001
         pass
     return ctx
@@ -148,7 +150,7 @@ def add_lesson(text: str, asset_id: str | None = None, kind: str = "anteckning")
 def summary() -> dict:
     """Utfall av avgjorda rekommendationer: totalt, per strategi/profil/regim och per hävstång, med Bayesiansk osäkerhet. Få affärer => brett intervall (och ingen slutsats)."""
     init()
-    rows = [r for r in db.q("SELECT * FROM decisions WHERE state!='ÖPPEN'")]
+    rows = [r for r in db.q("SELECT * FROM decisions WHERE state!='ÖPPEN' AND profile NOT LIKE 'hist:%'")]
 
     def agg(sub: list[dict]) -> dict:
         n = len(sub)
@@ -177,7 +179,7 @@ def summary() -> dict:
         if g:
             reg.setdefault(g, []).append(r)
     by.update({f"regim:{g}": agg(v) for g, v in sorted(reg.items())})
-    open_n = db.one("SELECT COUNT(*) n FROM decisions WHERE state='ÖPPEN'")["n"]
+    open_n = db.one("SELECT COUNT(*) n FROM decisions WHERE state='ÖPPEN' AND profile NOT LIKE 'hist:%'")["n"]
     return {"total": agg(rows), "by": by, "open": open_n,
             "note": "Mäter utfallet av det som rekommenderats – ändrar inga regler automatiskt. Under 30 avgjorda affärer säger siffrorna lite; titta på intervallet."}
 
@@ -185,7 +187,7 @@ def summary() -> dict:
 def recent(limit: int = 50) -> dict:
     init()
     limit = max(1, min(int(limit), 200))
-    dec = db.q("SELECT id,ts,asset_id,name,strategy,profile,entry,stop,target,hold,lev,stake,state,exit_price,days,ret,context FROM decisions ORDER BY id DESC LIMIT ?", (limit,))
+    dec = db.q("SELECT id,ts,asset_id,name,strategy,profile,entry,stop,target,hold,lev,stake,state,exit_price,days,ret,context FROM decisions WHERE profile NOT LIKE 'hist:%' ORDER BY id DESC LIMIT ?", (limit,))
     for d in dec:
         d["context"] = json.loads(d["context"] or "{}")
     return {"decisions": dec, "lessons": db.q("SELECT id,ts,kind,asset_id,decision_id,text,source FROM lessons ORDER BY id DESC LIMIT ?", (limit,))}
@@ -198,3 +200,271 @@ def search(q: str, limit: int = 50) -> list[dict]:
         return []
     like = f"%{q}%"
     return db.q("SELECT id,ts,kind,asset_id,text,source FROM lessons WHERE text LIKE ? OR asset_id LIKE ? ORDER BY id DESC LIMIT ?", (like, like, max(1, min(int(limit), 200))))
+
+
+# ======================================================================================================
+# BOLLPLANKET: hur såg charten ut före varje affär, och vad skiljer vinnare från förlorare?
+# ======================================================================================================
+FEATURES = ("rsi14", "rsi2", "d20", "d50", "d200", "bb_pos", "mom5", "mom20", "atr_pct", "atr_ratio", "bbw_rank", "range_pos", "ha_bull", "ha_red_run", "ha_nolower", "eom", "gap")
+FLABEL = {"rsi14": "RSI(14)", "rsi2": "RSI(2)", "d20": "avstånd till 20-dagarssnitt (ATR)", "d50": "avstånd till 50-dagarssnitt (ATR)", "d200": "avstånd till 200-dagarssnitt (ATR)",
+          "bb_pos": "läge i Bollingerbandet (0=nedre, 1=övre)", "mom5": "5 dagars rörelse (ATR)", "mom20": "20 dagars rörelse (ATR)", "atr_pct": "daglig rörlighet (ATR i %)",
+          "atr_ratio": "rörlighet mot de senaste 50 dagarna", "bbw_rank": "bandbredd (rank senaste 120 d)", "range_pos": "läge i 20-dagarsspannet (0=botten, 1=toppen)",
+          "ha_bull": "Heikin Ashi-ljus är grönt (1) eller rött (0)", "ha_red_run": "antal röda Heikin Ashi-ljus i rad före signalen", "ha_nolower": "Heikin Ashi utan nedre veke (stark trend)",
+          "eom": "månadsskifte (≤3 handelsdagar kvar av månaden)", "gap": "öppningsgap (ATR)"}
+
+
+def heikin_ashi(a: dict) -> dict:
+    o, h, l, c = a["o"], a["h"], a["l"], a["c"]
+    hc = (o + h + l + c) / 4
+    ho = np.empty_like(hc)
+    ho[0] = (o[0] + c[0]) / 2
+    for i in range(1, len(hc)):
+        ho[i] = (ho[i - 1] + hc[i - 1]) / 2
+    hl = np.minimum(l, np.minimum(ho, hc))
+    bull = hc > ho
+    nolower = np.isclose(hl, np.minimum(ho, hc), rtol=1e-9, atol=1e-12) & (np.minimum(ho, hc) <= l + 1e-12)
+    return {"bull": bull, "nolower": nolower}
+
+
+def features_series(a: dict, p: dict) -> dict:
+    """Alla chartfunktioner för varje stapel (endast data fram till och med stapeln – inget framtidsläckage)."""
+    import pandas as pd
+    c, o, h, l, atr = a["c"], a["o"], a["h"], a["l"], a["atr"]
+    s = pd.Series(c)
+    sma20, sma50 = s.rolling(20).mean().values, s.rolling(50).mean().values
+    sd20 = s.rolling(20).std().values
+    A = np.where(atr > 0, atr, np.nan)
+    f = {"rsi14": p["rsi14"], "rsi2": p["rsi2"], "d20": (c - sma20) / A, "d50": (c - sma50) / A, "d200": (c - a["sma200"]) / A}
+    lo, up = sma20 - 2 * sd20, sma20 + 2 * sd20
+    f["bb_pos"] = (c - lo) / np.where(up - lo > 0, up - lo, np.nan)
+    prev5, prev20 = np.r_[np.full(5, np.nan), c[:-5]], np.r_[np.full(20, np.nan), c[:-20]]
+    f["mom5"], f["mom20"] = (c - prev5) / A, (c - prev20) / A
+    f["atr_pct"] = atr / c * 100
+    f["atr_ratio"] = atr / pd.Series(atr).rolling(50).mean().values
+    f["bbw_rank"] = p["bbw_rank"]
+    hh20, ll20 = pd.Series(h).rolling(20).max().values, pd.Series(l).rolling(20).min().values
+    f["range_pos"] = (c - ll20) / np.where(hh20 - ll20 > 0, hh20 - ll20, np.nan)
+    ha = heikin_ashi(a)
+    f["ha_bull"] = ha["bull"].astype(float)
+    # röda i rad före signalen: räkna bakåt från föregående stapel
+    red = np.zeros(len(c))
+    for i in range(1, len(c)):
+        red[i] = red[i - 1] + 1 if not ha["bull"][i - 1] else 0
+    f["ha_red_run"] = red
+    f["ha_nolower"] = ha["nolower"].astype(float)
+    d = pd.to_datetime(a["ts"] + 43200, unit="s")
+    month = d.to_period("M").astype(str).values
+    left = np.zeros(len(c))
+    for i in range(len(c)):
+        j = i + 1
+        k = 0
+        while j < len(c) and month[j] == month[i] and k < 4:
+            k += 1
+            j += 1
+        left[i] = k if (j >= len(c) or month[j] != month[i]) else 9
+    f["eom"] = (left <= 3).astype(float)
+    f["gap"] = (o - np.r_[np.nan, c[:-1]]) / A
+    return f
+
+
+def features_at(a: dict, p: dict, i: int | None = None) -> dict:
+    fs = features_series(a, p)
+    i = len(a["c"]) - 1 if i is None else i
+    return {k: (None if not np.isfinite(v[i]) else round(float(v[i]), 4)) for k, v in ((k, fs[k]) for k in FEATURES)}
+
+
+def backfill(max_assets: int | None = None) -> dict:
+    """Fyll minnet med strategiernas historiska affärer (samma signaler, samma stop/mål/hållning som profilen) så att bollplanket har tusentals exempel i stället för några få.
+    OBS: strategierna är valda på samma data (in-sample) – utfallen är en indikation, inte ett bevis. Idempotent."""
+    from . import regime, strategies
+    from .marketdata import consistent_suffix
+    init()
+    prof = strategies.profile_name()
+    t = strategies.table() or {"per_asset": {}}
+    n_new = n_assets = 0
+    for aid, pk in list(t["per_asset"].items()):
+        if not pk.get("validated"):
+            continue
+        if max_assets and n_assets >= max_assets:
+            break
+        rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts", (aid,))
+        rows, _ = consistent_suffix(rows, "1d")
+        if len(rows) < 400:
+            continue
+        n_assets += 1
+        a = strategies.arrays(rows)
+        pr = strategies._prep(a)
+        fs = features_series(a, pr)
+        L = regime.labels(a)
+        name = (db.one("SELECT name FROM assets WHERE id=?", (aid,)) or {"name": aid})["name"]
+        ins = []
+        for alt in strategies._alts(pk, prof):
+            with np.errstate(all="ignore"):
+                sig = np.asarray(strategies.STRATS[alt["strategy"]]["fn"](a, pr), bool)
+            for i in strategies._entries(sig, len(a["c"]), a["atr"]):
+                e, atr = float(a["c"][i]), float(a["atr"][i])
+                bars = [{"ts": int(a["ts"][j]), "o": a["o"][j], "h": a["h"][j], "l": a["l"][j], "c": a["c"][j]} for j in range(i + 1, min(len(a["c"]), i + 1 + alt["hold"]))]
+                r = resolve(bars, e, e - alt["stop_atr"] * atr, e + alt["target_atr"] * atr, alt["hold"])
+                if not r:
+                    continue
+                ctx = {k: (None if not np.isfinite(fs[k][i]) else round(float(fs[k][i]), 4)) for k in FEATURES}
+                ctx["src"] = "backfill"
+                if L["ok"][i]:
+                    ctx["regime"] = regime.name(int(L["trend"][i]), int(L["vol"][i]))
+                ins.append((int(a["ts"][i]), aid, name, alt["strategy"], "hist:" + prof, int(a["ts"][i]), e, e - alt["stop_atr"] * atr, e + alt["target_atr"] * atr, alt["hold"], 1, 0.0,
+                            json.dumps(ctx), r["state"], r["ts"], r["exit_price"], r["days"], r["exit_price"] / e - 1, json.dumps(lev_returns(r["path"]))))
+        if ins:
+            with db.tx() as c:
+                cur = c.executemany("INSERT OR IGNORE INTO decisions(ts,asset_id,name,strategy,profile,bar_ts,entry,stop,target,hold,lev,stake,context,state,exit_ts,exit_price,days,ret,lev_ret) "
+                                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ins)
+                n_new += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+    return {"assets": n_assets, "new": n_new, "profile": prof}
+
+
+def _dataset(profile_prefix: str = "hist:") -> tuple[list[dict], np.ndarray, np.ndarray, list[str]]:
+    rows = db.q("SELECT id,asset_id,strategy,ret,state,context,bar_ts FROM decisions WHERE state!='ÖPPEN' AND profile LIKE ?", (profile_prefix + "%",))
+    X = np.full((len(rows), len(FEATURES)), np.nan)
+    for r_i, r in enumerate(rows):
+        ctx = json.loads(r["context"] or "{}")
+        for k_i, k in enumerate(FEATURES):
+            v = ctx.get(k)
+            if v is not None:
+                X[r_i, k_i] = v
+    y = np.array([r["ret"] for r in rows], float)
+    return rows, X, y, [r["strategy"] for r in rows]
+
+
+def _p_from_z(z: float) -> float:
+    return math.erfc(abs(z) / math.sqrt(2))
+
+
+def _month_cluster_test(win: np.ndarray, month: np.ndarray, hi: np.ndarray, lo: np.ndarray, min_each: int = 5) -> tuple[float, int, float]:
+    """Skillnad i träffprocent (högsta minus lägsta tredjedelen) per KALENDERMÅNAD, sedan t-test över månaderna.
+    Affärer i samma månad (och över tillgångar) är starkt beroende av varandra; att räkna dem som oberoende ger absurt höga z-värden. Returnerar (z, antal månader, medelskillnad)."""
+    diffs = []
+    for m in np.unique(month):
+        mm = month == m
+        h, l = hi & mm, lo & mm
+        if h.sum() >= min_each and l.sum() >= min_each:
+            diffs.append(win[h].mean() - win[l].mean())
+    d = np.array(diffs)
+    if len(d) < 24:
+        return 0.0, len(d), float(d.mean()) if len(d) else 0.0
+    se = d.std(ddof=1) / math.sqrt(len(d))
+    return (float(d.mean() / se) if se > 0 else 0.0), len(d), float(d.mean())
+
+
+def _analyze_one(rows: list[dict], X: np.ndarray, y: np.ndarray) -> dict:
+    n = len(y)
+    win = y > 0
+    ts = np.array([r["bar_ts"] for r in rows])
+    month = (ts // (30 * 86400)).astype(int)
+    half = ts >= np.median(ts)                                           # senare halvan av tiden
+    res = []
+    for k_i, k in enumerate(FEATURES):
+        x = X[:, k_i]
+        ok = np.isfinite(x)
+        if ok.sum() < 200 or np.nanstd(x[ok]) == 0:
+            continue
+        q1, q2 = np.nanpercentile(x[ok], [33.3, 66.7])
+        lo_m, hi_m = (ok & (x <= q1), ok & (x > q1)) if q1 == q2 else (ok & (x <= q1), ok & (x > q2))
+        mid_m = ok & ~lo_m & ~hi_m
+
+        def st(m):
+            return {"n": int(m.sum()), "win": float(win[m].mean()) if m.any() else None, "mean": float(y[m].mean()) if m.any() else None}
+        lo, mid, hi = st(lo_m), st(mid_m), st(hi_m)
+        if lo["n"] < 60 or hi["n"] < 60:
+            continue
+        z, months, md = _month_cluster_test(win, month, hi_m, lo_m)
+        halves = []
+        for hm in (~half, half):
+            zz, mm_, dd = _month_cluster_test(win, month, hi_m & hm, lo_m & hm, 3)
+            halves.append(float(dd) if mm_ >= 12 else None)
+        stable = all(h is not None for h in halves) and np.sign(halves[0]) == np.sign(halves[1]) == np.sign(z) and z != 0
+        res.append({"feature": k, "label": FLABEL[k], "low": lo, "mid": mid, "high": hi, "cuts": [float(q1), float(q2)], "z": float(z), "p": _p_from_z(z), "months": months,
+                    "mean_diff": md, "stable_in_both_halves": bool(stable), "halves": halves})
+    srt = sorted(res, key=lambda r: r["p"])
+    m, run = len(srt), 0.0
+    for rank, r in enumerate(srt):                                       # Holm
+        run = max(run, min(1.0, r["p"] * (m - rank)))
+        r["p_holm"] = run
+        r["verdict"] = "SAMBAND" if (run < 0.05 and r["stable_in_both_halves"]) else "BRUS?"
+    return {"n": n, "base_win": float(win.mean()), "base_mean": float(y.mean()), "tests": m, "findings": srt}
+
+
+def analyze(strategy: str | None = None, prefix: str = "hist:") -> dict:
+    """Vad skiljer vinnare från förlorare? Görs PER STRATEGI (olika strategier har olika normal träffprocent). För varje chartfunktion: träffprocent i lägsta/mellersta/högsta tredjedelen,
+    månadsklustrat test (affärer i samma månad är beroende), Holm-korrigering över alla funktioner och krav på samma riktning i båda halvorna av tiden.
+    Ärligt: de flesta samband är brus; bara 'SAMBAND' får kallas lärdom, och även det är in-sample."""
+    rows, X, y, strat = _dataset(prefix)
+    out = {}
+    for key in sorted(set(strat)):
+        if strategy and key != strategy:
+            continue
+        keep = np.array([s == key for s in strat])
+        if keep.sum() < 300:
+            continue
+        out[key] = _analyze_one([r for r, k in zip(rows, keep) if k], X[keep], y[keep])
+    return {"strategies": out, "total_trades": len(y),
+            "note": "Affärerna är strategiernas historiska signaler på data som strategierna valts på (in-sample), analyserade per strategi med månadsklustrat test, Holm-korrigering och krav på samma riktning i båda halvorna. 'SAMBAND' = klarar allt det; 'BRUS?' = tolka inte som regel."}
+
+
+def similar(aid: str, k: int = 100) -> dict | None:
+    """Hur gick det förra gångerna charten såg ut så här? k närmaste grannar (standardiserade chartfunktioner) bland historiska affärer i samma strategi.
+    Jämförs alltid mot strategins normala träffprocent – 'liknande lägen vann 55 %' betyder inget om strategin alltid vinner 55 %."""
+    from . import strategies
+    from .marketdata import consistent_suffix
+    rows_b = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 700", (aid,))[::-1]
+    rows_b, _ = consistent_suffix(rows_b, "1d")
+    if len(rows_b) < 300:
+        return None
+    sf = strategies.signal_for(aid) or {}
+    key = sf.get("strategy")
+    a = strategies.arrays(rows_b)
+    now = features_at(a, strategies._prep(a))
+    rows, X, y, strat = _dataset("hist:")
+    if key:
+        keep = np.array([s == key for s in strat])
+        X, y = X[keep], y[keep]
+    if len(y) < 100:
+        return {"n": 0, "note": "För få historiska affärer i minnet – kör backfill."}
+    x0 = np.array([np.nan if now[f] is None else now[f] for f in FEATURES], float)
+    mu, sd = np.nanmean(X, axis=0), np.nanstd(X, axis=0)
+    sd[sd == 0] = 1
+    Z, z0 = (X - mu) / sd, (x0 - mu) / sd
+    use = np.isfinite(z0)
+    Zf = np.where(np.isfinite(Z), Z, 0.0)
+    dist = np.sqrt(((Zf[:, use] - z0[use]) ** 2).sum(axis=1))
+    idx = np.argsort(dist)[:min(k, len(y))]
+    w, base = y[idx] > 0, y > 0
+    ci = beta_ci(int(w.sum()), len(w))
+    return {"n": int(len(idx)), "strategy": key, "win": float(w.mean()), "win_ci": list(ci) if ci else None, "mean": float(y[idx].mean()),
+            "base_win": float(base.mean()), "base_mean": float(y.mean()), "features_now": now,
+            "better_than_normal": bool(ci and ci[0] > base.mean()),
+            "note": "Liknande lägen i strategins historik (in-sample). Bara intressant om intervallet ligger klart över normala träffprocenten; annars är det samma sak som alltid."}
+
+
+def hist_count() -> int:
+    init()
+    return db.one("SELECT COUNT(*) n FROM decisions WHERE profile LIKE 'hist:%'")["n"]
+
+
+def similar_note(aid: str, min_n: int = 30) -> str:
+    """En rad till köpnotisen – ENDAST när liknande lägen i historiken skiljer sig tydligt från strategins normala träffprocent (intervallet utesluter normalen). Annars tomt.
+    Det är in-sample-statistik: formuleras som historik, aldrig som löfte."""
+    try:
+        if not hist_count():
+            return ""
+        s = similar(aid)
+        if not s or s.get("n", 0) < min_n or not s.get("win_ci"):
+            return ""
+        lo, hi = s["win_ci"]
+        if lo > s["base_win"]:
+            word = "bättre än vanligt"
+        elif hi < s["base_win"]:
+            word = "sämre än vanligt"
+        else:
+            return ""
+        return f" Historik: i {s['n']} liknande lägen vann {s['win'] * 100:.0f} % (normalt {s['base_win'] * 100:.0f} % för strategin) – {word}. Ingen garanti."
+    except Exception:  # noqa: BLE001
+        return ""
