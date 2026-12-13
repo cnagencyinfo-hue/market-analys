@@ -944,8 +944,24 @@ async function renderEvents(el) {
       <div class="row"><button class="btn" id="ntGen">Skapa min kanal</button></div></div>`;
   const sub = nt.topic ? `<div class="small" style="margin-top:6px">I ntfy-appen: prenumerera på <code>${esc(nt.topic)}</code> (server ${esc(nt.server.replace('https://', ''))}). Håll namnet hemligt – den som känner till det kan läsa dina notiser.</div>` : '';
   const host = nt.public ? `<div class="warnbox"> <b>Så här får du notiser på riktigt (Render):</b><br>1) Gratis Render sover efter 15 min utan besök – då skickas inga notiser. Lägg en gratis pingtjänst (t.ex. UptimeRobot) som öppnar <code>${esc(location.origin)}/healthz</code> var 5:e minut.<br>2) Appen glömmer inställningar vid ny version. ${nt.env_topic ? 'Kanalnamnet ligger redan som NTFY_TOPIC i Render ✓' : (nt.topic ? `Lägg kanalnamnet <code>${esc(nt.topic)}</code> i Render → Environment som <b>NTFY_TOPIC</b>.` : 'Skapa kanalen och lägg den sedan i Render → Environment som <b>NTFY_TOPIC</b>.')}</div>` : '';
-  el.innerHTML = setup + sub + host + `<div class="row" style="margin:10px 0 8px"><button class="btn sec small" id="ack">Markera som lästa</button><a class="btn sec small" href="/api/export" download>Ladda ner säkerhetskopia (affärer, inställningar)</a></div>` + (ev.length ? ev.map(e => `<div class="hint ${e.severity}"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}</span><br>${esc(e.message)}</div>`).join('') : '<div class="mut">Inga händelser ännu.</div>');
+  el.innerHTML = setup + sub + host + `<div class="row" style="margin:10px 0 8px"><button class="btn sec small" id="ack">Markera som lästa</button><a class="btn sec small" href="/api/export" download>Ladda ner säkerhetskopia (affärer, inställningar)</a><button class="btn sec small" id="impBtn">Läs in säkerhetskopia</button><input type="file" id="impFile" accept=".json,application/json" style="display:none"></div><div class="small mut" id="impMsg" style="margin-bottom:8px">Gratis Render glömmer allt vid omstart/ny version. Ladda ner en kopia efter varje registrerad affär och läs in den här efter en omstart – inget som redan finns skrivs över (utom inställningar).</div>` + (ev.length ? ev.map(e => `<div class="hint ${e.severity}"><span class="mut small">${dt(e.ts)} · ${esc(e.kind)}</span><br>${esc(e.message)}</div>`).join('') : '<div class="mut">Inga händelser ännu.</div>');
   $('#ack').onclick = async () => { await api('/api/events/ack', { method: 'POST' }); pollOverview(); renderPage(); };
+  const ib = $('#impBtn'), ifl = $('#impFile');
+  if (ib && ifl) {
+    ib.onclick = () => ifl.click();
+    ifl.onchange = async () => {
+      const f = ifl.files && ifl.files[0]; if (!f) return;
+      try {
+        const txt = await f.text();
+        const r = await fetch('/api/import', { method: 'POST', headers: { 'X-Requested-With': 'cc', 'Content-Type': 'application/json' }, body: txt });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || ('fel ' + r.status));
+        const n = Object.entries(j.inserted || {}).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(', ');
+        toast('Inläst: ' + (n || 'inget nytt (allt fanns redan)'));
+        renderPage();
+      } catch (e) { toast('Kunde inte läsa in: ' + e.message); }
+    };
+  }
   const g = $('#ntGen'); if (g) g.onclick = async () => { if (on && !confirm('Byta kanalnamn? Du måste prenumerera på det nya i ntfy-appen.')) return; await api('/api/notify/generate', { method: 'POST' }); renderPage(); };
   const t = $('#ntTest'); if (t) t.onclick = async () => { try { await api('/api/notify/test', { method: 'POST' }); toast('Testnotis skickad – kolla mobilen.'); } catch (e) { toast(e.message); } };
 }

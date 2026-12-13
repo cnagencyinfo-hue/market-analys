@@ -268,12 +268,12 @@ async def _guard(request: Request, call_next):
             return JSONResponse({"detail": "ej inloggad – öppna adressen med ?token=… från serverloggen"}, status_code=401)
         if path.startswith("/api/") and request.method in ("POST", "PUT", "PATCH"):
             try:
-                if int(request.headers.get("content-length") or 0) > 262144:
+                if int(request.headers.get("content-length") or 0) > (IMPORT_MAX if path == "/api/import" else 262144):
                     return JSONResponse({"detail": "för stor förfrågan"}, status_code=413)
             except ValueError:
                 return JSONResponse({"detail": "ogiltig Content-Length"}, status_code=400)
             raw = await request.body()
-            if len(raw) > 262144:
+            if len(raw) > (IMPORT_MAX if path == "/api/import" else 262144):
                 return JSONResponse({"detail": "för stor förfrågan"}, status_code=413)
             if raw.strip():
                 try:
@@ -664,14 +664,52 @@ def logout():
     return r
 
 
+BACKUP_TABLES = ("positions", "trades", "instruments", "paper_account", "proposals", "plan_versions", "settings", "journal", "events", "decisions", "lessons", "bull_products")
+IMPORT_MAX = 8 * 1024 * 1024
+
+
+@app.post("/api/import")
+async def import_backup(request: Request):
+    """Läser in en säkerhetskopia (från /api/export) efter en omstart. Fyller bara på: befintliga rader skrivs aldrig över (samma id/nyckel hoppas över),
+    utom inställningar som ersätts av kopians värden. Händelserna tas med så att redan skickade notiser inte skickas igen. Kolumner och tabeller valideras mot den egna databasen."""
+    raw = await request.body()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise HTTPException(400, "Filen är inte en giltig säkerhetskopia (JSON).")
+    if not isinstance(data, dict) or data.get("app") != "trading-command-center" or not isinstance(data.get("tables"), dict):
+        raise HTTPException(400, "Det här är inte en säkerhetskopia från Command Center.")
+    res = {}
+    with db.tx() as c:
+        for t in BACKUP_TABLES:
+            rows = data["tables"].get(t)
+            if not isinstance(rows, list):
+                continue
+            cols = {r["name"] for r in c.execute(f"PRAGMA table_info({t})").fetchall()}
+            n = 0
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                r = {k: v for k, v in r.items() if k in cols and (v is None or isinstance(v, (int, float, str)))}
+                if not r:
+                    continue
+                if t == "settings" and r.get("key") in ("ntfy_topic",):
+                    continue
+                verb = "INSERT OR REPLACE" if t == "settings" else "INSERT OR IGNORE"
+                cur = c.execute(f"{verb} INTO {t}({','.join(r)}) VALUES({','.join('?' * len(r))})", tuple(r.values()))
+                n += max(cur.rowcount, 0)
+            res[t] = n
+    return {"ok": True, "inserted": res, "exported_at": data.get("exported_at")}
+
+
 @app.get("/api/export")
 def export_backup():
     """Säkerhetskopia av ALLT du själv skapat (affärer, positioner, förslag, inställningar, journal). Marknadsdata ingår inte (hämtas om).
     Gratis Render glömmer filer vid omstart – spara en kopia efter varje registrerad affär."""
-    tabs = ("positions", "trades", "instruments", "paper_account", "proposals", "plan_versions", "settings", "journal", "events")
     out = {"app": "trading-command-center", "exported_at": int(time.time()), "storage_warning": config.STORAGE_WARNING, "tables": {}}
-    for t in tabs:
-        rows = db.q(f"SELECT * FROM {t}" + (" ORDER BY id DESC LIMIT 2000" if t == "events" else ""))
+    for t in BACKUP_TABLES:
+        where = " WHERE profile NOT LIKE 'hist:%'" if t == "decisions" else ""            # historikraderna (~30 000) räknas om med 'backfill' och ingår inte
+        rows = db.q(f"SELECT * FROM {t}{where}" + (" ORDER BY id DESC LIMIT 2000" if t == "events" else ""))
         out["tables"][t] = rows
     return J(out, headers={"Content-Disposition": f'attachment; filename="command-center-backup-{time.strftime("%Y%m%d-%H%M", time.gmtime())}.json"'})
 

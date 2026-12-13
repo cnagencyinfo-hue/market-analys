@@ -363,3 +363,41 @@ def test_month_turn_silent_when_venue_closed_or_owned(tdb, monkeypatch):
     assert monitor.check_month_turn(MD(), now) == 0                                                                        # redan ägd: ingen ny köpnotis
     db.x("DELETE FROM positions")
     assert monitor.check_month_turn(MD(), now) == 1                                                                        # utan position och med öppet: notis
+
+
+def test_backup_export_and_import_roundtrip(tdb):
+    """Säkerhetskopia → omstart (tom databas) → inläsning: loggbok, produkter, lärdomar, händelser (så notiser inte skickas igen) och inställningar kommer tillbaka."""
+    import json as _json
+    from fastapi.testclient import TestClient
+    from analyst import bullrank, memory, server
+    db.x("INSERT INTO assets(id,name,grp,sort) VALUES('nasdaq-100','Nasdaq 100','Index',1)")
+    bullrank.add("nasdaq-100", "BULL NASDAQ X3 AVA 4", 3, bid=9.9, ask=10.0)
+    memory.add_lesson("en lärdom", "nasdaq-100")
+    db.set_setting("capital", "12345")
+    db.event("buy_signal", "redan skickad", "high", "nasdaq-100", dedupe="strat:nasdaq-100:1")
+    db.x("INSERT INTO decisions(ts,asset_id,name,strategy,profile,bar_ts,entry,stop,target,hold,lev,stake,context) VALUES(1,'nasdaq-100','N','manadsskifte','vecka',5,1,0.9,1.1,3,3,1000,'{}')")
+    db.x("INSERT INTO decisions(ts,asset_id,name,strategy,profile,bar_ts,entry,stop,target,hold,lev,stake,context) VALUES(1,'nasdaq-100','N','manadsskifte','hist:vecka',6,1,0.9,1.1,3,3,1000,'{}')")
+    hdr = {"X-Requested-With": "cc"}
+    with TestClient(server.app, base_url="http://127.0.0.1:8765") as c:
+        tk = server.token()
+        ck = {"cc_token": tk}
+        r = c.get("/api/export", cookies=ck, headers=hdr)
+        assert r.status_code == 200
+        dump = r.json()
+        assert len(dump["tables"]["decisions"]) == 1 and len(dump["tables"]["bull_products"]) == 1 and dump["tables"]["lessons"]      # historikrader ingår inte
+        for t in ("bull_products", "lessons", "events", "decisions", "settings"):
+            db.x(f"DELETE FROM {t}")
+        assert not db.q("SELECT 1 FROM bull_products")
+        bad = c.post("/api/import", cookies=ck, headers=hdr, content=b"inte json")
+        assert bad.status_code == 400
+        assert c.post("/api/import", cookies=ck, headers=hdr, content=_json.dumps({"app": "annat", "tables": {}}).encode()).status_code == 400
+        r = c.post("/api/import", cookies=ck, headers=hdr, content=_json.dumps(dump).encode())
+        assert r.status_code == 200 and r.json()["inserted"]["decisions"] == 1 and r.json()["inserted"]["bull_products"] == 1
+        assert db.one("SELECT 1 x FROM events WHERE dedupe='strat:nasdaq-100:1'") and db.one("SELECT 1 x FROM lessons WHERE text='en lärdom'")
+        assert db.setting("capital", None) == "12345"
+        r2 = c.post("/api/import", cookies=ck, headers=hdr, content=_json.dumps(dump).encode())          # igen: inga dubbletter
+        assert r2.status_code == 200 and r2.json()["inserted"]["decisions"] == 0 and r2.json()["inserted"]["bull_products"] == 0
+        assert len(db.q("SELECT 1 FROM bull_products")) == 1
+        evil = {"app": "trading-command-center", "tables": {"settings": [{"key": "x", "value": "y", "nope": 1}], "assets": [{"id": "hack"}], "decisions": [{"nope": "x; DROP TABLE decisions"}]}}
+        assert c.post("/api/import", cookies=ck, headers=hdr, content=_json.dumps(evil).encode()).status_code == 200
+        assert not db.one("SELECT 1 x FROM assets WHERE id='hack'") and db.q("SELECT 1 FROM decisions")             # okända tabeller/kolumner ignoreras
