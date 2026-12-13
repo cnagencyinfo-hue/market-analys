@@ -8,6 +8,7 @@ Ingen order läggs någonsin – detta är en utvärdering av systemets signaler
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -206,6 +207,7 @@ def report() -> dict:
             "by_weekday": {str(d): sum(1 for x in ts if x["weekday"] == d) for d in range(5)}}
 
 
+HCACHE_SECS = 4 * 3600          # nya dagsstaplar kommer ca en gång per dygn och marknad: uppspelningen räknas om var 4:e timme (var timme tog minuter på en liten server)
 _HCACHE: dict = {}
 _HLOCK = threading.Lock()
 
@@ -219,12 +221,20 @@ def _trades_cached(days: int, profile: str | None = None, selection: str = "expa
     compute=False: räkna aldrig här (bevakningsloopen får inte blockeras av en uppspelning) – ge None om inget finns."""
     profile = profile or strategies.profile_name()
     key = (days, profile, selection)
-    hour = int(time.time() // 3600)
+    hour = int(time.time() // HCACHE_SECS)
     with _HLOCK:                                                       # bakgrundsjobbet och API-trådarna delar cachen
         hit = _HCACHE.get(key)
         klock = _KLOCKS.setdefault(key, threading.Lock())
     if hit is not None and hit[0] == hour:
         return hit[1]
+    with _HLOCK:                                                       # ett kortare fönster är en delmängd av ett längre (verifierat identiskt): räkna inte om
+        longer = [v for (d, p_, s_), v in _HCACHE.items() if p_ == profile and s_ == selection and d > days and v[0] == hour]
+    if longer:
+        cut = time.time() - days * 86400
+        res = [x for x in max(longer, key=lambda v: len(v[1]))[1] if x["signal_ts"] >= cut]
+        with _HLOCK:
+            _HCACHE[key] = (hour, res)
+        return res
     if not compute:
         return hit[1] if hit else None
     if not klock.acquire(blocking=hit is None):                        # någon annan räknar redan: ge den gamla versionen direkt
@@ -351,10 +361,49 @@ def track_record(cls: str, strategy_name: str, lev: int, days: int = 1095) -> di
             "edge": cached_edge(cls, strategy_name)}
 
 
+_PC: dict = {"key": None, "val": None, "running": False, "err": None}
+_PCLOCK = threading.Lock()
+
+
+def profile_compare_bg() -> dict:
+    """Profiljämförelsen tar minuter på en liten server: svara ALLTID direkt. Färdig (och högst en timme gammal) cache ges direkt; annars startas EN
+    bakgrundsberäkning och sidan får {"pending": true} (eller förra versionen) och frågar igen om en stund."""
+    from . import risk
+    cap, rp = risk.sizing_inputs()
+    key = (int(time.time() // HCACHE_SECS), cap, rp)
+    with _PCLOCK:
+        fresh = _PC["val"] is not None and _PC["key"] == key
+        start = not fresh and not _PC["running"]
+        if start:
+            _PC["running"] = True
+        val = _PC["val"]
+    if start:
+        def job():
+            try:
+                os.nice(10)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                v = profile_compare()
+                with _PCLOCK:
+                    _PC.update(key=key, val=v, err=None)
+            except Exception as e:  # noqa: BLE001
+                with _PCLOCK:
+                    _PC["err"] = f"{type(e).__name__}: {e}"
+            finally:
+                with _PCLOCK:
+                    _PC["running"] = False
+        threading.Thread(target=job, daemon=True, name="profile-compare").start()
+    if val is None:
+        return {"current": strategies.profile_name(), "profiles": {}, "pending": True, "error": _PC["err"]}
+    return {**val, "current": strategies.profile_name(), "pending": not fresh}
+
+
 def profile_compare(days: int = 1095) -> dict:
     """Samma signaler under varje handelsprofil, uppspelade med samma kostnader: träff, snitt, profit factor och sämsta affär (x1)."""
     out = {}
     for name in strategies.PROFILES:
+        _trades_cached(4000, name)                                                   # längsta fönstret först: kortare delas ur det (en beräkning i stället för tre)
         cl = [x for x in _trades_cached(days, name) if x["state"] == "stängd"]
         r = np.array([x["ret"][1] for x in cl])
         if len(r) < 20:

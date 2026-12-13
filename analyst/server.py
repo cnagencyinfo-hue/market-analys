@@ -143,9 +143,11 @@ def forward_cached(max_age: float = 3600) -> dict:
 
 
 def job_forward():
+    for name in strategies.PROFILES:                    # längsta fönstret först: 365/1095-dagars vyerna delas ur det i stället för att räknas om
+        forward._trades_cached(4000, name)
     forward_cached(0)
     forward.history()                                   # värm Historik-sidans standardvy
-    forward.profile_compare()
+    forward.profile_compare_bg()
     forward.replay(int(time.time()) - 90 * 86400)
     forward.replay(0, days=4000)
     forward.evidence_report()
@@ -996,7 +998,7 @@ def buy_queue(ids: str):
 
 @app.get("/api/profile")
 def get_profile():
-    return forward.profile_compare()
+    return forward.profile_compare_bg()
 
 
 @app.post("/api/profile")
@@ -1006,7 +1008,7 @@ def set_profile(body: dict):
         raise HTTPException(400, "okänd profil")
     db.set_setting("trade_profile", name)
     strategies._SIG_CACHE.clear()
-    return forward.profile_compare()
+    return forward.profile_compare_bg()
 
 
 @app.get("/api/stats/evidence")

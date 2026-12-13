@@ -401,3 +401,33 @@ def test_backup_export_and_import_roundtrip(tdb):
         evil = {"app": "trading-command-center", "tables": {"settings": [{"key": "x", "value": "y", "nope": 1}], "assets": [{"id": "hack"}], "decisions": [{"nope": "x; DROP TABLE decisions"}]}}
         assert c.post("/api/import", cookies=ck, headers=hdr, content=_json.dumps(evil).encode()).status_code == 200
         assert not db.one("SELECT 1 x FROM assets WHERE id='hack'") and db.q("SELECT 1 FROM decisions")             # okända tabeller/kolumner ignoreras
+
+
+def test_profile_compare_never_blocks_and_hourly_slice_is_shared(tdb, monkeypatch):
+    import threading
+    import time as _t
+    from analyst import forward
+    gate = threading.Event()
+    forward._PC.update(key=None, val=None, running=False, err=None)
+    monkeypatch.setattr(forward, "profile_compare", lambda days=1095: (gate.wait(5), {"current": "x", "profiles": {"vecka": {"n": 1}}})[1])
+    t0 = _t.time()
+    r = forward.profile_compare_bg()
+    assert _t.time() - t0 < 1 and r["pending"] and r["profiles"] == {}                   # svarar direkt medan beräkningen pågår
+    assert forward.profile_compare_bg()["pending"]                                        # ingen andra beräkning startas
+    gate.set()
+    for _ in range(50):
+        if not forward._PC["running"]:
+            break
+        _t.sleep(0.1)
+    r = forward.profile_compare_bg()
+    assert not r["pending"] and r["profiles"]["vecka"]["n"] == 1
+    # kortare fönster delas ur ett längre cachat (ingen ny uppspelning)
+    now = _t.time()
+    hour = int(now // forward.HCACHE_SECS)
+    forward._HCACHE[(4000, "vecka", "expanding")] = (hour, [{"signal_ts": now - 10 * 86400}, {"signal_ts": now - 2000 * 86400}])
+    monkeypatch.setattr(forward, "trades", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ska inte räknas om")))
+    try:
+        assert len(forward._trades_cached(1095, "vecka")) == 1
+    finally:
+        forward._HCACHE.clear()
+        forward._PC.update(key=None, val=None, running=False, err=None)

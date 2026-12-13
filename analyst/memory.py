@@ -328,7 +328,22 @@ def backfill(max_assets: int | None = None) -> dict:
     return {"assets": n_assets, "new": n_new, "profile": prof}
 
 
+_DS_CACHE: dict = {}
+
+
 def _dataset(profile_prefix: str = "hist:") -> tuple[list[dict], np.ndarray, np.ndarray, list[str]]:
+    """Historikmatrisen (30 000 rader JSON → arrays) tar sekunder att bygga; den byggs om först när raderna ändrats (antal/senaste id/avslutade)."""
+    sig = db.one("SELECT COUNT(*) n, COALESCE(MAX(id),0) m, COALESCE(SUM(state!='ÖPPEN'),0) c, COALESCE(SUM(ret),0) r, COALESCE(SUM(LENGTH(context)),0) l FROM decisions WHERE profile LIKE ?", (profile_prefix + "%",))
+    key = (str(db.config.DB_PATH) if hasattr(db, "config") else "", profile_prefix, sig["n"], sig["m"], sig["c"], sig["r"], sig["l"])
+    hit = _DS_CACHE.get(profile_prefix)
+    if hit and hit[0] == key:
+        return hit[1]
+    res = _dataset_build(profile_prefix)
+    _DS_CACHE[profile_prefix] = (key, res)
+    return res
+
+
+def _dataset_build(profile_prefix: str = "hist:") -> tuple[list[dict], np.ndarray, np.ndarray, list[str]]:
     rows = db.q("SELECT id,asset_id,strategy,ret,state,context,bar_ts FROM decisions WHERE state!='ÖPPEN' AND profile LIKE ?", (profile_prefix + "%",))
     X = np.full((len(rows), len(FEATURES)), np.nan)
     for r_i, r in enumerate(rows):
