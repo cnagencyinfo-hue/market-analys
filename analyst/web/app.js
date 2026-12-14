@@ -331,6 +331,7 @@ function showHome(on) { document.querySelectorAll('#pages button').forEach(b => 
 
 async function renderBuyBlock() {
   const box = document.getElementById('buyBlock'); if (!box) return;
+  const det = box.closest('details'); if (det && !det.open) return;                       // tunga planer räknas först när du öppnar rutan
   const seq = S.buySeq = (S.buySeq || 0) + 1;
   const allBuys = (S.scan?.items || []).filter(i => i.signal && i.signal.kind === 'buy').slice(0, 12);
   const owned = new Set((await api('/api/positions?mode=real&state=open').catch(() => [])).map(x => x.asset_id));
@@ -462,6 +463,7 @@ async function renderHome() {
     ${n ? '' : `<div class="quiet">Inga köplägen just nu. ${total} tillgångar bevakas och dyker upp här direkt när de går in i köpläge.</div>`}
     ${t.hot.length ? `<h3>Rör sig just nu</h3><div class="hotgrid">${t.hot.map(h => { const g = gl[h.status] || { head: h.status || '' }; return `<div class="hotcard"><b>${esc(h.name)}</b><div><span class="chip ${CLS(h.status)}">${esc(g.head)}</span> <span class="small ${(h.change_pct ?? 0) >= 0 ? 'up' : 'dn'}">${pct(h.change_pct)}</span></div><button class="btn small" data-open="${esc(h.id)}">Öppna</button></div>`; }).join('')}</div>` : ''}
     ${ev}`;
+  { const fp = el.querySelector('details.fullplans'); if (fp) fp.addEventListener('toggle', () => { if (fp.open) renderBuyBlock(); }); }
   renderFocus(); renderDeals(); renderBuyBlock(); renderCapital(); renderProfile(); el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
 }
 /* Dagens bästa affärer: EN lista (samma som köpnotiserna). Beslutet först, siffrorna i kronor, ärlig rad om bevisen. */
@@ -1229,10 +1231,7 @@ document.addEventListener('click', e => { if (!e.target.closest('.lay-wrap')) $(
   await pollOverview();
   if (!S.overview?.assets.find(a => a.id === S.assetId)) S.assetId = S.overview?.assets[0]?.id;
   renderAssets(); renderChatChips();
-  try { const hist = await api('/api/chat/history'); hist.forEach(m => addMsg(m.role === 'user' ? 'user' : 'ai', m.content, m.role === 'user' ? '' : (m.mode || '')));
-    if (!hist.length) addMsg('ai', 'Hej!  Fråga mig vad som helst om det du ser. Tryck på en fråga nedan eller skriv egen.'); } catch (e) { }
-  if (S.assetId) { await loadBars(); await loadAnalysis(); }
-  renderRight();
+  // Sidan visas FÖRST. Diagram, analys och chatthistorik laddas efteråt utan att blockera (förut väntade Översikt på första tillgångens diagram + analys – minuter på en långsam server).
   if (isSimple()) { const sp = localStorage.getItem('cc.page'); S.page = ['home', 'hist', 'lab', 'fwd', 'events', 'research'].includes(sp) ? sp : 'home'; showHome(true); renderPage(); }
   else showHome(false);
   setInterval(() => { if (S.home && S.page === 'home') renderHome(); }, 60000);
@@ -1240,4 +1239,11 @@ document.addEventListener('click', e => { if (!e.target.closest('.lay-wrap')) $(
   setInterval(() => { if (S.assetId && !document.hidden) loadBars(false, true); }, 15000);
   setInterval(() => { if (S.assetId && !document.hidden) loadAnalysis(); }, 90000);
   setInterval(() => { if (!document.hidden) renderRight(); }, 45000);
+  (async () => {
+    try { const hist = await api('/api/chat/history'); hist.forEach(m => addMsg(m.role === 'user' ? 'user' : 'ai', m.content, m.role === 'user' ? '' : (m.mode || '')));
+      if (!hist.length) addMsg('ai', 'Hej!  Fråga mig vad som helst om det du ser. Tryck på en fråga nedan eller skriv egen.'); } catch (e) { }
+    try { if (S.assetId) { await loadBars(); await loadAnalysis(); } } catch (e) { console.error(e); }
+    renderRight();
+  })();
 })();
+

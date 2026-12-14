@@ -92,6 +92,9 @@ def pivots_low(l: np.ndarray, k: int = 5) -> np.ndarray:
 
 
 # ------------------------------------------------------------------ strategier (alla långa – du handlar BULL)
+_PREP_CACHE: dict = {}
+
+
 def _prep(a: dict) -> dict:
     if "_p" in a:
         return a["_p"]
@@ -668,7 +671,15 @@ def fires(aid: str, rows: list[dict] | None = None) -> dict | None:
         return None
     a = arrays(rows)
     ts, c = a["ts"], a["c"]
+    pk_ = (aid, int(ts[-1]), float(c[-1]), len(c))                 # indikatorerna (pandas-rullningar) är dyra: räkna bara om när stapeldatan ändrats, inte vid varje 15-minutersbyte
+    hit = _PREP_CACHE.get(aid)
+    if hit and hit[0] == pk_:
+        a["_p"] = hit[1]
     p = _prep(a)
+    if not hit or hit[0] != pk_:
+        if len(_PREP_CACHE) > 400:
+            _PREP_CACHE.clear()
+        _PREP_CACHE[aid] = (pk_, p)
     first = _alts(pk)[0]
     from . import regime
     reg = regime.current(a)

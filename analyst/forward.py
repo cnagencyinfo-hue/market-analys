@@ -116,6 +116,7 @@ def trades(since_ts: int | None = None, until_ts: int | None = None, profile: st
         hind = selection == "hindsight"
         if hind and not pk.get("validated"):
             continue
+        YIELD()
         rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts", (aid,))
         rows, _ = consistent_suffix(rows, "1d")
         if len(rows) < 300:
@@ -207,6 +208,7 @@ def report() -> dict:
             "by_weekday": {str(d): sum(1 for x in ts if x["weekday"] == d) for d in range(5)}}
 
 
+YIELD = lambda *a, **k: None         # sätts av servern: tunga loopar pausar medan någon laddar sidan
 HCACHE_SECS = 4 * 3600          # nya dagsstaplar kommer ca en gång per dygn och marknad: uppspelningen räknas om var 4:e timme (var timme tog minuter på en liten server)
 _HCACHE: dict = {}
 _HLOCK = threading.Lock()
@@ -393,7 +395,7 @@ def profile_compare_bg() -> dict:
             finally:
                 with _PCLOCK:
                     _PC["running"] = False
-        threading.Thread(target=job, daemon=True, name="profile-compare").start()
+        threading.Thread(target=job, daemon=True, name="bg-profile-compare").start()
     if val is None:
         return {"current": strategies.profile_name(), "profiles": {}, "pending": True, "error": _PC["err"]}
     return {**val, "current": strategies.profile_name(), "pending": not fresh}
@@ -478,7 +480,9 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
         ts_all.sort(key=lambda x: (x["signal_ts"] // 86400, rg.random()))
     elif ranked:                                                        # samma dag: mest volatila först (samma prioritet som köpnotiserna)
         ts_all.sort(key=lambda x: (x["signal_ts"] // 86400, -x["atr_pct"]))
-    for x in ts_all:
+    for i_, x in enumerate(ts_all):
+        if i_ % 150 == 0:
+            YIELD()
         live = [t_ for t_ in live if t_[0] > x["signal_ts"]]
         if any(t_[3] == x["asset_id"] for t_ in live):                         # redan öppen i samma tillgång (köpnotiserna visar bara en)
             skipped["samma tillgång"] = skipped.get("samma tillgång", 0) + 1

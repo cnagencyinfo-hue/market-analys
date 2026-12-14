@@ -37,11 +37,11 @@ def stored(md, asset_id: str) -> dict | None:
     return out
 
 
-def needs_refresh(asset_id: str) -> bool:
+def needs_refresh(asset_id: str, max_age: float = 3600) -> bool:
     """Billig kontroll för bakgrundsjobbet: finns en giltig sparad analys och är kursdatan färsk (<1 h)? Då behövs ingen ny körning."""
     c = db.one("SELECT json FROM analysis_latest WHERE asset_id=?", (asset_id,))
     fm = db.one("SELECT fetched_at FROM feed_meta WHERE asset_id=? AND tf='1d'", (asset_id,))
-    if not c or not fm or time.time() - fm["fetched_at"] > 3600:
+    if not c or not fm or time.time() - fm["fetched_at"] > max_age:
         return True
     return json.loads(c["json"]).get("v") != SCHEMA_V
 

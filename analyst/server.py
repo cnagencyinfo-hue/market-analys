@@ -30,6 +30,20 @@ from .marketdata import HEALTH, TF, MarketData
 WEB = Path(__file__).resolve().parent / "web"
 md = MarketData()
 STATE = {"workers": {}, "started": time.time()}
+_ACT = {"t": 0.0}                      # senaste anrop från en människa (webbläsaren) – bakgrundsjobben viker sig för det
+
+
+def bg_yield(max_wait: float = 30.0) -> None:
+    """Tunga bakgrundsjobb pausar medan någon laddar sidan (på en liten server är CPU:n slut annars och sidan 'laddar för evigt')."""
+    if not threading.current_thread().name.startswith("bg-"):        # gäller bara bakgrundstrådarna – aldrig en användares egen förfrågan
+        return
+    t0 = time.time()
+    while time.time() - _ACT["t"] < 2.0 and time.time() - t0 < max_wait:
+        time.sleep(0.25)
+
+
+forward.YIELD = bg_yield
+_HEAVY = threading.Lock()              # högst ETT tungt bakgrundsjobb i taget (två CPU-slukare + sidan = sidan får en tredjedel)
 
 
 class J(JSONResponse):
@@ -75,14 +89,34 @@ def stale_jobs(now: float | None = None) -> list[str]:
     return out
 
 
+LOW_PRIO = {"analysis", "forward", "intraday", "calendar"}        # tunga jobb: egen tråd som pausar medan någon laddar sidan (bg_yield). Bevakning (larm) och kurser går alltid först
+
+
+def _low_prio_thread(fn):
+    import concurrent.futures
+    fut: concurrent.futures.Future = concurrent.futures.Future()
+
+    def run():
+        try:                                                       # OBS: ingen OS-nice – en nedprioriterad tråd som håller Pythons GIL stoppar annars alla förfrågningar (prioritetsinversion). Vi viker oss i stället själva (bg_yield).
+            fut.set_result(fn())
+        except BaseException as e:  # noqa: BLE001
+            fut.set_exception(e)
+    threading.Thread(target=run, daemon=True, name="bg-" + getattr(fn, "__name__", "job")).start()
+    return asyncio.wrap_future(fut)
+
+
 async def _loop(name, fn, every, start_delay=0):
     JOB_EVERY[name] = every
     await asyncio.sleep(start_delay)
     while True:
+        if name in ("monitor", "quotes"):                           # även bevakning/kurser väntar några sekunder medan någon laddar sidan (larm försenas aldrig mer än ~6 s)
+            w0 = time.time()
+            while time.time() - _ACT["t"] < 2.0 and time.time() - w0 < 6.0:
+                await asyncio.sleep(0.5)
         t = time.time()
         STATE.setdefault("running", {})[name] = t
         try:
-            res = await asyncio.to_thread(fn)
+            res = await (_low_prio_thread(fn) if name in LOW_PRIO else asyncio.to_thread(fn))
             STATE["workers"][name] = {"ok": True, "at": int(time.time()), "took": round(time.time() - t, 1), "result": res}
         except Exception as e:  # noqa: BLE001 - jobb får aldrig dö
             STATE["workers"][name] = {"ok": False, "at": int(time.time()), "error": f"{type(e).__name__}: {e}", "fails": (STATE["workers"].get(name) or {}).get("fails", 0) + 1}
@@ -99,22 +133,41 @@ def job_quotes():
         except Exception:  # noqa: BLE001
             pass
         time.sleep(1.2)  # skonsam mot gratiskällor
+        bg_yield(1.0)
     return n
+
+
+def _analysis_order() -> tuple[list[str], set]:
+    """Viktigast först: Nasdaq/fokus, dina positioner och bevakningar, tillgångar med strategisignal, sedan resten. Efter en omstart (tom databas) syns då det som
+    betyder något direkt i stället för att vänta på alla 220 tillgångar."""
+    from . import deals
+    allids = [r["id"] for r in db.q("SELECT id FROM assets WHERE active=1 ORDER BY sort")]
+    held = [r["asset_id"] for r in db.q("SELECT DISTINCT asset_id FROM positions WHERE state IN ('open','PENDING')")]
+    t = strategies.table() or {}
+    valid = [a for a, pk in (t.get("per_asset") or {}).items() if pk.get("validated")]
+    core = ["nasdaq-100", "xixic", "sp500", "guld", "silver"]
+    prio = list(dict.fromkeys([*deals.FOCUS, *held, *core]))
+    order = [a for a in dict.fromkeys([*prio, *valid, *allids]) if a in set(allids)]
+    return order, set(a for a in prio if a in set(allids))
 
 
 def job_analysis():
     out, done = {}, 0
-    for a in db.q("SELECT id FROM assets WHERE active=1 ORDER BY sort"):
-        if not engine.needs_refresh(a["id"]):
+    order, prio = _analysis_order()
+    for aid in order:
+        if not engine.needs_refresh(aid, 3600 if aid in prio else 2 * 3600):
             continue
+        bg_yield()
         try:
-            r = engine.enrich(engine.analyze_asset(md, a["id"]))
-            proposals.sync(a["id"], r)
-            out[a["id"]] = r.get("status") if r.get("ok") else "ingen analys"
+            with _HEAVY:
+                r = engine.enrich(engine.analyze_asset(md, aid))
+                proposals.sync(aid, r)
+            out[aid] = r.get("status") if r.get("ok") else "ingen analys"
         except Exception as e:  # noqa: BLE001
-            out[a["id"]] = f"fel: {e}"
+            out[aid] = f"fel: {e}"
         done += 1
         time.sleep(0.8)
+    STATE["analysis_pass"] = STATE.get("analysis_pass", 0) + 1
     return {"analyserade": done}
 
 
@@ -143,14 +196,16 @@ def forward_cached(max_age: float = 3600) -> dict:
 
 
 def job_forward():
-    for name in strategies.PROFILES:                    # längsta fönstret först: 365/1095-dagars vyerna delas ur det i stället för att räknas om
-        forward._trades_cached(4000, name)
-    forward_cached(0)
-    forward.history()                                   # värm Historik-sidans standardvy
-    forward.profile_compare_bg()
-    forward.replay(int(time.time()) - 90 * 86400)
-    forward.replay(0, days=4000)
-    forward.evidence_report()
+    t0 = time.time()
+    while not STATE.get("analysis_pass") and time.time() - t0 < 1800:          # väntar tills första analysvarvet är klart: sidan först, tunga beräkningar sedan
+        time.sleep(5)
+    steps = [lambda n=n: forward._trades_cached(4000, n) for n in strategies.PROFILES]      # längsta fönstret först: 365/1095-dagars vyerna delas ur det i stället för att räknas om
+    steps += [lambda: forward_cached(0), forward.history, forward.profile_compare_bg, lambda: forward.replay(int(time.time()) - 90 * 86400),
+              lambda: forward.replay(0, days=4000), forward.evidence_report]
+    for st in steps:
+        bg_yield()
+        with _HEAVY:                                    # ett steg i taget: analysjobbet släpps in emellan
+            st()
     return True
 
 
@@ -241,8 +296,10 @@ app.add_middleware(GZipMiddleware, minimum_size=800)
 @app.middleware("http")
 async def guard(request: Request, call_next):
     """Alla svar – även tidiga avslag – går via samma säkerhetsheaders."""
-    resp = await _guard(request, call_next)
     path = request.url.path
+    if path.startswith("/api/") and path != "/healthz":
+        _ACT["t"] = time.time()
+    resp = await _guard(request, call_next)
     resp.headers["Cache-Control"] = "no-cache" if path.startswith("/static/") else "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src https://s.tradingview.com; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
@@ -852,7 +909,34 @@ STRATEGY_TEXT = {"Utbrott": "Köp när priset stänger över motståndet. Stop s
                  "Övrigt": "Följ planens nivåer. Stop och mål gäller oavsett vad du tror."}
 
 
+_TTL: dict = {}
+
+
+def _ttl(seconds: float):
+    """Kort cache för tunga, per-läge-beräknade svar (samma argument + samma riskprofil => samma svar). Fel cachas aldrig. Hindrar att samma plan räknas om flera gånger per minut."""
+    import functools
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrap(*a, **k):
+            try:
+                key = (fn.__name__, repr(a), repr(sorted(k.items())), strategies.profile_name(), json.dumps(risk.profile(), sort_keys=True, default=str))
+            except Exception:  # noqa: BLE001
+                return fn(*a, **k)
+            hit = _TTL.get(key)
+            if hit and time.time() - hit[0] < seconds:
+                return hit[1]
+            res = fn(*a, **k)
+            if len(_TTL) > 300:
+                _TTL.clear()
+            _TTL[key] = (time.time(), res)
+            return res
+        return wrap
+    return deco
+
+
 @app.get("/api/asset/{aid}/playbook")
+@_ttl(45)
 def asset_playbook(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: float = Query(5000, gt=0, le=1e9, allow_inf_nan=False), goal: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False)):
     """Konkret plan i produktens termer + vad liknande affärer historiskt gett (spelboken). Tillgångens egen strategi går före motorns plan."""
     a = md and engine.stored(md, aid)
@@ -976,6 +1060,7 @@ def deals_today():
 
 
 @app.get("/api/buy/queue")
+@_ttl(20)
 def buy_queue(ids: str):
     """Vilka av köplägena får du köpa nu enligt dina riskregler (ackumulerat, mest volatila först)? Samma urval som köpnotiserna."""
     from . import hours

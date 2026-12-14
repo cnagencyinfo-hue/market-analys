@@ -19,7 +19,8 @@ def build(d, i: int, lookback: int = 1000) -> dict:
     o, h, l, c = (d[k].values for k in ("open", "high", "low", "close"))
     lo = max(1, i - lookback)
     gaps = o[lo:i + 1] / c[lo - 1:i] - 1
-    clv_prev = _clv(h, l, c)[lo - 1:i]                               # föregående dags stängningsläge
+    clv_all = _clv(h, l, c)
+    clv_prev = clv_all[lo - 1:i]                               # föregående dags stängningsläge
     weekend = np.asarray((idx[lo:i + 1] - idx[lo - 1:i]).days) >= 3   # första sessionen efter helg
     ok = np.isfinite(gaps)
     gaps, clv_prev, weekend = gaps[ok], clv_prev[ok], weekend[ok]
@@ -30,7 +31,7 @@ def build(d, i: int, lookback: int = 1000) -> dict:
     def bucket(v):
         return "stark" if v > 0.4 else "svag" if v < -0.4 else "neutral"
 
-    today_clv = float(_clv(h, l, c)[i])
+    today_clv = float(clv_all[i])
     b = bucket(today_clv)
     in_b = np.array([bucket(v) == b for v in clv_prev])
     sel = gaps[in_b]
@@ -39,7 +40,7 @@ def build(d, i: int, lookback: int = 1000) -> dict:
     last_days = []
     for k in range(max(1, i - 2), i + 1):
         last_days.append({"t": int(idx[k].timestamp()), "date": f"{idx[k]:%Y-%m-%d}", "o": float(o[k]), "h": float(h[k]), "l": float(l[k]), "c": float(c[k]),
-                          "ret_pct": float((c[k] / c[k - 1] - 1) * 100), "gap_pct": float((o[k] / c[k - 1] - 1) * 100), "clv": float(_clv(h, l, c)[k])})
+                          "ret_pct": float((c[k] / c[k - 1] - 1) * 100), "gap_pct": float((o[k] / c[k - 1] - 1) * 100), "clv": float(clv_all[k])})
     return {
         "last_days": last_days, "today_clv": today_clv, "close_type": b, "next_is_weekend": bool(is_fri),
         "next_gap": {
