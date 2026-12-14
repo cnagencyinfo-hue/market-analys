@@ -10,6 +10,7 @@ import json
 from typing import Literal
 import os
 import secrets
+import sys
 import time
 import numpy as np
 from contextlib import asynccontextmanager
@@ -199,13 +200,21 @@ def job_forward():
     t0 = time.time()
     while not STATE.get("analysis_pass") and time.time() - t0 < 1800:          # väntar tills första analysvarvet är klart: sidan först, tunga beräkningar sedan
         time.sleep(5)
-    steps = [lambda n=n: forward._trades_cached(4000, n) for n in strategies.PROFILES]      # längsta fönstret först: 365/1095-dagars vyerna delas ur det i stället för att räknas om
-    steps += [lambda: forward_cached(0), forward.history, forward.profile_compare_bg, lambda: forward.replay(int(time.time()) - 90 * 86400),
-              lambda: forward.replay(0, days=4000), forward.evidence_report]
-    for st in steps:
-        bg_yield()
-        with _HEAVY:                                    # ett steg i taget: analysjobbet släpps in emellan
-            st()
+    act = strategies.profile_name()
+    # Först det som sidorna behöver (aktiv profil), sedan – efter en paus – profiljämförelse och tunga bevisrapporter. På gratisservern var allt på en gång ~50 CPU-sekunder
+    # direkt efter analysvarvet, precis när du öppnar appen.
+    first = [lambda: forward._trades_cached(4000, act), lambda: forward_cached(0), forward.history, lambda: forward.replay(int(time.time()) - 90 * 86400)]
+    later = [lambda n=n: forward._trades_cached(4000, n) for n in strategies.PROFILES if n != act]
+    later += [forward.profile_compare_bg, lambda: forward.replay(0, days=4000), forward.evidence_report]
+    for k, group in enumerate((first, later)):
+        if k:
+            for _ in range(60):                         # 5 min andrum innan de tunga extrarapporterna
+                time.sleep(5)
+                bg_yield()
+        for st in group:
+            bg_yield()
+            with _HEAVY:                                # ett steg i taget: analysjobbet släpps in emellan
+                st()
     return True
 
 
@@ -251,6 +260,10 @@ async def lifespan(app):
     for t in tasks:
         t.cancel()
 
+
+# Förfrågningar gör många korta databasanrop; varje gång släpps och återtas Pythons lås (GIL). Standard är att vänta upp till 5 ms på en tung bakgrundstråd per gång – på en
+# strypt gratis-CPU blev det sekunder per sida. 0,5 ms gör att sidans trådar kommer in direkt, bakgrundsjobben förlorar nästan inget.
+sys.setswitchinterval(float(os.environ.get("ANALYST_SWITCH_INTERVAL", "0.0005")))
 
 app = FastAPI(title="Trading Command Center", lifespan=lifespan, default_response_class=J, docs_url=None, redoc_url=None, openapi_url=None)
 

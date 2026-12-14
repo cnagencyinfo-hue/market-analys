@@ -111,3 +111,16 @@ def test_tracker_is_idempotent():
     tracker.update(p, b); n = p["bars_seen"]
     tracker.update(p, b)
     assert p["bars_seen"] == n
+
+
+@pytest.mark.parametrize("seed", [2, 5, 9])
+def test_backtest_prefilter_is_exact(seed, monkeypatch):
+    """Förfiltret (entry_possible) hoppar bara över barer som inte kan bli ENTRY: ingen ENTRY-bar får missas och backtesten ska bli identisk med full körning."""
+    from analyst import analysis
+    d = prepare(synth(n=700, seed=seed, drift=0.0012))
+    poss = analysis.entry_possible(d)
+    entries = [i for i in range(analysis.MIN_BARS, len(d) - 1) if evaluate(d, i)["status"] == analysis.ENTRY]
+    assert all(poss[i] for i in entries)
+    fast = backtest(d)
+    monkeypatch.setattr(analysis, "entry_possible", lambda dd: np.ones(len(dd), dtype=bool))
+    assert backtest(d) == fast

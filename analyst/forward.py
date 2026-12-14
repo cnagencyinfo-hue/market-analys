@@ -61,11 +61,17 @@ def _simulate(a: dict, e: int, stop_atr: float, tgt_atr: float, hold: int, cfg: 
             return {"state": "ny", "bars": 0}
         px, reason = c[n - 1], "öppen"
     sl = slice(e, e + kx + 1)
-    s = {k: a[k][sl] for k in ("ts", "o", "h", "l", "c", "r", "atr")}
-    cs = {L: leverlab._cs({"r": s["r"]}, L) for L in LEVS}
-    rets = {}
-    for L in LEVS:
-        rets[L] = float(playbook.product_returns({"c": s["c"], "ts": s["ts"]}, cs[L], L, np.array([0]), np.array([kx]), np.array([px]), cfg)[0])
+    ts_, c_, r_ = a["ts"][sl], a["c"][sl], a["r"][sl]
+    Ls = np.array(LEVS, float)[:, None]
+    x = 1 + Ls * r_[None, :]
+    cs = np.cumsum(np.where(x > 1e-9, np.log(np.maximum(x, 1e-9)), -50.0), axis=1)         # alla hävstångsnivåer på en gång (samma tal som leverlab._cs per nivå)
+    lev = Ls[:, 0]
+    val = np.exp(cs[:, kx - 1] - cs[:, 0]) * np.maximum(0.0, 1 + lev * (px / c_[kx - 1] - 1))      # värdet fram till dagen före utgång, sedan utgångskursen
+    rt = (np.where(lev > 1, cfg["lev_spread_pct"], cfg["spread_pct"]) + 2 * cfg["slippage_pct"]) / 100
+    days = (ts_[kx] - ts_[0]) / 86400.0
+    fin = ((lev - 1) * cfg["financing_rate_pct"] + np.where(lev > 1, cfg["product_fee_pct"], 0)) / 100 / 365 * days
+    rv = val * (1 - rt) * (1 - fin) - 1
+    rets = {L: float(rv[i]) for i, L in enumerate(LEVS)}
     nxt = float(o[e + 1]) if e + 1 < n else None
     return {"state": state, "reason": reason, "bars": kx, "exit_ts": int(a["ts"][e + kx]), "exit_px": float(px), "ret": rets, "stop": float(stop), "target": float(tgt),
             "next_open_slip": (float(nxt / c[e] - 1) if nxt else None)}

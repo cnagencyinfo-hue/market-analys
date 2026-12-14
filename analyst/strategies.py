@@ -64,31 +64,31 @@ def ema(x, n):
     return _s(x).ewm(span=n, adjust=False, min_periods=n).mean().values
 
 
+def _pivot_series(x: np.ndarray, k: int, high: bool) -> np.ndarray:
+    """Senaste bekräftade swing-punkt vid varje dag (k dagar på var sida; vid lika värden räknas den tidigaste). Vektoriserad – samma resultat som slingan
+    `for i in range(2k, n): j = i-k; fönster x[j-k..j+k]; pivot om x[j] är fönstrets (första) max/min`, men utan Python-loop per dag."""
+    n = len(x)
+    out = np.full(n, np.nan)
+    if n < 2 * k + 1:
+        return out
+    from numpy.lib.stride_tricks import sliding_window_view
+    W = sliding_window_view(x, 2 * k + 1)                      # fönster för j = k .. n-k-1
+    ext, arg = (W.max(axis=1), W.argmax(axis=1)) if high else (W.min(axis=1), W.argmin(axis=1))
+    cand = np.where((x[k:n - k] == ext) & (arg == k), x[k:n - k], np.nan)
+    seen = np.where(np.isnan(cand), -1, np.arange(len(cand)))   # index för senaste pivot hittills
+    seen = np.maximum.accumulate(seen)
+    filled = np.where(seen >= 0, cand[np.maximum(seen, 0)], np.nan)
+    out[2 * k:] = filled
+    return out
+
+
 def pivots_high(h: np.ndarray, k: int = 5) -> np.ndarray:
     """Senaste bekräftade swinghög (k dagar på var sida) vid varje dag – ser aldrig framåt."""
-    n = len(h)
-    out = np.full(n, np.nan)
-    last = np.nan
-    for i in range(2 * k, n):
-        j = i - k
-        w = h[j - k:j + k + 1]
-        if h[j] == w.max() and np.argmax(w) == k:
-            last = h[j]
-        out[i] = last
-    return out
+    return _pivot_series(np.asarray(h, float), k, True)
 
 
 def pivots_low(l: np.ndarray, k: int = 5) -> np.ndarray:
-    n = len(l)
-    out = np.full(n, np.nan)
-    last = np.nan
-    for i in range(2 * k, n):
-        j = i - k
-        w = l[j - k:j + k + 1]
-        if l[j] == w.min() and np.argmin(w) == k:
-            last = l[j]
-        out[i] = last
-    return out
+    return _pivot_series(np.asarray(l, float), k, False)
 
 
 # ------------------------------------------------------------------ strategier (alla långa – du handlar BULL)

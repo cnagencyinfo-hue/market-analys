@@ -431,3 +431,29 @@ def test_profile_compare_never_blocks_and_hourly_slice_is_shared(tdb, monkeypatc
     finally:
         forward._HCACHE.clear()
         forward._PC.update(key=None, val=None, running=False, err=None)
+
+
+def _pivots_loop(x, k, high):
+    """Den ursprungliga långsamma slingan – facit för den vektoriserade versionen."""
+    import numpy as np
+    n = len(x)
+    out = np.full(n, np.nan)
+    last = np.nan
+    for i in range(2 * k, n):
+        j = i - k
+        w = x[j - k:j + k + 1]
+        if x[j] == (w.max() if high else w.min()) and (np.argmax(w) if high else np.argmin(w)) == k:
+            last = x[j]
+        out[i] = last
+    return out
+
+
+def test_vectorised_pivots_equal_original_loop_including_ties():
+    import numpy as np
+    from analyst import strategies
+    rng = np.random.default_rng(4)
+    for n in (5, 11, 12, 40, 600):
+        x = np.round(100 + np.cumsum(rng.normal(0, 1, n)), 0)       # avrundat => många lika värden (ties)
+        for k in (3, 5, 8):
+            for high, fn in ((True, strategies.pivots_high), (False, strategies.pivots_low)):
+                assert np.array_equal(fn(x, k), _pivots_loop(x, k, high), equal_nan=True)

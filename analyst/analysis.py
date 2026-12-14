@@ -253,9 +253,29 @@ def _simulate(d: pd.DataFrame, i: int, plan: dict, horizon: int = 30):
     return {"out": "TIMEOUT", "R": (d["close"].iloc[last] - entry) / risk - cost_r, "j": last, "exit": float(d["close"].iloc[last])}
 
 
+def entry_possible(d: pd.DataFrame) -> np.ndarray:
+    """Nödvändiga villkor för status ENTRY, räknade för alla barer på en gång (billigt). ENTRY kräver `confirmed`, inte nedtrend och RSI ≤ 75 (se `classify` och
+    `evaluate`). Barer som inte klarar det kan aldrig bli ENTRY – backtesten hoppar över dem utan att fråga hela analysen. Samma villkor som i `evaluate`, så
+    resultatet är identiskt (verifieras i tester), men ~5x snabbare – det var det som åt CPU vid kallstart på gratis-servern."""
+    c, hi = d["close"], d["high"]
+    s50, s200, r, hist = d["sma50"], d["sma200"], d["rsi"], d["macd_hist"]
+    hv = d["has_volume"].astype(bool)
+    vol_conf = hv & (d["vol_ratio"] > 1.2)
+    breakout = (c > d["hh20"]) & (vol_conf | ~hv)
+    cross = (hist > 0) & (0 >= hist.shift(1).rolling(3, min_periods=1).min())
+    rec = (r.shift(1).rolling(10, min_periods=1).min() < 40) & (r > 40) & (r > r.shift(3))
+    confirmed = breakout | cross | (rec & (c > hi.shift(1)))
+    downtrend = (c < s200) & (s50 < s200)
+    return (confirmed & ~downtrend & ~(r > 75)).fillna(False).to_numpy(dtype=bool)
+
+
 def backtest(d: pd.DataFrame, cost_pct: float = 0.10, horizon: int = 30, cooldown: int = 10, params: dict | None = None) -> dict:
     res, i = [], MIN_BARS
+    poss = entry_possible(d)
     while i < len(d) - 1:
+        if not poss[i]:
+            i += 1
+            continue
         a = evaluate(d, i, cost_pct, params=params)
         if a["status"] == ENTRY:
             o = _simulate(d, i, a["plan"], horizon)
