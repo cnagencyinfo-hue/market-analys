@@ -100,7 +100,7 @@ def test_live_signal_plan_and_push_with_product_name(tdb, monkeypatch):
     monkeypatch.setattr(hours, "tradable", ok)
     n = monitor.check_strategy_signals(None)
     ev = db.one("SELECT * FROM events WHERE kind='buy_signal'")
-    assert n == 1 and ev["severity"] == "high" and ev["message"].startswith("KÖPLÄGE enligt din plan: Testguld") and "Testguld" in ev["message"] and "Insats ca" in ev["message"]
+    assert n == 1 and ev["severity"] == "high" and ev["message"].startswith("KÖPLÄGE enligt din plan: Testguld") and "Testguld" in ev["message"] and "för ca" in ev["message"]
     assert "stop" in ev["message"] and "mål" in ev["message"] and "Ingång" in ev["message"] and " kr" in ev["message"]   # ingång, mål, stop, insats i kronor
     assert monitor.check_strategy_signals(None) == 0                                                     # ingen dubblett för samma stapel
     plan = strategies.plan_of(sf)
@@ -336,7 +336,7 @@ def test_month_turn_push_before_us_close(tdb, monkeypatch):
     assert not db.one("SELECT 1 x FROM events WHERE kind='buy_signal'")
     n = monitor.check_month_turn(MD(), t(2026, 12, 31, 20, 40))                                # 15:40 New York
     ev = db.one("SELECT * FROM events WHERE kind='buy_signal'")
-    assert n == 1 and ev["severity"] == "high" and ev["message"].startswith("MÅNADSSKIFTE – köp före stängning: Nasdaq 100") and "22:00" in ev["message"] and "Insats ca" in ev["message"]
+    assert n == 1 and ev["severity"] == "high" and ev["message"].startswith("MÅNADSSKIFTE – köp före stängning: Nasdaq 100") and "22:00" in ev["message"] and "för ca" in ev["message"]
     assert monitor.check_month_turn(MD(), t(2026, 12, 31, 20, 50)) == 0                        # en notis per dag
     from analyst import memory
     d = db.one("SELECT strategy,context FROM decisions WHERE asset_id='nasdaq-100' AND profile NOT LIKE 'hist:%'")
@@ -457,3 +457,50 @@ def test_vectorised_pivots_equal_original_loop_including_ties():
         for k in (3, 5, 8):
             for high, fn in ((True, strategies.pivots_high), (False, strategies.pivots_low)):
                 assert np.array_equal(fn(x, k), _pivots_loop(x, k, high), equal_nan=True)
+
+
+def test_notification_title_not_repeated_and_raw_kinds_get_swedish_titles():
+    from analyst import notify
+    assert notify.strip_title("KÖPLÄGE", "KÖPLÄGE enligt din plan: Gilead. Köp BULL GILEAD X3") == "Gilead. Köp BULL GILEAD X3"
+    assert notify.strip_title("KÖPLÄGE", "🟢 KÖPLÄGE: Guld") == "Guld"
+    assert notify.strip_title("MÅL NÅTT", "Guld nådde målet") == "Guld nådde målet"          # annan text lämnas orörd
+    assert notify.strip_title("KÖPLÄGE", "KÖPLÄGE") == "KÖPLÄGE"                             # aldrig ett tomt meddelande
+    assert notify.TITLES["proposal_stop"] == "FÖRSLAG OGILTIGT" and not any(k in v.lower() for k, v in notify.TITLES.items() if "_" in v)
+
+
+def test_trade_cache_keeps_only_active_profile_plus_one_other(monkeypatch):
+    """Varje profils affärslista är 45–65 MB: cachen får aldrig hålla alla fyra (gratis-Render har 512 MB)."""
+    from analyst import forward
+    forward._HCACHE.clear()
+    monkeypatch.setattr(forward, "_ACTIVE_PROFILE", lambda: "vecka")
+    try:
+        with forward._HLOCK:
+            for prof in ("standard", "stabil", "vecka", "jamn"):
+                forward._hstore((4000, prof, "expanding"), (1, [prof]))
+                forward._hstore((365, prof, "expanding"), (1, [prof]))
+            profs = {k[1] for k in forward._HCACHE}
+        assert profs == {"vecka", "jamn"}                       # aktiv + senast räknade andra
+    finally:
+        forward._HCACHE.clear()
+
+
+def test_evidence_report_runs_caches_and_is_single_flight(monkeypatch):
+    """Regressionsvakt: omskrivningen med lås gav NameError (500 på /api/stats/evidence) – inget annat test körde rapporten."""
+    import numpy as np
+    from analyst import forward, strategies
+    cls = next(iter(strategies.CLASS_STRATS))
+    strat = strategies.CLASS_STRATS[cls][0][0]
+    base = 1_600_000_000
+    trades = [{"state": "stängd", "asset_id": "a1", "strategy": strat, "cls": cls, "stop_atr": 2.0, "target_atr": 3.0, "hold": 7, "signal_ts": base + i * 5 * 86400,
+               "ret": {1: 0.02 if i % 3 else -0.01}} for i in range(60)]
+    calls = []
+    monkeypatch.setattr(forward, "_trades_cached", lambda *a, **k: trades)
+    monkeypatch.setattr(forward, "_control_returns", lambda aid, alt, cfg: (np.array([base + i * 86400 for i in range(200)]), np.full(200, 0.001)))
+    monkeypatch.setattr(forward.db, "set_setting", lambda *a, **k: calls.append(a))
+    forward._ECACHE.clear()
+    try:
+        r = forward.evidence_report()
+        assert r["n_trades"] == 60 and r["rows"] and "excess" in r["rows"][0]
+        assert forward.evidence_report() is r                          # andra anropet ur cachen (ingen ny beräkning)
+    finally:
+        forward._ECACHE.clear()

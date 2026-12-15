@@ -167,7 +167,10 @@ def job_analysis():
         except Exception as e:  # noqa: BLE001
             out[aid] = f"fel: {e}"
         done += 1
+        if done % 30 == 0:
+            trim_memory()
         time.sleep(0.8)
+    trim_memory()
     STATE["analysis_pass"] = STATE.get("analysis_pass", 0) + 1
     return {"analyserade": done}
 
@@ -204,8 +207,7 @@ def job_forward():
     # Först det som sidorna behöver (aktiv profil), sedan – efter en paus – profiljämförelse och tunga bevisrapporter. På gratisservern var allt på en gång ~50 CPU-sekunder
     # direkt efter analysvarvet, precis när du öppnar appen.
     first = [lambda: forward._trades_cached(4000, act), lambda: forward_cached(0), forward.history, lambda: forward.replay(int(time.time()) - 90 * 86400)]
-    later = [lambda n=n: forward._trades_cached(4000, n) for n in strategies.PROFILES if n != act]
-    later += [forward.profile_compare_bg, lambda: forward.replay(0, days=4000), forward.evidence_report]
+    later = [forward.profile_compare_bg, lambda: forward.replay(0, days=4000), forward.evidence_report]     # profiljämförelsen räknar själv de andra profilerna, en i taget
     for k, group in enumerate((first, later)):
         if k:
             for _ in range(60):                         # 5 min andrum innan de tunga extrarapporterna
@@ -215,6 +217,7 @@ def job_forward():
             bg_yield()
             with _HEAVY:                                # ett steg i taget: analysjobbet släpps in emellan
                 st()
+            trim_memory()
     return True
 
 
@@ -263,6 +266,22 @@ async def lifespan(app):
 
 # Förfrågningar gör många korta databasanrop; varje gång släpps och återtas Pythons lås (GIL). Standard är att vänta upp till 5 ms på en tung bakgrundstråd per gång – på en
 # strypt gratis-CPU blev det sekunder per sida. 0,5 ms gör att sidans trådar kommer in direkt, bakgrundsjobben förlorar nästan inget.
+def trim_memory() -> None:
+    """Efter tunga beräkningar: släpp fri minne till systemet (glibc behåller annars fragmenterade numpy/pandas-block). Gratis-Render har 512 MB."""
+    import gc
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:  # noqa: BLE001 – inte Linux/glibc: ingen skada
+        pass
+
+
+try:                                                        # högst 2 minnesarenor (standard: 8 × antal kärnor) – färre trådar som strör ut minne
+    import ctypes as _ct
+    _ct.CDLL("libc.so.6").mallopt(-8, 2)                    # M_ARENA_MAX
+except Exception:  # noqa: BLE001
+    pass
 sys.setswitchinterval(float(os.environ.get("ANALYST_SWITCH_INTERVAL", "0.0005")))
 
 app = FastAPI(title="Trading Command Center", lifespan=lifespan, default_response_class=J, docs_url=None, redoc_url=None, openapi_url=None)

@@ -223,6 +223,23 @@ _HLOCK = threading.Lock()
 _KLOCKS: dict = {}
 
 
+def _hstore(key: tuple, val: tuple) -> None:
+    """Lägger affärslistan i cachen och släpper andra profilers listor. Varje lista är 45–65 MB (27 000 affärer) – fyra profiler samtidigt (~200 MB) gjorde att gratis-Render
+    (512 MB) fick slut på minne. Kvar: aktiv profil + den senast räknade andra profilen. Anropas med _HLOCK hållet."""
+    _HCACHE.pop(key, None)
+    _HCACHE[key] = val
+    keep = {_ACTIVE_PROFILE()}
+    for k in reversed(list(_HCACHE)):
+        if k[1] not in keep:
+            keep.add(k[1])                                    # senast insatta icke-aktiva profil
+            break
+    for k in [k for k in _HCACHE if k[1] not in keep]:
+        del _HCACHE[k]
+
+
+_ACTIVE_PROFILE = lambda: strategies.profile_name()
+
+
 def _trades_cached(days: int, profile: str | None = None, selection: str = "expanding", compute: bool = True) -> list | None:
     """Uppspelningen kostar 8–60 CPU-s. En (gammal) cachad version lämnas ut direkt medan EN tråd räknar om (single-flight); utan cache väntar
     de andra på den som räknar i stället för att starta egna (annars staplas 6 kopior vid varje timskifte på en liten server).
@@ -241,7 +258,7 @@ def _trades_cached(days: int, profile: str | None = None, selection: str = "expa
         cut = time.time() - days * 86400
         res = [x for x in max(longer, key=lambda v: len(v[1]))[1] if x["signal_ts"] >= cut]
         with _HLOCK:
-            _HCACHE[key] = (hour, res)
+            _hstore(key, (hour, res))
         return res
     if not compute:
         return hit[1] if hit else None
@@ -254,9 +271,7 @@ def _trades_cached(days: int, profile: str | None = None, selection: str = "expa
             return hit2[1]
         res = trades(int(time.time()) - days * 86400, profile=profile, selection=selection)
         with _HLOCK:
-            if len(_HCACHE) >= 40:
-                _HCACHE.clear()
-            _HCACHE[key] = (hour, res)
+            _hstore(key, (hour, res))
         return res
     finally:
         klock.release()
@@ -387,10 +402,6 @@ def profile_compare_bg() -> dict:
         val = _PC["val"]
     if start:
         def job():
-            try:
-                os.nice(10)
-            except Exception:  # noqa: BLE001
-                pass
             try:
                 v = profile_compare()
                 with _PCLOCK:
@@ -587,9 +598,20 @@ def evidence_report(days: int = 4000) -> dict:
     - Dagsnivå: affärer samma dag medelvärdesbildas, eftersom de är korrelerade.
     Allt är in-sample (strategierna valdes på samma data) – visar styrkan i indikationen, inte en framtida vinst."""
     from . import stats
-    key = (days, int(time.time() // 3600), strategies.profile_name())
+    key = (days, int(time.time() // HCACHE_SECS), strategies.profile_name())
     if key in _ECACHE:
         return _ECACHE[key]
+    with _EVLOCK:                                                         # en beräkning åt gången: två samtidiga kostade ~110 MB var och minuter av CPU
+        if key in _ECACHE:
+            return _ECACHE[key]
+        return _evidence_report(days, key)
+
+
+_EVLOCK = threading.Lock()
+
+
+def _evidence_report(days: int, key: tuple) -> dict:
+    from . import stats
     cfg = load_config()["paper"]
     tr = [x for x in _trades_cached(days) if x["state"] == "stängd"]
     # kontroll per (tillgång, strategi): årsmedel av slumpköp

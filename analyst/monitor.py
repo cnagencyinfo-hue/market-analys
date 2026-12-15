@@ -160,7 +160,8 @@ def check_watched(md) -> int:
             continue
         e, st = s["plan"]["entries"][0]["price"], s["plan"]["stop"]
         if q["price"] <= st:
-            _alarm("proposal_stop", f"Förslag {p['id']}: kursen {q['price']:.2f} är under stop {st:.2f} – setupen är ogiltig" + (" OBS: stop/mål ligger långt från gårdagens kurs – möjlig aktiesplit eller felkurs. Kontrollera i din bank/Avanza innan du agerar" if split_suspect(q["price"], q.get("change_pct"), st) else ""), "high", p["asset_id"], p["id"],
+            nm = (db.one("SELECT name FROM assets WHERE id=?", (p["asset_id"],)) or {}).get("name") or p["asset_id"]
+            _alarm("proposal_stop", f"{nm}: kursen {q['price']:.2f} är under stop {st:.2f} – planen är ogiltig, köp inte." + (" OBS: stop/mål ligger långt från gårdagens kurs – möjlig aktiesplit eller felkurs. Kontrollera i din bank/Avanza innan du agerar" if split_suspect(q["price"], q.get("change_pct"), st) else ""), "high", p["asset_id"], p["id"],
                      dedupe=f"pstop:{p['id']}:{_day()}")
         elif p["user_state"] == "BEVAKAS" and abs(q["price"] - e) <= 0.5 * s["atr"]:
             if _alarm("entry_near", f"Bevakning: kursen {q['price']:.2f} är nära entry {e:.2f} (förslag {p['id']}). Invänta bekräftelse.", "high",
@@ -237,12 +238,12 @@ def check_strategy_signals(md) -> int:
         prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (utan hävstång)"
         gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
         tm = forward.time_to_target(playbook.asset_class(c["grp"]), sf["name"], compute=False)
-        tt = f"Förväntad tid till mål ca {tm['median']:.0f} dagar (nås i ca {tm['hit_share'] * 100:.0f} % av fallen). " if tm else ""
+        tt = f"Målet nås i ca {tm['hit_share'] * 100:.0f} % av fallen. " if tm else ""
         edge = forward.cached_edge(playbook.asset_class(c["grp"]), sf["name"])
-        en = (" Obs: strategin har inte visat någon fördel mot slumpköp (vinsten är mest marknadens uppgång) – ta den som en möjlighet, inte en säker signal." if edge and edge["ci"][0] <= 0
-              else " Obs: bevisprövningen mot slumpköp har inte hunnit köras – ingen fördel är bekräftad; ta det som en möjlighet, inte en säker signal." if not edge else "")
-        msg = (f"KÖPLÄGE enligt din plan: {pk['name']}. Produkt: {prod}. Insats ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
-               f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Ge upp efter {sf['hold']} dagar oavsett resultat. Registrera köpet i appen när du handlat.{en}")
+        en = (" Obs: ingen bevisad fördel mot slumpköp (vinsten är mest marknadens uppgång) – ett litet spel, inte ett säkert köp." if edge and edge["ci"][0] <= 0
+              else " Obs: fördelen mot slumpköp är inte kontrollerad än – inget är bekräftat." if not edge else "")
+        msg = (f"KÖPLÄGE enligt din plan: {pk['name']}. Köp {prod} för ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
+               f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Sälj senast efter {sf['hold']} dagar. Registrera köpet i appen.{en}")
         if _alarm("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(sf['bar_ts'] + 14400) // 86400}"):
             n += 1
             memory.log_signal(c["asset_id"], pk["name"], sf, L, z["stake"], "pushad")
@@ -300,10 +301,10 @@ def check_month_turn(md, now=None) -> int:
         pk, sf, z, row, L = c["pk"], c["sf"], c["z"], c["row"], c["lev"]
         prod = f"BULL {pk['name'].upper()} X{L}" if L > 1 else f"{pk['name']} (utan hävstång)"
         gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
-        msg = (f"MÅNADSSKIFTE – köp före stängning: {pk['name']}. Börsen i USA stänger om ca 20 min (kl 22:00 svensk tid). Produkt: {prod}. Insats ca {kr(z['stake'])} kr. "
-               f"Nu ca {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), stop {sv(sf['stop'])} (−{kr(loss)} kr). Ge upp efter {sf['hold']} dagar oavsett resultat. "
-               f"Köper du nära stängning får du ungefär signalpriset – väntar du till nästa dags öppning har det i historiken kostat ca 0,3 % per affär. Registrera köpet i appen när du handlat. "
-               f"Ingen garanti: spreaden kan vara bred nära stängning och strategin har inte visat någon säker fördel mot slump.")
+        msg = (f"MÅNADSSKIFTE – köp före stängning: {pk['name']}. USA stänger kl 22:00 svensk tid. Köp {prod} för ca {kr(z['stake'])} kr. "
+               f"Nu ca {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), stop {sv(sf['stop'])} (−{kr(loss)} kr). Sälj senast efter {sf['hold']} dagar. "
+               f"Köper du före stängning får du ungefär signalpriset (väntar du till nästa öppning har det kostat ca 0,3 %). Registrera köpet i appen. "
+               f"Obs: ingen säker fördel mot slump, och spreaden kan vara bred nära stängning.")
         if _alarm("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(bar_ts + 14400) // 86400}"):
             n += 1
             memory.log_signal(c["asset_id"], pk["name"], sf, L, z["stake"], "pushad")

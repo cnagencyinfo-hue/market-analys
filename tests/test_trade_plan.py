@@ -100,8 +100,8 @@ def test_ntfy_topic_in_app_validated_generated_and_used(tdb, monkeypatch):
     db.x("UPDATE events SET ts=?", (int(now),))
     noon = __import__("datetime").datetime(2026, 12, 9, 12, 0).timestamp()
     db.x("UPDATE events SET ts=?", (int(noon),))
-    r = notify.dispatch(lambda url, data, headers: sent.append((url, data)), now=noon)
-    assert r["sent"] == 1 and sent[0][0].endswith("/" + t) and "KÖPLÄGE".encode() in sent[0][1]
+    r = notify.dispatch(lambda url, data, headers: sent.append((url, data, headers)), now=noon)
+    assert r["sent"] == 1 and sent[0][0].endswith("/" + t) and sent[0][1] == b"Guld" and "K" in sent[0][2]["Title"]      # rubriken står i rubrikfältet, inte en gång till i texten
     monkeypatch.setenv("NTFY_TOPIC", "fran-miljovariabeln-123")
     assert notify.ntfy_topic() == "fran-miljovariabeln-123"                                  # miljövariabel går före
     notify.set_topic(None)
