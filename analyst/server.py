@@ -90,7 +90,7 @@ def stale_jobs(now: float | None = None) -> list[str]:
     return out
 
 
-LOW_PRIO = {"analysis", "forward", "intraday", "calendar"}        # tunga jobb: egen tråd som pausar medan någon laddar sidan (bg_yield). Bevakning (larm) och kurser går alltid först
+LOW_PRIO = {"analysis", "forward", "intraday", "calendar", "radar"}        # tunga jobb: egen tråd som pausar medan någon laddar sidan (bg_yield). Bevakning (larm) och kurser går alltid först
 
 
 def _low_prio_thread(fn):
@@ -221,6 +221,11 @@ def job_forward():
     return True
 
 
+def job_radar():
+    from . import radar
+    return radar.refresh()
+
+
 def job_calendar():
     r = events_cal.refresh()
     try:
@@ -258,7 +263,7 @@ async def lifespan(app):
     token()
     tasks = [] if os.environ.get("ANALYST_NO_WORKERS") else [
         asyncio.create_task(_loop("quotes", job_quotes, 150)), asyncio.create_task(_loop("analysis", job_analysis, 300, 5)),
-        asyncio.create_task(_loop("monitor", job_monitor, 30, 20)), asyncio.create_task(_loop("calendar", job_calendar, 12 * 3600, 3)), asyncio.create_task(_loop("intraday", job_intraday, 1800, 60)), asyncio.create_task(_loop("forward", job_forward, 3300, 45))]
+        asyncio.create_task(_loop("monitor", job_monitor, 30, 20)), asyncio.create_task(_loop("calendar", job_calendar, 12 * 3600, 3)), asyncio.create_task(_loop("intraday", job_intraday, 1800, 60)), asyncio.create_task(_loop("radar", job_radar, 6 * 3600, 120)), asyncio.create_task(_loop("forward", job_forward, 3300, 45))]
     yield
     for t in tasks:
         t.cancel()
@@ -1025,6 +1030,36 @@ def asset_playbook(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: 
                        "vs_plan_t1": need_und / max(1e-9, abs(pl["t1"] / e - 1) * 100),
                        "history": playbook.lookup(pbk, cls, regime, L, (e - pl["stop"]) / atr, (e * need_und / 100) / atr, hold)}
     return out
+
+
+@app.get("/api/asset/{aid}/timemachine")
+@_ttl(45)
+def asset_timemachine(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: float | None = Query(None, gt=0, le=1e9, allow_inf_nan=False)):
+    """Spela upp den aktuella planen 10 000 gånger (simulering) och jämför med strategins riktiga signaler. Lägger ingen order."""
+    from . import timemachine
+    p = asset_playbook(aid, lev=lev, stake=stake or 5000.0, goal=None)
+    rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 2600", (aid,))[::-1]
+    rows, _ = marketdata.consistent_suffix(rows, "1d")
+    tr = forward._trades_cached(1095, compute=False) if p["strategy_fires"] else None
+    ed = forward.cached_edge(p["cls"], p["strategy"]) if p["strategy_fires"] else None
+    plan = {"entry": p["entry"], "stop": p["stop"], "target": p["t1"], "hold": p["hold_days"], "lev": p["lev"], "cls": p["cls"], "strategy": p["strategy"] if p["strategy_fires"] else None}
+    out = timemachine.build(aid, rows, plan, float(stake or p["sizing"]["stake"]), config.load_config()["paper"], tr, edge_ok=bool(ed and ed["ci"][0] > 0))
+    return {**out, "asset_id": aid, "strategy": p["strategy"], "signal": p["strategy_fires"], "history_pending": bool(p["strategy_fires"] and tr is None)}
+
+
+@app.get("/api/asset/{aid}/news")
+def asset_news(aid: str):
+    """Rubriker, rapporter och kongressaffärer för en tillgång."""
+    from . import radar
+    if not db.one("SELECT 1 x FROM assets WHERE id=?", (aid,)):
+        raise HTTPException(404, "okänd tillgång")
+    return radar.for_asset(aid)
+
+
+@app.get("/api/radar")
+def radar_view():
+    from . import radar
+    return radar.view()
 
 
 class BullIn(BaseModel):

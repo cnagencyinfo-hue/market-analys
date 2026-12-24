@@ -155,3 +155,12 @@ Rättat samtidigt: `/api/forward` gav 500 när en affär i fönstret fortfarande
 
 ### Utförandelabbet (`/api/execlab`, `analyst/execlab.py`, överst i Framåttest)
 Samma signal, **400 sätt att köpa och gå ur** (5 ingångar × 4 stop × 5 mål × 4 hålltider), vektoriserat på hela historiken (Nasdaq 100 sedan 1986, Nasdaq Composite och S&P 500 sedan 1970-talet; strategier: månadsskifte och Bollinger-studs; gapmedvetet, kostnader och finansiering inräknade, X1/X3/X5/X10). Beslut tas **bara** på walk-forward: varje år väljs bästa sättet på tidigare år och testas på det året mot standardplanen på exakt samma signaler, med månadsklustrad bootstrap; ändring rekommenderas bara om förbättringen är positiv med intervall över noll och har samma tecken i båda halvorna av tiden. Ingångarna jämförs parvis mot signaldagens stängning, vilket mäter vad det kostar att i praktiken köpa nästa dag. Resultat idag: behåll standardplanen; månadsskifte kan köpas samma dag före stängning (datumet är känt), nästa dags öppning kostar ca 0,26 % per affär i X5; väntande order och bekräftelse är sämre. Ingen variant bevisad bättre än standardplanen. Före spread i certifikatet.
+
+## Time Machine, Radar och trader-skills
+
+Byggt efter en genomgång av [day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill) (MIT, Jake Schincariol). De elva skillsen ligger oförändrade i `.claude/skills/trader-*` (licens i varje mapp) och går att köra i Claude Code: `/trader-scanner`, `/trader-news`, `/trader-entry`, `/trader-exit`, `/trader-timemachine`, `/trader-risk`, `/trader-budget`, `/trader-broker`, `/trader-alerts`, `/trader-analyst`, `/trader-pelosi`.
+
+- **Time Machine** (`analyst/timemachine.py`): spelar upp en plan 10 000 gånger på tillgångens egna dagar med samma stop-, mål- och kostnadsregler som framåttestet, och jämför med strategins riktiga signaler. Kontroll på 3 047 gamla signaler: förutsagt mål först 5,9 % mot verkliga 7,9 %, stop först 16,2 % mot 18,3 %.
+- **Radar** (`analyst/radar.py`, `scripts/radar_refresh.py`): USA-skanning, affärer i representanthuset och kvartalsrapporter byggs en gång per dygn av `.github/workflows/intraday.yml`. Rapportdatum är uppskattade. Mönstren i skanningen är testade med `tools/setup_study.py` och gav ingen användbar fördel, därför är listan aldrig en köpsignal.
+- **Rapportvarning** visas på affärsrutan och i köpnotisen när en rapport kan komma medan affären är öppen.
+- Appen lägger fortfarande aldrig några order. `trader-broker` är en fristående skill som kräver en egen Alpaca-koppling och ett skrivet "yes".

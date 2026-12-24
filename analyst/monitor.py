@@ -213,7 +213,7 @@ def check_strategy_signals(md) -> int:
     """Köpsignal från tillgångens egen strategi => notis med hävstångsprodukt, insats, stop och mål (dedupe per stapel).
     Bara de lägen som klarar dina riskregler skickas, i prioritetsordning (mest volatila först: ger bäst riskjusterat utfall i alla delar av historiken) och med ackumulerad risk –
     annars kunde 10 korrelerade aktier ge 10 köpnotiser samma dag."""
-    from . import config, db, deals, events_cal, forward, hours, memory, playbook, risk, strategies
+    from . import config, db, deals, events_cal, forward, hours, memory, playbook, radar, risk, strategies
     n = 0
     t = strategies.table()
     if not t:
@@ -242,8 +242,10 @@ def check_strategy_signals(md) -> int:
         edge = forward.cached_edge(playbook.asset_class(c["grp"]), sf["name"])
         en = (" Obs: ingen bevisad fördel mot slumpköp (vinsten är mest marknadens uppgång) – ett litet spel, inte ett säkert köp." if edge and edge["ci"][0] <= 0
               else " Obs: fördelen mot slumpköp är inte kontrollerad än – inget är bekräftat." if not edge else "")
+        rep = radar.report_risk(c["asset_id"], sf["hold"])
+        rn = f"OBS: {rep['text']} " if rep else ""
         msg = (f"KÖPLÄGE enligt din plan: {pk['name']}. Köp {prod} för ca {kr(z['stake'])} kr. Ingång {sv(sf['entry'])}, mål {sv(sf['target'])} (+{kr(gain)} kr), "
-               f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {tt}Sälj senast efter {sf['hold']} dagar. Registrera köpet i appen.{en}")
+               f"stop {sv(sf['stop'])} (−{kr(loss)} kr). {rn}{tt}Sälj senast efter {sf['hold']} dagar. Registrera köpet i appen.{en}")
         if _alarm("buy_signal", msg, "high", asset_id=c["asset_id"], dedupe=f"strat:{c['asset_id']}:{(sf['bar_ts'] + 14400) // 86400}"):
             n += 1
             memory.log_signal(c["asset_id"], pk["name"], sf, L, z["stake"], "pushad")

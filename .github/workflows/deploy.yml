@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths-ignore:
       - "analyst/static_data/intraday_seed.csv.gz"
+      - "analyst/static_data/radar.json.gz"
   workflow_dispatch: {}
 permissions:
   contents: read

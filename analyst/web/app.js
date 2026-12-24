@@ -308,6 +308,7 @@ async function detailPlan(a, el) {
     <div class="tc-row"><span class="lbl">Hävstång</span>${p.levs.filter(r => [1, 2, 3, 5, 10].includes(r.lev)).map(r => `<button class="levbtn ${r.lev === p.lev ? 'on' : ''} ${r.ok ? '' : 'off'}" data-l="${r.lev}">x${r.lev}</button>`).join('')}
       <span class="lbl" style="margin-left:14px">Insats</span>${[1000, 2500, 5000, 10000].map(v => `<button class="levbtn ${v === stake ? 'on' : ''}" data-st="${v}">${fmt(v, 0)}</button>`).join('')}${S.stake3 ? '' : `<span class="mut small">förslag ${fmt(z.stake, 0)} kr</span>`}</div>
     <div class="d-plan"><div><span>Förlust vid stop</span><b class="dn">−${fmt(loss, 0)} kr</b><em>${fmt(p.stop)}</em></div><div><span>Vinst vid mål</span><b class="up">+${fmt(gain, 0)} kr</b><em>${fmt(p.t1)}</em></div><div><span>Förväntad tid</span><b>${p.timing ? 'ca ' + fmt(p.timing.median, 0) + ' dagar' : '–'}</b></div><div><span>Ge upp efter</span><b>${p.hold_days} dagar</b></div></div>
+    <div class="row"><button class="btn sec small" id="tmBtn">Time Machine: spela upp affären 10 000 gånger</button></div>
     ${bullBlock(p.bull)}
     ${trackBlock(p)}
     ${dayMoves(id)}
@@ -316,6 +317,7 @@ async function detailPlan(a, el) {
     ${!p.ok_rules ? `<div class="blk">x${p.lev} bryter mot dina riskregler: ${esc((p.reasons || []).join('; '))}</div>` : ''}</div>`;
   el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { S.lev[id] = Number(b.dataset.l); detailPlan(a, el); });
   bindBullIsin(el, id);
+  $('#tmBtn').onclick = () => timeMachineModal(id, nm);
   el.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { S.stake3 = Number(b.dataset.st); detailPlan(a, el); });
 }
 function applyMode() {
@@ -476,8 +478,81 @@ function dealCard(d, big) {
     <div class="dl-sub mut small">${esc(d.strategy)} · insats <b>${fmt(d.stake, 0)} kr</b> · max ${d.hold_days} dagar</div>
     <div class="dl-nums"><div><span>Ingång</span><b>${fmt(d.entry)}</b></div><div><span>Mål</span><b class="up">+${fmt(d.gain_kr, 0)} kr</b><em>${fmt(d.target)}</em></div><div><span>Stop</span><b class="dn">−${fmt(d.loss_kr, 0)} kr</b><em>${fmt(d.stop)}</em></div><div><span>Vinst : risk</span><b>${rr}</b></div></div>
     <div class="small mut">${d.days_to_target ? `Brukar nå målet på ca ${fmt(d.days_to_target.median, 0)} dagar (${fmt(d.days_to_target.hit_share * 100, 0)} % av fallen). ` : ''}${esc(ed)}.${d.history ? ' ' + esc(d.history) : ''}</div>
+    ${d.report ? `<div class="warnbox"><b>Rapport på gång.</b> ${esc(d.report.text)}</div>` : ''}
     ${d.blocks && d.blocks.length ? `<div class="blk">${d.verdict === 'KÖP' ? '' : 'Köp inte nu: '}${esc(d.blocks[0])}</div>` : ''}
-    <div class="row">${d.verdict === 'KÖP' ? `<button class="btn" data-dbought="${esc(d.asset_id)}">Jag köpte</button>` : ''}<button class="btn sec small" data-bull="${esc(d.asset_id)}" data-bn="${esc(d.name)}">Vilken BULL?</button><button class="btn sec small" data-open="${esc(d.asset_id)}">Diagram &amp; plan →</button></div></div>`;
+    <div class="row">${d.verdict === 'KÖP' ? `<button class="btn" data-dbought="${esc(d.asset_id)}">Jag köpte</button>` : ''}<button class="btn sec small" data-bull="${esc(d.asset_id)}" data-bn="${esc(d.name)}">Vilken BULL?</button><button class="btn sec small" data-tm="${esc(d.asset_id)}" data-tn="${esc(d.name)}">Time Machine</button><button class="btn sec small" data-open="${esc(d.asset_id)}">Diagram &amp; plan →</button></div></div>`;
+}
+/* Time Machine: samma plan uppspelad 10 000 gånger (simulering) bredvid strategins riktiga signaler. */
+const kr0 = x => x == null ? '–' : (x >= 0 ? '+' : '−') + fmt(Math.abs(x), 0) + ' kr';
+const p0 = x => x == null ? '–' : fmt(x * 100, 0) + ' %';
+function tmChart(t) {
+  const small = innerWidth < 700, W = small ? 340 : 640, H = small ? 220 : 250, L = 4, R = small ? 86 : 96, T = 12, B = 24, all = t.paths.flatMap(q => q.p).concat([t.stop, t.target]), lo = Math.min(...all), hi = Math.max(...all);
+  const x = i => L + i / t.hold * (W - L - R), y = v => T + (hi - v) / (hi - lo || 1) * (H - T - B), col = { target: 'var(--up)', stop: 'var(--dn)', time: 'var(--mut)' };
+  const line = (v, c, s) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${W - R + 6}" y="${y(v) + 4}" class="tmlab">${s} ${fmt(v)}</text>`;
+  return `<svg class="tmsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Exempel på 48 av de simulerade banorna mellan stop och mål">
+    ${t.paths.map(q => `<polyline fill="none" stroke="${col[q.end]}" stroke-width="1.4" stroke-opacity=".5" points="${q.p.map((v, i) => x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ')}"/>`).join('')}
+    ${line(t.target, 'var(--up)', 'Mål')}${line(t.stop, 'var(--dn)', 'Stop')}<text x="${W - R + 6}" y="${y(t.entry) + 4}" class="tmlab">Ingång ${fmt(t.entry)}</text>
+    <text x="${L}" y="${H - 6}" class="tmlab">köp</text><text x="${W - R}" y="${H - 6}" class="tmlab" text-anchor="end">dag ${t.hold}</text></svg>`;
+}
+function tmBar(r) {
+  const seg = [['target', r.target, 'Mål först', 'var(--up)'], ['time', r.time, 'Tiden tar slut', 'var(--mut)'], ['stop', r.stop, 'Stop först', 'var(--dn)']];
+  return `<div class="tmbar">${seg.map(s => `<i title="${s[2]}: ${fmt(s[1] * 100, 1)} %" style="flex:${Math.max(s[1], 0.004)};background:${s[3]}"></i>`).join('')}</div>
+    <div class="tmleg">${seg.map(s => `<span><i style="background:${s[3]}"></i>${s[2]} <b>${p0(s[1])}</b></span>`).join('')}</div>`;
+}
+async function timeMachineModal(aid, name) {
+  infoModal(`Time Machine – ${esc(name)}`, '<div class="mut">Spelar upp affären 10 000 gånger…</div>');
+  let t; try { t = await api(`/api/asset/${encodeURIComponent(aid)}/timemachine${S.lev[aid] ? '?lev=' + S.lev[aid] : ''}`); } catch (e) { infoModal(`Time Machine – ${esc(name)}`, `<div class="quiet">${esc(e.message)}</div>`); return; }
+  if (!t.available) { infoModal(`Time Machine – ${esc(name)}`, `<div class="quiet">Går inte att spela upp: ${esc(t.reason)}.</div>`); return; }
+  const h = t.history, row = (n, r) => `<tr><td>${n}</td><td class="r">${p0(r.target)}</td><td class="r">${p0(r.stop)}</td><td class="r">${p0(r.plus)}</td><td class="r ${r.mean_kr >= 0 ? 'up' : 'dn'}">${kr0(r.mean_kr)}</td><td class="r">${kr0(r.p5_kr)}</td></tr>`;
+  infoModal(`Time Machine – ${esc(name)}`, `<div class="small mut">${t.lev > 1 ? `BULL x${t.lev}` : 'Utan hävstång'} · insats ${fmt(t.stake, 0)} kr · max ${t.hold} dagar${t.signal ? '' : ' · <b>ingen köpsignal just nu</b>, bara en provräkning'}</div>
+    <div class="tmverd ${esc(t.verdict.key)}">${esc(t.history_pending ? 'Historiken räknas fortfarande efter omstarten. Prova igen om några minuter för att se om signalen slår slumpen.' : t.verdict.text)}</div>
+    <h3>Så slutar affären om bara slumpen styr</h3>${tmBar(t.luck)}${tmChart(t)}<div class="small mut">48 av ${fmt(t.n, 0)} simulerade banor.</div>
+    <div style="overflow-x:auto"><table class="bulltbl rdr"><tr><th></th><th class="r">Når mål</th><th class="r">Når stop</th><th class="r">Slutar på plus</th><th class="r">Snitt</th><th class="r">Dålig affär (1 av 20)</th></tr>
+      ${row('Ren slump', t.luck)}${row('Slump + normal uppgång', t.trend)}${h ? row(`Riktiga signaler (${h.n} st${h.lev !== t.lev ? `, x${h.lev}` : ''})`, h) : ''}</table></div>
+    <div class="small mut">${h ? `Snittet för riktiga signaler är osäkert: mellan ${kr0(h.mean_ci_kr[0])} och ${kr0(h.mean_ci_kr[1])}. ` : ''}Efter uppskattad spread och avgifter, före courtage. ${esc(t.note)}</div>`, 'Stäng');
+}
+/* Nyheter, rapporter och kongressaffärer för en tillgång */
+const mdr = x => x == null ? '–' : fmt(x / 1e9, Math.abs(x) >= 1e10 ? 0 : 1) + ' md USD';
+const spanUsd = r => r.low == null ? '–' : `${fmt(r.low / 1000, 0)}${r.high ? '–' + fmt(r.high / 1000, 0) : '+'} tusen USD`;
+const extLink = (u, t) => /^https?:\/\//.test(u || '') ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${t}</a>` : t;
+async function detailNews(a, el) {
+  const id = a.asset_id; el.innerHTML = '<div class="mut nwbox">Hämtar nyheter…</div>';
+  let r; try { r = await api(`/api/asset/${encodeURIComponent(id)}/news`); } catch (e) { el.innerHTML = `<div class="mut">${esc(e.message)}</div>`; return; }
+  if (S.assetId !== id || S.detailTab !== 'news') return;
+  const e = r.earnings, q = e && e.quarter, yo = x => x == null ? '–' : `<span class="${x >= 0 ? 'up' : 'dn'}">${pct(x)}</span>`;
+  el.innerHTML = `<div class="dsum nwbox">${e ? `<h3>Kvartalsrapport</h3><div>${e.next_est ? `Nästa väntas runt <b>${esc(e.next_est)}</b> (uppskattat, ±${e.window} dagar).` : 'Nästa datum går inte att uppskatta.'} Senaste kom ${esc(e.last)}.</div>
+      ${q ? `<div class="d-plan"><div><span>Omsättning</span><b>${mdr(q.revenue)}</b><em>${yo(q.revenue_yoy)} mot i fjol</em></div><div><span>Vinst</span><b>${mdr(q.net_income)}</b><em>${yo(q.net_income_yoy)} mot i fjol</em></div><div><span>Vinst per aktie</span><b>${fmt(q.eps_diluted)} USD</b><em>${yo(q.eps_yoy)}</em></div><div><span>Kvartal till</span><b>${esc(q.end)}</b><em>källa: SEC</em></div></div>` : ''}` : ''}
+    <h3>Senaste nytt</h3>${r.news.error ? `<div class="small mut">${esc(r.news.error)}</div>` : ''}${r.news.items.map(n => `<div class="nwrow">${extLink(n.link, esc(n.title))}<span class="small mut">${ago(n.age_s)} · ${esc(n.source.replace(/^www\./, ''))}</span></div>`).join('') || '<div class="mut">Inga rubriker.</div>'}
+    ${r.congress.length ? `<h3>Affärer i USA:s kongress</h3>${congressTable(r.congress)}` : ''}
+    <div class="small mut">Rubrikerna kommer från Yahoo Finance och är på engelska. Automatisk koppling, så någon kan handla om något annat.</div></div>`;
+}
+function congressTable(rows) {
+  const ty = { P: '<span class="up">Köp</span>', S: '<span class="dn">Sälj</span>', E: 'Byte' };
+  return `<div style="overflow-x:auto"><table class="bulltbl rdr"><tr><th>Ledamot</th><th>Affär</th><th>Tillgång</th><th class="r">Belopp</th><th>Handlat</th><th>Redovisat</th></tr>${rows.map(c => `<tr><td>${esc((c.member || '').replace(/^Hon\. /, ''))}</td><td>${ty[c.type] || esc(c.type)}${c.option ? ' <span class="small mut">option</span>' : ''}</td><td>${c.asset_id ? `<button class="btn sec small" data-open="${esc(c.asset_id)}">${esc(c.ticker)}</button>` : esc(c.ticker || '')} <span class="small mut">${esc(c.asset)}</span></td><td class="r">${spanUsd(c)}</td><td class="nw">${esc(c.date)}</td><td class="nw">${extLink(c.url, esc(c.filed))}</td></tr>`).join('')}</table></div>`;
+}
+const SETUPS = { breakout_20d: 'Utbrott (20 dagar)', bull_flag: 'Flagga', reclaim_ma20: 'Över 20-dagarssnitt', oversold: 'Översåld', oversold_bounce: 'Studs från översåld' };
+async function renderRadar(el) {
+  const r = await api('/api/radar');
+  if (!r.available) { el.innerHTML = '<div class="quiet">Radarn har ingen data än. Den fylls på en gång per dygn.</div>'; return; }
+  const s = r.scan, c = r.congress, ev = s.evidence || {}; S.rset = S.rset || 'alla'; S.rtr = S.rtr || 'stock';
+  const draw = () => {
+    const hits = (s.hits || []).filter(h => S.rset === 'alla' || h.setups.includes(S.rset)), own = hits.filter(h => h.asset_id), rest = hits.filter(h => !h.asset_id);
+    const rows = [...own, ...rest].slice(0, 60).map(h => `<tr><td>${h.asset_id ? `<button class="btn sec small" data-open="${esc(h.asset_id)}">${esc(h.s)}</button>` : esc(h.s)}</td><td>${esc(h.n)}</td><td class="small">${h.setups.map(k => esc(SETUPS[k] || k)).join(', ')}</td><td class="r">${fmt(h.price)}</td><td class="r">${fmt(h.rsi, 0)}</td></tr>`).join('');
+    const e = ev[S.rset], cr = (c.rows || []).filter(x => S.rtr !== 'stock' || x.ticker).slice(0, 60);
+    el.innerHTML = `<div class="small mut">Uppdaterad ${dt(r.generated)}${r.age_h > 96 ? ' · <b class="dn">gammal data</b>' : ''}. Radarn visar vad som händer. Den ger inga köpsignaler.</div>
+      <h3>Kvartalsrapporter de närmaste tre veckorna</h3>${r.reports.length ? `<table class="bulltbl rdr"><tr><th>Bolag</th><th class="r">Väntas runt</th></tr>${r.reports.map(x => `<tr><td><button class="btn sec small" data-open="${esc(x.asset_id)}">${esc(x.name)}</button></td><td class="r">${esc(x.date)}${x.days_to < 0 ? '<div class="small mut">kan redan ha kommit</div>' : ''}</td></tr>`).join('')}</table>` : '<div class="quiet">Inga väntade rapporter bland dina amerikanska aktier.</div>'}
+      <div class="small mut">Datumen är uppskattade från tidigare år${r.est_accuracy && r.est_accuracy.n ? ` (rätt inom ±${r.window} dagar i ${p0(r.est_accuracy.within7)} av ${fmt(r.est_accuracy.n, 0)} gamla rapporter)` : ''}. Svenska bolag saknas.</div>
+      <h3>Hela USA-börsen</h3><div class="small mut">${fmt(s.universe, 0)} aktier hämtade, ${fmt(s.scanned, 0)} med tillräcklig omsättning skannade, ${fmt(s.total_hits, 0)} träffar. Stängning ${esc(s.as_of)}. Aktier som finns i appen visas först.</div>
+      <div class="seg tmseg">${['alla', ...Object.keys(SETUPS)].map(k => `<button data-rset="${k}" class="${S.rset === k ? 'on' : ''}">${k === 'alla' ? 'Alla' : SETUPS[k]}</button>`).join('')}</div>
+      ${e ? `<div class="planline">Mönstret i historiken: 5 dagar senare ${pct(e.excess2012 * 100)} jämfört med snittaktien sedan 2012. ${esc(e.text)}</div>` : '<div class="planline">Inget av mönstren har gett någon användbar fördel mot snittaktien sedan 2012. Använd listan för idéer, inte som köpläge.</div>'}
+      ${rows ? `<div style="overflow-x:auto"><table class="bulltbl"><tr><th>Aktie</th><th>Namn</th><th>Mönster</th><th class="r">Kurs USD</th><th class="r">RSI</th></tr>${rows}</table></div>` : '<div class="mut">Inga träffar.</div>'}
+      <h3>Vad USA:s politiker handlar</h3><div class="small mut">Från representanthusets offentliga register sedan ${esc(c.since)}. Affärerna redovisas ofta veckor i efterhand, så kursen kan redan ha rört sig.${c.unread ? ` ${c.unread} inskannade blanketter gick inte att läsa.` : ''} Senaten ingår inte.</div>
+      <div class="seg tmseg"><button data-rtr="stock" class="${S.rtr === 'stock' ? 'on' : ''}">Bara aktier</button><button data-rtr="all" class="${S.rtr === 'all' ? 'on' : ''}">Allt</button></div>${cr.length ? congressTable(cr) : '<div class="mut">Inga affärer.</div>'}`;
+    el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
+    el.querySelectorAll('[data-rset]').forEach(b => b.onclick = () => { S.rset = b.dataset.rset; draw(); });
+    el.querySelectorAll('[data-rtr]').forEach(b => b.onclick = () => { S.rtr = b.dataset.rtr; draw(); });
+  };
+  draw();
 }
 async function bullModal(aid, name) {
   let r; try { r = await api('/api/bulls/' + encodeURIComponent(aid)); } catch (e) { alert(e.message); return; }
@@ -531,6 +606,7 @@ async function renderDeals() {
   box.innerHTML = `<div class="dealsbox">${head}${body}<div class="small mut dl-foot">Inga order läggs av appen – du köper själv hos Avanza och trycker sedan ”Jag köpte”. Planen är ingen prognos och ingen garanti.</div></div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   box.querySelectorAll('[data-bull]').forEach(b => b.onclick = () => bullModal(b.dataset.bull, b.dataset.bn));
+  box.querySelectorAll('[data-tm]').forEach(b => b.onclick = () => timeMachineModal(b.dataset.tm, b.dataset.tn));
   box.querySelectorAll('[data-dbought]').forEach(b => b.onclick = async () => { const d = r.deals.find(x => x.asset_id === b.dataset.dbought); const L = S.lev[d.asset_id];
     try { const p = await api(`/api/asset/${d.asset_id}/playbook${L ? '?lev=' + L : ''}`); boughtModal({ id: d.asset_id, name: d.name }, p); } catch (e) { alert(e.message); } });
 }
@@ -758,12 +834,13 @@ async function pollOverview() {
 }
 
 /* detail tabs under chart */
-const DGROUPS = { analysis: 1, lev: 1 };
+const DGROUPS = { analysis: 1, lev: 1, news: 1 };
 function renderDetail() {
   const a = S.analysis, el = $('#detailBody');
   if (!a) return;
   if (!a.ok) { el.innerHTML = a.pending ? `<div class="mut">${esc(a.error)}</div>` : `<div class="errbox">${esc(a.error || 'Ingen analys')}</div>`; return; }
-  if (S.detailTab === 'lev') detailPlan(a, el); else detailSummary(a, el);
+  if (S.detailTab === 'news') { const k = a.asset_id + ':' + Math.floor(Date.now() / 6e5); if (S.newsKey !== k || !el.querySelector('.nwbox')) { S.newsKey = k; detailNews(a, el); } }      // ritas inte om vid varje analysuppdatering
+  else if (S.detailTab === 'lev') detailPlan(a, el); else detailSummary(a, el);
 }
 
 /* right column */
@@ -1218,7 +1295,7 @@ function renderPage() {
   if (p === 'home') return renderHome();
   if (p === 'hist') return renderHistory();
   if (p === 'lab') return renderLab();
-  const m = { fwd: [' Framåttest', renderForward], events: [' Notiser', async b => { await renderEvents(b); const d = document.createElement('div'); d.id = 'riskBox'; b.appendChild(d); try { await renderRisk(d); } catch (e) { d.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; } }], research: [' Bevis', async b => { for (const f of [renderResearch, renderCalib, renderIntraday]) { try { await f(b); } catch (e) { b.insertAdjacentHTML('beforeend', `<div class="errbox">${esc(e.message)}</div>`); } } }], learn: [' Lär dig', renderLearn] }[p];
+  const m = { radar: [' Radar', renderRadar], fwd: [' Framåttest', renderForward], events: [' Notiser', async b => { await renderEvents(b); const d = document.createElement('div'); d.id = 'riskBox'; b.appendChild(d); try { await renderRisk(d); } catch (e) { d.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; } }], research: [' Bevis', async b => { for (const f of [renderResearch, renderCalib, renderIntraday]) { try { await f(b); } catch (e) { b.insertAdjacentHTML('beforeend', `<div class="errbox">${esc(e.message)}</div>`); } } }], learn: [' Lär dig', renderLearn] }[p];
   if (!m) return renderHome();
   const b = wrap(m[0]); Promise.resolve(m[1](b)).catch(e => { b.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; });
 }
@@ -1232,7 +1309,7 @@ document.addEventListener('click', e => { if (!e.target.closest('.lay-wrap')) $(
   if (!S.overview?.assets.find(a => a.id === S.assetId)) S.assetId = S.overview?.assets[0]?.id;
   renderAssets(); renderChatChips();
   // Sidan visas FÖRST. Diagram, analys och chatthistorik laddas efteråt utan att blockera (förut väntade Översikt på första tillgångens diagram + analys – minuter på en långsam server).
-  if (isSimple()) { const sp = localStorage.getItem('cc.page'); S.page = ['home', 'hist', 'lab', 'fwd', 'events', 'research'].includes(sp) ? sp : 'home'; showHome(true); renderPage(); }
+  if (isSimple()) { const sp = localStorage.getItem('cc.page'); S.page = ['home', 'radar', 'hist', 'lab', 'fwd', 'events', 'research'].includes(sp) ? sp : 'home'; showHome(true); renderPage(); }
   else showHome(false);
   setInterval(() => { if (S.home && S.page === 'home') renderHome(); }, 60000);
   pollScanner(); setInterval(pollOverview, 20000); setInterval(pollScanner, 45000);

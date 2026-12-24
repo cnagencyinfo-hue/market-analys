@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 
-from . import db, events_cal, forward, hours, playbook, risk, strategies
+from . import db, events_cal, forward, hours, playbook, radar, risk, strategies
 
 TOP_N = 3
 FOCUS = ("nasdaq-100", "xixic")        # användarens huvudfokus (Avanzas BULL NASDAQ följer sannolikt Nasdaq 100): vid lika läge och delad risk går dessa först
@@ -75,7 +75,7 @@ def _card(c: dict, verdict: str, blocks: list[str], rank: int | None) -> dict:
         "days_to_target": ({"median": tm["median"], "hit_share": tm["hit_share"]} if tm else None),
         "strategy": sf["name"], "venue_open": c["venue"]["ok"], "venue_reasons": c["venue"].get("reasons", []),
         "edge": ({"excess": edge["excess"], "ci": edge["ci"], "confirmed": edge["ci"][0] > 0} if edge else None),
-        "history": hist,
+        "history": hist, "report": radar.report_risk(c["asset_id"], sf["hold"]),
         "honesty": ("Fördel mot slumpköp: ej bekräftad – ta det som en möjlighet, inte en säker signal." if not edge or edge["ci"][0] <= 0
                     else "Fördel mot slumpköp syns i historiken men är osäker och kan försvinna."),
     }

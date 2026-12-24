@@ -14,9 +14,15 @@ jobs:
         with: { python-version: "3.12", cache: pip }
       - run: pip install -r requirements.txt
       - run: PYTHONPATH=. python scripts/intraday_refresh.py
+      - name: Radar (USA-skanning, kongressaffärer, rapporter)
+        continue-on-error: true            # en källa som ligger nere får inte stoppa intradagsdatan
+        timeout-minutes: 30
+        run: |
+          command -v pdftotext || (sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils)
+          PYTHONPATH=. python scripts/radar_refresh.py
       - name: Checka in om ny data finns
         run: |
           git config user.name "intraday-bot"
           git config user.email "bot@users.noreply.github.com"
-          git add analyst/static_data/intraday_seed.csv.gz
-          git diff --cached --quiet || (git commit -m "Intradagsdata: daglig uppdatering" && git push)
+          git add analyst/static_data/intraday_seed.csv.gz analyst/static_data/radar.json.gz
+          git diff --cached --quiet || (git commit -m "Intradagsdata: daglig uppdatering" && git pull --rebase -q && git push)
