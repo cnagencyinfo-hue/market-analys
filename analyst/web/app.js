@@ -530,6 +530,45 @@ function congressTable(rows) {
   const ty = { P: '<span class="up">Köp</span>', S: '<span class="dn">Sälj</span>', E: 'Byte' };
   return `<div style="overflow-x:auto"><table class="bulltbl rdr"><tr><th>Ledamot</th><th>Affär</th><th>Tillgång</th><th class="r">Belopp</th><th>Handlat</th><th>Redovisat</th></tr>${rows.map(c => `<tr><td>${esc((c.member || '').replace(/^Hon\. /, ''))}</td><td>${ty[c.type] || esc(c.type)}${c.option ? ' <span class="small mut">option</span>' : ''}</td><td>${c.asset_id ? `<button class="btn sec small" data-open="${esc(c.asset_id)}">${esc(c.ticker)}</button>` : esc(c.ticker || '')} <span class="small mut">${esc(c.asset)}</span></td><td class="r">${spanUsd(c)}</td><td class="nw">${esc(c.date)}</td><td class="nw">${extLink(c.url, esc(c.filed))}</td></tr>`).join('')}</table></div>`;
 }
+/* Nasdaq-sidan: fokusläget, resten av dagen uppspelad 10 000 gånger, videons regel med facit, dagsrytm och nyheter */
+function dayChart(d) {
+  const small = innerWidth < 700, W = small ? 340 : 640, H = small ? 230 : 270, L = 4, R = small ? 62 : 70, T = 12, B = 24, n = d.bars - 1;
+  const all = d.band.flat().concat(d.actual, d.plan ? [d.plan.stop, d.plan.target] : []), lo = Math.min(...all), hi = Math.max(...all);
+  const x = i => L + i / n * (W - L - R), y = v => T + (hi - v) / (hi - lo || 1) * (H - T - B), at = (q, i) => `${x(d.k + i).toFixed(1)},${y(d.band[i][q]).toFixed(1)}`, ix = d.band.map((_, i) => i);
+  const area = (a, b, o) => `<polygon fill="var(--acc)" fill-opacity="${o}" points="${ix.map(i => at(a, i)).join(' ')} ${ix.slice().reverse().map(i => at(b, i)).join(' ')}"/>`;
+  const e = d.band[ix.length - 1], lab = (v, t) => `<text x="${W - R + 6}" y="${y(v) + 4}" class="tmlab">${t}</text>`, pc = v => { const q = (v / d.start - 1) * 100; if (Math.abs(q) < 0.05) return '0 %'; return (q >= 0 ? '+' : '−') + fmt(Math.abs(q), 1) + ' %'; };
+  return `<svg class="tmsvg" id="dayFan" viewBox="0 0 ${W} ${H}" role="img" aria-label="Nasdaq under dagen med simulerat spann till stängning">${area(0, 4, .14)}${area(1, 3, .22)}
+    ${d.plan ? ['target', 'stop'].map(k => `<line x1="${L}" x2="${W - R}" y1="${y(d.plan[k])}" y2="${y(d.plan[k])}" stroke="var(--${k === 'target' ? 'up' : 'dn'})" stroke-width="1.5" stroke-dasharray="5 4"/>`).join('') : ''}
+    <polyline fill="none" stroke="var(--tx)" stroke-width="2" stroke-linejoin="round" points="${d.actual.map((v, i) => x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ')}"/>
+    <circle cx="${x(d.k)}" cy="${y(d.start)}" r="4.5" fill="var(--acc)" stroke="var(--p1)" stroke-width="2"/>${lab(e[4], pc(e[4]))}${lab(e[2], pc(e[2]))}${lab(e[0], pc(e[0]))}
+    <text x="${L}" y="${H - 6}" class="tmlab">15:30</text><text x="${W - R}" y="${H - 6}" class="tmlab" text-anchor="end">${esc(d.end_time)}</text></svg>
+    <div class="tmleg"><span><i style="background:var(--tx)"></i>Verklig kurs</span><span><i style="background:var(--acc);opacity:.45"></i>Hälften av uppspelningarna</span><span><i style="background:var(--acc);opacity:.2"></i>9 av 10 uppspelningar</span>${d.plan ? '<span><i style="background:var(--up)"></i>Mål</span><span><i style="background:var(--dn)"></i>Stop</span>' : ''}</div>`;
+}
+async function renderNasdaq(el) {
+  el.innerHTML = '<div id="focusBox"></div><div id="nqMode"></div><div id="nqDay"><div class="mut">Spelar upp Nasdaq-dagen…</div></div><div id="nqNews"></div>';
+  renderFocus();
+  const mode = m => { const b = $('#nqMode'); if (!b) return; b.innerHTML = `<div class="planline"><b>${m === 'nasdaq' ? 'Bara Nasdaq ger köplägen och köpnotiser.' : 'Alla tillgångar ger köplägen och köpnotiser.'}</b> Larm om affärer du redan har kommer alltid.
+      <div class="seg tmseg"><button data-fm="nasdaq" class="${m === 'nasdaq' ? 'on' : ''}">Bara Nasdaq</button><button data-fm="alla" class="${m === 'alla' ? 'on' : ''}">Alla tillgångar</button></div>
+      <div class="small mut">Nasdaq ger ungefär 1–2 köplägen i månaden. Per affär har det historiskt gett lika mycket som resten, men skillnaden mot noll är inte säker.</div></div>`;
+    b.querySelectorAll('[data-fm]').forEach(q => q.onclick = async () => { try { mode((await api('/api/focus/mode', { method: 'POST', body: { mode: q.dataset.fm } })).mode); } catch (e) { alert(e.message); } }); };
+  api('/api/deals').then(r => mode(r.focus_mode || 'nasdaq')).catch(() => mode('nasdaq'));
+  api('/api/asset/nasdaq-100/news').then(r => { const b = $('#nqNews'); if (b) b.innerHTML = `<h3>Nyheter om Nasdaq</h3>${r.news.error ? `<div class="small mut">${esc(r.news.error)}</div>` : ''}${r.news.items.slice(0, 8).map(n => `<div class="nwrow">${extLink(n.link, esc(n.title))}<span class="small mut">${ago(n.age_s)} · ${esc(n.source.replace(/^www\./, ''))}</span></div>`).join('') || '<div class="mut">Inga rubriker.</div>'}`; }).catch(() => {});
+  let d; try { d = await api('/api/nasdaq/day'); } catch (e) { $('#nqDay').innerHTML = `<div class="quiet">${esc(e.message)}</div>`; return; }
+  const box = $('#nqDay'); if (!box) return;
+  if (!d.available) { box.innerHTML = `<div class="quiet">Kan inte spela upp dagen: ${esc(d.reason)}.</div>`; return; }
+  const h = d.history, p = d.plan, s = x => (x >= 0 ? '+' : '−') + fmt(Math.abs(x), 1) + ' %', mx = Math.max(...d.rhythm.map(q => q.range)), res = { target: 'målet nåddes', stop: 'stoppen nåddes', neither: 'varken mål eller stop' };
+  box.innerHTML = `<h3>${d.live ? `Resten av dagen, från kl ${esc(d.start_time)}` : `Repris av senaste hela börsdagen, ${esc(d.date)}`}</h3>
+    <div class="small mut">${d.live ? `Kursen är ${ago(d.age_s)} gammal.` : `Börsen är stängd eller har precis öppnat. Uppspelningen startar kl ${esc(d.start_time)} och den vita linjen visar vad som verkligen hände.`}</div>
+    ${dayChart(d)}
+    <div class="planline">Från kl ${esc(d.start_time)} slutade 9 av 10 uppspelningar mellan <b>${s(d.end_pct[0])}</b> och <b>${s(d.end_pct[2])}</b> vid stängning. ${fmt(d.p_up * 100, 0)} % slutade högre. Det säger hur mycket Nasdaq kan röra sig, inte åt vilket håll.</div>
+    <h3>Regeln från videon, testad på Nasdaq</h3>
+    <div class="small mut">Köp när kursen stänger över de första 15 minuternas högsta. Stop mitt i intervallet, mål lika långt upp.</div>
+    ${p ? `<div class="d-plan"><div><span>Ingång kl ${esc(p.time)}</span><b>${fmt(p.entry, 0)}</b></div><div><span>Mål</span><b class="up">${fmt(p.target, 0)}</b><em>${p0(p.p_target)} av uppspelningarna</em></div><div><span>Stop</span><b class="dn">${fmt(p.stop, 0)}</b><em>${p0(p.p_stop)} av uppspelningarna</em></div><div><span>Så gick det</span><b>${p.result ? res[p.result] : 'pågår'}</b></div></div>` : `<div class="quiet">Regeln har inte slagit till ${d.live ? 'än i dag' : 'den dagen'}. Den kräver en stängning över ${fmt(d.opening.hi, 0)}.</div>`}
+    <div class="tmverd ${h.ci_r && h.ci_r[0] > 0 ? 'better' : h.ci_r && h.ci_r[1] < 0 ? 'worse' : ''}">Facit på ${h.days} riktiga dagar: regeln slog till ${h.n} gånger. ${h.target} nådde målet, ${h.stop} stoppades och ${h.neither} blev inget av det. ${h.ci_r && h.ci_r[0] > 0 ? 'Det ser bättre ut än noll, men det är få dagar.' : h.ci_r && h.ci_r[1] < 0 ? 'Den har förlorat pengar.' : 'Det går inte att skilja från en slantsingling, så appen använder den inte som köpsignal.'}</div>
+    <h3>När rör sig Nasdaq mest?</h3><div class="small mut">Genomsnittligt spann per halvtimme, svensk tid.</div>
+    <div class="rhy">${d.rhythm.map(q => `<div title="${esc(q.t)}: ${fmt(q.range, 2)} %"><span>${esc(q.t)}</span><i style="width:${(q.range / mx * 100).toFixed(1)}%"></i><b>${fmt(q.range, 2)} %</b></div>`).join('')}</div>
+    <div class="small mut">Bygger på Nasdaq 100-terminen, ${h.days} dagar (${esc(d.from)} till ${esc(d.to)}), och växer med en dag varje börsdag. ${d.coverage != null ? `Kontroll: stängningen hamnade i spannet ${p0(d.coverage)} av dagarna, målet är 90 %. ` : ''}Simulering, ingen prognos.</div>`;
+}
 const SETUPS = { breakout_20d: 'Utbrott (20 dagar)', bull_flag: 'Flagga', reclaim_ma20: 'Över 20-dagarssnitt', oversold: 'Översåld', oversold_bounce: 'Studs från översåld' };
 async function renderRadar(el) {
   const r = await api('/api/radar');
@@ -586,7 +625,7 @@ async function renderFocus() {
   const mk = f.tradable ? '<span class="up small">● BULL öppen</span>' : `<span class="mut small">● ${esc((f.reasons && f.reasons[0]) || 'stängd')}</span>`;
   box.innerHTML = `<div class="focusbox"><div class="fb-top"><b>Nasdaq 100 – i fokus</b> ${st} ${mk}${f.price ? `<span class="mut small"> · ${fmt(f.price)} ${f.change_pct != null ? `(<span class="${f.change_pct >= 0 ? 'up' : 'dn'}">${f.change_pct >= 0 ? '+' : '−'}${fmt(Math.abs(f.change_pct), 2)} %</span>)` : ''}</span>` : ''}
     <button class="btn sec small" data-open="${esc(f.asset_id)}">Diagram</button></div>
-    <div class="small mut">${f.next_month_turn ? `Nästa kända signaldag (månadsskifte): <b>${esc(f.next_month_turn)}</b> (USA:s kalender; notis ca 20 min före stängning). ${f.next_month_turn_note ? esc(f.next_month_turn_note) + ' ' : ''}` : ''}${h ? 'Historik (in-sample, före spread): ' + h + '.' : ''} Nasdaq går först i listan när flera lägen konkurrerar om samma risk.</div>
+    <div class="small mut">${f.next_month_turn ? `Nästa kända signaldag (månadsskifte): <b>${esc(f.next_month_turn)}</b> (USA:s kalender; notis ca 20 min före stängning). ${f.next_month_turn_note ? esc(f.next_month_turn_note) + ' ' : ''}` : ''}${h ? 'Historik (in-sample, före spread): ' + h + '.' : ''}</div>
     ${f.log ? `<div class="small" style="margin-top:6px"><b>Loggbok</b> (automatisk, ren framåtstatistik): ${f.log.counts.signals} signaler loggade, ${f.log.counts.resolved} avgjorda${f.log.summary && f.log.summary.n ? `, vinst i ${fmt(f.log.summary.win * 100, 0)} % (${fmt(f.log.summary.win_ci[0] * 100, 0)}–${fmt(f.log.summary.win_ci[1] * 100, 0)} %)` : ''}, ${f.log.counts.taken_by_you} av dina egna affärer. ${f.log.counts.resolved < 30 ? '<span class="mut">Under 30 avgjorda säger siffrorna lite.</span>' : ''} <button class="btn sec small" id="logOpen">Visa loggboken</button></div>` : ''}</div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   const lo = $('#logOpen'); if (lo) lo.onclick = () => logModal(f.asset_id, f.name);
@@ -602,8 +641,9 @@ async function renderDeals() {
   else if (r.deals.length) body = `<div class="dealgrid">${r.deals.map(d => dealCard(d)).join('')}</div>${r.more ? `<div class="small mut">+${r.more} fler lägen finns under Fullständiga planer.</div>` : ''}`;
   else if (r.waiting.length) body = `<div class="quiet"><b>Köpläge finns men marknaden är stängd.</b> ${esc((r.venue && r.venue.reason) || '')}${r.venue && r.venue.next_open ? ` Öppnar ${esc(_hhmm(r.venue.next_open))}.` : ''} Notisen kommer när det går att handla.</div><div class="dealgrid">${r.waiting.map(d => dealCard(d)).join('')}</div>`;
   else if (r.held.length) body = `<div class="quiet"><b>Köpläge finns, men dina riskregler säger vänta.</b></div><div class="dealgrid">${r.held.map(d => dealCard(d)).join('')}</div>`;
-  else body = '<div class="quiet"><b>Inget köpläge just nu – avvakta.</b> Att inte handla är också ett beslut. Notis kommer när något går in i köpläge och går att handla.</div>';
-  box.innerHTML = `<div class="dealsbox">${head}${body}<div class="small mut dl-foot">Inga order läggs av appen – du köper själv hos Avanza och trycker sedan ”Jag köpte”. Planen är ingen prognos och ingen garanti.</div></div>`;
+  else body = `<div class="quiet"><b>Inget köpläge just nu – avvakta.</b> Att inte handla är också ett beslut. Notis kommer när ${r.focus_mode === 'alla' ? 'något' : 'Nasdaq'} går in i köpläge och går att handla.</div>`;
+  const out = r.outside || [], hid = out.length ? `<div class="small mut">${out.length} ${out.length === 1 ? 'läge' : 'lägen'} i andra tillgångar visas inte, eftersom du fokuserar på Nasdaq (${esc(out.slice(0, 4).join(', '))}${out.length > 4 ? ' m.fl.' : ''}). Ändra under fliken Nasdaq.</div>` : '';
+  box.innerHTML = `<div class="dealsbox">${head}${body}${hid}<div class="small mut dl-foot">Inga order läggs av appen – du köper själv hos Avanza och trycker sedan ”Jag köpte”. Planen är ingen prognos och ingen garanti.</div></div>`;
   box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => selectAsset(b.dataset.open));
   box.querySelectorAll('[data-bull]').forEach(b => b.onclick = () => bullModal(b.dataset.bull, b.dataset.bn));
   box.querySelectorAll('[data-tm]').forEach(b => b.onclick = () => timeMachineModal(b.dataset.tm, b.dataset.tn));
@@ -1295,7 +1335,7 @@ function renderPage() {
   if (p === 'home') return renderHome();
   if (p === 'hist') return renderHistory();
   if (p === 'lab') return renderLab();
-  const m = { radar: [' Radar', renderRadar], fwd: [' Framåttest', renderForward], events: [' Notiser', async b => { await renderEvents(b); const d = document.createElement('div'); d.id = 'riskBox'; b.appendChild(d); try { await renderRisk(d); } catch (e) { d.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; } }], research: [' Bevis', async b => { for (const f of [renderResearch, renderCalib, renderIntraday]) { try { await f(b); } catch (e) { b.insertAdjacentHTML('beforeend', `<div class="errbox">${esc(e.message)}</div>`); } } }], learn: [' Lär dig', renderLearn] }[p];
+  const m = { nasdaq: [' Nasdaq', renderNasdaq], radar: [' Radar', renderRadar], fwd: [' Framåttest', renderForward], events: [' Notiser', async b => { await renderEvents(b); const d = document.createElement('div'); d.id = 'riskBox'; b.appendChild(d); try { await renderRisk(d); } catch (e) { d.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; } }], research: [' Bevis', async b => { for (const f of [renderResearch, renderCalib, renderIntraday]) { try { await f(b); } catch (e) { b.insertAdjacentHTML('beforeend', `<div class="errbox">${esc(e.message)}</div>`); } } }], learn: [' Lär dig', renderLearn] }[p];
   if (!m) return renderHome();
   const b = wrap(m[0]); Promise.resolve(m[1](b)).catch(e => { b.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; });
 }
@@ -1309,7 +1349,7 @@ document.addEventListener('click', e => { if (!e.target.closest('.lay-wrap')) $(
   if (!S.overview?.assets.find(a => a.id === S.assetId)) S.assetId = S.overview?.assets[0]?.id;
   renderAssets(); renderChatChips();
   // Sidan visas FÖRST. Diagram, analys och chatthistorik laddas efteråt utan att blockera (förut väntade Översikt på första tillgångens diagram + analys – minuter på en långsam server).
-  if (isSimple()) { const sp = localStorage.getItem('cc.page'); S.page = ['home', 'radar', 'hist', 'lab', 'fwd', 'events', 'research'].includes(sp) ? sp : 'home'; showHome(true); renderPage(); }
+  if (isSimple()) { const sp = localStorage.getItem('cc.page'); S.page = ['home', 'nasdaq', 'radar', 'hist', 'lab', 'fwd', 'events', 'research'].includes(sp) ? sp : 'home'; showHome(true); renderPage(); }
   else showHome(false);
   setInterval(() => { if (S.home && S.page === 'home') renderHome(); }, 60000);
   pollScanner(); setInterval(pollOverview, 20000); setInterval(pollScanner, 45000);

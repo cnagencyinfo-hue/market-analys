@@ -444,3 +444,4 @@ body.simple #chartWrap{flex:1 1 auto;min-height:240px}
 .nwrow{display:flex;flex-direction:column;gap:1px;padding:6px 0;border-bottom:1px solid var(--bd)}.nwrow a{color:var(--tx);text-decoration:none}.nwrow a:hover{color:var(--acc)}
 .tmseg{flex-wrap:wrap;margin:8px 0;width:max-content;max-width:100%}
 .rdr td.r,.rdr td.nw{white-space:nowrap}.rdr a{color:var(--acc)}
+.rhy{display:grid;gap:3px;margin:6px 0}.rhy div{display:grid;grid-template-columns:44px 1fr 58px;align-items:center;gap:8px;font-size:12px}.rhy span{color:var(--mut)}.rhy i{display:block;height:9px;border-radius:0 4px 4px 0;background:var(--acc)}.rhy b{font-weight:500;text-align:right}

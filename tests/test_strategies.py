@@ -87,6 +87,7 @@ PK = {"validated": True, "strategy": "brytning20", "stop_atr": 1.5, "target_atr"
 
 
 def test_live_signal_plan_and_push_with_product_name(tdb, monkeypatch):
+    db.set_setting("focus_mode", "alla")                                   # testar reglerna för alla tillgångar, inte Nasdaq-filtret
     from analyst import hours
     monkeypatch.setattr(hours, "tradable", lambda *a, **k: {"ok": True, "reasons": [], "underlying_open": True})
     _seed("gx", series(500, 2, jump=True))
@@ -155,6 +156,7 @@ def test_partial_bar_is_not_a_signal(tdb):
 
 
 def test_deals_list_matches_push_rules(tdb, monkeypatch):
+    db.set_setting("focus_mode", "alla")                                   # testar reglerna för alla tillgångar, inte Nasdaq-filtret
     from analyst import deals, hours
     _seed("gx", series(500, 2, jump=True))
     strategies._CACHE["v"] = {"per_asset": {"gx": PK}, "selection_test": {"n": 217, "picked_oos_excess_mean": 0.0001}}
@@ -234,6 +236,7 @@ def test_override_is_logged_not_executed(tdb):
 
 
 def test_signal_logbook_is_automatic_and_never_downgrades(tdb, monkeypatch):
+    db.set_setting("focus_mode", "alla")                                   # testar reglerna för alla tillgångar, inte Nasdaq-filtret
     from analyst import hours, memory
     _seed("gx", series(500, 2, jump=True))
     strategies._CACHE["v"] = {"per_asset": {"gx": PK}, "selection_test": {"n": 217, "picked_oos_excess_mean": 0.0001}}

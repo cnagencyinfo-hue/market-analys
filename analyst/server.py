@@ -1102,6 +1102,24 @@ def focus_view():
     return deals.focus(md)
 
 
+class FocusIn(BaseModel):
+    mode: str = Field(pattern="^(nasdaq|alla)$")
+
+
+@app.post("/api/focus/mode")
+def focus_mode_set(f: FocusIn):
+    from . import deals
+    db.set_setting("focus_mode", f.mode)
+    return {"mode": deals.focus_mode()}
+
+
+@app.get("/api/nasdaq/day")
+def nasdaq_day():
+    """Nasdaq-dagen: 10 000 uppspelningar av resten av dagen på sparade 5-minutersstaplar, med facit. Ingen köpsignal."""
+    from . import nasdaqday
+    return nasdaqday.view()
+
+
 class OverrideIn(BaseModel):
     asset_id: str = Field(max_length=60)
     name: str = Field(max_length=80)

@@ -53,8 +53,21 @@ _DIRECT_TRY: dict = {}                                                  # senast
 _DIRECT_SENT: dict = {}                                                 # reservutskick: samma larm högst en gång per timme (annars upprepas det varje bevakningsvarv)
 
 
+FOCUS_KINDS = ("hot_new", "fast_move", "proposal_stop")      # brus om andra tillgångar. Larm om dina positioner och egna bevakningar rörs aldrig
+
+
+def _outside_focus(aid: str) -> bool:
+    try:
+        from . import deals
+        return not deals.in_focus(aid) and not db.one("SELECT 1 x FROM positions WHERE asset_id=? AND state IN ('open','PENDING')", (aid,))
+    except Exception:  # noqa: BLE001 – vid tvekan skickas larmet
+        return False
+
+
 def _alarm(kind: str, msg: str, sev: str, asset_id=None, proposal_id=None, position_id=None, dedupe: str | None = None):
     """Skriver händelsen (som sedan pushas). Går det inte att skriva (full disk, låst/trasig databas) skickas larmet direkt – ett STOP-larm får aldrig utebli tyst."""
+    if kind in FOCUS_KINDS and sev == "high" and asset_id and _outside_focus(asset_id):
+        sev = "medium"                                                                         # syns i listan under Notiser men skickas inte till mobilen
     try:
         return db.event(kind, msg, sev, asset_id, proposal_id, position_id, dedupe=dedupe)
     except Exception:  # noqa: BLE001
@@ -227,7 +240,10 @@ def check_strategy_signals(md) -> int:
     kr = lambda x: f"{x:,.0f}".replace(",", " ")
     for c in _waiting:                                                                             # loggbok: signalen finns även om marknaden är stängd
         memory.log_signal(c["asset_id"], c["pk"]["name"], c["sf"], c["lev"], c["z"]["stake"], "väntar på öppning")
-    picked = risk.pick_buys(cands)
+    for c in cands:                                                                                # fortsätt lära av alla tillgångar, men pusha bara det du fokuserar på
+        if not deals.in_focus(c["asset_id"]):
+            memory.log_signal(c["asset_id"], c["pk"]["name"], c["sf"], c["lev"], c["z"]["stake"], "utanför Nasdaq-fokus")
+    picked = risk.pick_buys([c for c in cands if deals.in_focus(c["asset_id"])])
     for c in picked:
         if not c["allowed"]:
             memory.log_signal(c["asset_id"], c["pk"]["name"], c["sf"], c["lev"], c["z"]["stake"], "blockerad av riskregel: " + (c["blocks"][0] if c["blocks"] else ""))
@@ -275,7 +291,7 @@ def check_month_turn(md, now=None) -> int:
     cands, closed = [], []
     for aid in (a for a in deals.FOCUS + tuple(k for k in t["per_asset"] if k not in deals.FOCUS) if a in t["per_asset"]):
         pk = t["per_asset"][aid]
-        if not pk.get("validated") or not any(x["strategy"] == "manadsskifte" for x in strategies._alts(pk)):
+        if not deals.in_focus(aid) or not pk.get("validated") or not any(x["strategy"] == "manadsskifte" for x in strategies._alts(pk)):
             continue
         if (db.one("SELECT yahoo FROM assets WHERE id=?", (aid,)) or {}).get("yahoo") not in hours.US_INDEX:
             continue

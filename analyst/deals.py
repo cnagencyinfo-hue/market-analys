@@ -15,6 +15,16 @@ TOP_N = 3
 FOCUS = ("nasdaq-100", "xixic")        # användarens huvudfokus (Avanzas BULL NASDAQ följer sannolikt Nasdaq 100): vid lika läge och delad risk går dessa först
 
 
+
+def focus_mode() -> str:
+    """'nasdaq' (standard): bara Nasdaq ger köplägen och köpnotiser. 'alla': alla tillgångar tävlar om platserna som förut."""
+    return "alla" if db.setting("focus_mode", "nasdaq") == "alla" else "nasdaq"
+
+
+def in_focus(aid: str) -> bool:
+    return aid in FOCUS or focus_mode() == "alla"
+
+
 def _order(c: dict) -> tuple:
     f = FOCUS.index(c["asset_id"]) if c["asset_id"] in FOCUS else len(FOCUS)
     return (f, -c["prio"])
@@ -84,12 +94,14 @@ def _card(c: dict, verdict: str, blocks: list[str], rank: int | None) -> dict:
 def build(md) -> dict:
     """Skärmens data. Ingen kandidat => tydligt 'avvakta' (att inte handla är ett beslut)."""
     prof = risk.profile()
-    out = {"ts": int(time.time()), "deals": [], "waiting": [], "held": [], "blackout": None}
+    out = {"ts": int(time.time()), "deals": [], "waiting": [], "held": [], "blackout": None, "focus_mode": focus_mode(), "outside": []}
     if events_cal.blackout(prof):
         out["blackout"] = "Stor händelse (t.ex. räntebesked) är nära enligt dina regler – inga nya köp föreslås."
         out["verdict"] = "AVVAKTA"
         return out
     cands, waiting = candidates(md)
+    out["outside"] = [c["pk"]["name"] for c in cands + waiting if not in_focus(c["asset_id"])]              # dolda lägen utanför fokus: nämns, räknas inte
+    cands, waiting = ([c for c in x if in_focus(c["asset_id"])] for x in (cands, waiting))
     picked = risk.pick_buys(cands)
     rank = 0
     for c in picked:

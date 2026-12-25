@@ -175,6 +175,7 @@ def test_percentiles_are_per_group_and_need_enough_members():
 
 
 def test_new_hot_entries_trigger_one_event_per_day_and_first_run_is_silent(tdb, monkeypatch):
+    db.set_setting("focus_mode", "alla")                                   # testar reglerna för alla tillgångar, inte Nasdaq-filtret
     from analyst import monitor
 
     def fake_rank(md, force=False):

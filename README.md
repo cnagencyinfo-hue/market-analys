@@ -164,3 +164,8 @@ Byggt efter en genomgång av [day-trader-skill](https://github.com/Jakeschincari
 - **Radar** (`analyst/radar.py`, `scripts/radar_refresh.py`): USA-skanning, affärer i representanthuset och kvartalsrapporter byggs en gång per dygn av `.github/workflows/intraday.yml`. Rapportdatum är uppskattade. Mönstren i skanningen är testade med `tools/setup_study.py` och gav ingen användbar fördel, därför är listan aldrig en köpsignal.
 - **Rapportvarning** visas på affärsrutan och i köpnotisen när en rapport kan komma medan affären är öppen.
 - Appen lägger fortfarande aldrig några order. `trader-broker` är en fristående skill som kräver en egen Alpaca-koppling och ett skrivet "yes".
+
+## Nasdaq i fokus
+
+- **Fokusläge** (`deals.focus_mode`, standard `nasdaq`): bara Nasdaq 100 och Nasdaq Composite ger köplägen och köpnotiser. Andra tillgångar loggas fortfarande så att lärandet fortsätter, och larm om egna positioner skickas alltid. Byt under fliken Nasdaq. Uppspelning 10 år, x5 på 5 000 kr: Nasdaq +70 kr per affär (95 %: −32 till +179, 276 affärer), allt annat +73 kr.
+- **Nasdaq-dagen** (`analyst/nasdaqday.py`): videons Time Machine-teknik på Nasdaq 100-terminens sparade 5-minutersstaplar. Varje uppspelning drar gamla staplar från samma tid på dagen (±2), 10 000 gånger, utan inbyggd riktning. Facit räknas på riktiga dagar, med dagen själv borttagen. Bara förståelse, aldrig köpsignal.
