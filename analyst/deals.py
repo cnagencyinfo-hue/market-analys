@@ -70,7 +70,7 @@ def _card(c: dict, verdict: str, blocks: list[str], rank: int | None) -> dict:
     cls = playbook.asset_class(c["grp"])
     gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
     tm = forward.time_to_target(cls, sf["name"], compute=False)
-    edge = forward.cached_edge(cls, sf["name"])
+    edge = forward.edge_for(cls, sf.get("strategy"), sf["name"], c["asset_id"])
     try:
         from . import memory
         hist = memory.similar_note(c["asset_id"]).strip()
@@ -84,9 +84,9 @@ def _card(c: dict, verdict: str, blocks: list[str], rank: int | None) -> dict:
         "gain_kr": gain, "loss_kr": loss, "reward_risk": risk_per_gain, "risk_pct_capital": z.get("risk_pct"),
         "days_to_target": ({"median": tm["median"], "hit_share": tm["hit_share"]} if tm else None),
         "strategy": sf["name"], "venue_open": c["venue"]["ok"], "venue_reasons": c["venue"].get("reasons", []),
-        "edge": ({"excess": edge["excess"], "ci": edge["ci"], "confirmed": edge["ci"][0] > 0} if edge else None),
+        "edge": ({"excess": edge["excess"], "ci": edge["ci"], "confirmed": edge["confirmed"]} if edge else None),
         "history": hist, "report": radar.report_risk(c["asset_id"], sf["hold"]),
-        "honesty": ("Fördel mot slumpköp: ej bekräftad – ta det som en möjlighet, inte en säker signal." if not edge or edge["ci"][0] <= 0
+        "honesty": ("Fördel mot slumpköp: ej bekräftad – ta det som en möjlighet, inte en säker signal." if not edge or not edge["confirmed"]
                     else "Fördel mot slumpköp syns i historiken men är osäker och kan försvinna."),
     }
 
@@ -198,7 +198,7 @@ def focus(md, aid: str = "nasdaq-100") -> dict:
         for r in rows:
             by.setdefault(r["strategy"], []).append(r)
         out["history"] = [{"strategy": k, "n": len(v), "win": sum(1 for x in v if x["ret"] > 0) / len(v), "mean": sum(x["ret"] for x in v) / len(v),
-                           "per_year": len(v) / max(1.0, (max(x["bar_ts"] for x in v) - min(x["bar_ts"] for x in v)) / 31556952)} for k, v in by.items() if len(v) >= 30]
+                           "per_year": len(v) / max(1.0, (max(x["bar_ts"] for x in v) - min(x["bar_ts"] for x in v)) / 31556952)} for k, v in by.items() if len(v) >= 30 and (aid, k) not in strategies.LIVE_OFF]
     except Exception:  # noqa: BLE001
         out["history"] = []
     return out

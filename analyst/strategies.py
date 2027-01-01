@@ -33,6 +33,8 @@ CLASS_STRATS = {
     "aktier": [("bb_studs", 3.0, 6.0, 20)],
     "råvaror": [("djup_dipp", 1.0, 3.0, 3)],      # svag indikation (test t≈2,2 på andra halvan, valt av 4 strategier × 45 inställningar); 2× hävstångstak
 }
+# Avstängt efter djupanalysen 2027-01-01 (RESEARCH.md §20): studsen har inte slagit en slumpdag på Nasdaq (+0,03 % sedan 1985, −0,12 % sedan 1971).
+LIVE_OFF = {("nasdaq-100", "bb_studs"), ("xixic", "bb_studs")}
 STATIC = Path(__file__).resolve().parent / "static_data" / "strategies.json.gz"
 
 
@@ -576,10 +578,26 @@ def save_static(out: dict) -> None:
         f.write(json.dumps(out, ensure_ascii=False, default=float))
 
 
+def apply_off(t: dict) -> dict:
+    """Tar bort avstängda strategier (LIVE_OFF) ur tabellen: inga signaler, inga notiser, ingen uppspelning för dem."""
+    for aid, key in LIVE_OFF:
+        pk = (t.get("per_asset") or {}).get(aid)
+        if not pk or not pk.get("alts") or all(x["strategy"] != key for x in pk["alts"]):
+            continue
+        pk["alts"] = [x for x in pk["alts"] if x["strategy"] != key]
+        if pk["alts"]:
+            f = pk["alts"][0]
+            pk.update({k: f[k] for k in ("strategy", "stop_atr", "target_atr", "hold")})
+            pk["oos"] = {**{k: f.get(k) for k in ("n", "mean", "win")}, "excess": None}
+        else:
+            pk["validated"] = False
+    return t
+
+
 def table() -> dict | None:
     if _CACHE["v"] is None and STATIC.exists():
         with gzip.open(STATIC, "rt", encoding="utf-8") as f:
-            _CACHE["v"] = json.load(f)
+            _CACHE["v"] = apply_off(json.load(f))
     return _CACHE["v"]
 
 
@@ -762,19 +780,12 @@ def expectation(cls: str, key: str, lev: int) -> dict | None:
     return {**e, "lev": L} if e else None
 
 
-def evidence_text(pk: dict, key: str | None = None) -> str:
-    t = table() or {}
-    cls = pk.get("cls")
-    key = key or pk.get("strategy")
-    ce = ((t.get("class_evidence") or {}).get(cls) or {}).get(key)
-    sv = lambda x: f"{x:+.2f}".replace(".", ",")
+def evidence_text(pk: dict, key: str | None = None, aid: str | None = None) -> str:
+    """Rättvis mätning (fair.py) i stället för den gamla månadsviktade, som var ungefär dubbelt så snäll mot studsen."""
+    from . import fair
+    cls, key = pk.get("cls"), key or pk.get("strategy")
     own = pk.get("oos") or {}
-    mine = f"På {pk.get('name', 'den här tillgången')} har den gett snitt {sv(own['mean'] * 100)} % per affär, vinst i {(own.get('win') or 0) * 100:.0f} % ({own.get('n', 0)} affärer). " if own.get("n") and own.get("mean") is not None else ""
-    if ce and ce.get("t") is not None:
-        pl = ce.get("pooled")
-        po = f" Räknat per affär (alla affärer lika mycket) är överskottet {sv(pl['excess'] * 100)} % ({pl['n']} affärer)." if pl else ""
-        cl = f"För {cls} som helhet låg strategin {sv(ce['excess'] * 100)} % per affär över slumpmässiga köp i månadsmedel (t = {ce['t']:.1f}; {ce['from']}–{ce['to']}: {sv(ce['first_half'] * 100)} % första halvan, {sv(ce['second_half'] * 100)} % andra).{po} Siffran är osäker och ska inte läsas som en prognos. "
-    else:
-        cl = ""
-    warn = "Ärligt: valdes efter att vi sett resultatet bland 22 strategier (indikation, inte bevis)" + (", och aktieurvalet är dagens storbolag (överlevnadsbias)" if cls == "aktier" else "") + ". Månadsviktade siffror ovan är överdrivna jämfört med den rena framåtmätningen (fliken Bevis, överskott mot slump efter urvalet är mycket mindre och ofta noll). Följ upp med övningsaffärer."
-    return mine + cl + warn
+    sv = lambda x: f"{x:+.2f}".replace(".", ",")
+    mine = f"På {pk.get('name', 'den här tillgången')} har den gett snitt {sv(own['mean'] * 100)} % per affär, vinst i {(own.get('win') or 0) * 100:.0f} % ({own.get('n', 0)} affärer). Där ingår marknadens egen uppgång. " if own.get("n") and own.get("mean") is not None else ""
+    warn = " Ärligt: valdes efter att vi sett resultatet bland 22 strategier (indikation, inte bevis)" + (", och aktieurvalet är dagens storbolag (överlevnadsbias)" if cls == "aktier" else "") + "."
+    return mine + fair.text(cls, key, aid, pk.get("name", "")) + warn

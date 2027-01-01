@@ -549,7 +549,7 @@ async function renderNasdaq(el) {
   renderFocus();
   const mode = m => { const b = $('#nqMode'); if (!b) return; b.innerHTML = `<div class="planline"><b>${m === 'nasdaq' ? 'Bara Nasdaq ger köplägen och köpnotiser.' : 'Alla tillgångar ger köplägen och köpnotiser.'}</b> Larm om affärer du redan har kommer alltid.
       <div class="seg tmseg"><button data-fm="nasdaq" class="${m === 'nasdaq' ? 'on' : ''}">Bara Nasdaq</button><button data-fm="alla" class="${m === 'alla' ? 'on' : ''}">Alla tillgångar</button></div>
-      <div class="small mut">Nasdaq ger ungefär 1–2 köplägen i månaden. Per affär har det historiskt gett lika mycket som resten, men skillnaden mot noll är inte säker.</div></div>`;
+      <div class="small mut">Nasdaq ger ungefär ett köpläge i månaden: månadsskiftet. Studsen är avstängd här, för den har inte slagit en vanlig dag på Nasdaq. Månadsskiftet har varit lite bättre än en slumpdag sedan 1986, men det är inte bevisat.</div></div>`;
     b.querySelectorAll('[data-fm]').forEach(q => q.onclick = async () => { try { mode((await api('/api/focus/mode', { method: 'POST', body: { mode: q.dataset.fm } })).mode); } catch (e) { alert(e.message); } }); };
   api('/api/deals').then(r => mode(r.focus_mode || 'nasdaq')).catch(() => mode('nasdaq'));
   api('/api/asset/nasdaq-100/news').then(r => { const b = $('#nqNews'); if (b) b.innerHTML = `<h3>Nyheter om Nasdaq</h3>${r.news.error ? `<div class="small mut">${esc(r.news.error)}</div>` : ''}${r.news.items.slice(0, 8).map(n => `<div class="nwrow">${extLink(n.link, esc(n.title))}<span class="small mut">${ago(n.age_s)} · ${esc(n.source.replace(/^www\./, ''))}</span></div>`).join('') || '<div class="mut">Inga rubriker.</div>'}`; }).catch(() => {});
@@ -963,12 +963,28 @@ async function renderStats(el) {
   const [r, p] = await Promise.all([api('/api/stats?mode=real'), api('/api/stats?mode=paper')]);
   el.innerHTML = '<div class="warnbox">Verkliga och simulerade resultat redovisas alltid separat och summeras aldrig ihop.</div>' + statBlock(r) + statBlock(p);
 }
+const HOLDP = x => (x >= 0 ? '+' : '−') + fmt(Math.abs(x) * 100, 1) + ' %';
+function holdLine(h, when) {
+  if (!h) return '';
+  return `<div class="infobox"><b>Jämför: bara äga Nasdaq 100</b> utan hävstång. ${esc(when)}: <b class="${h.ret >= 0 ? 'up' : 'dn'}">${HOLDP(h.ret)}</b>${h.pnl != null ? `. Med lika mycket pengar i marknaden som affärerna hade i snitt (${fmt(h.exposure, 0)} kr) blir det <b class="${h.pnl >= 0 ? 'up' : 'dn'}">${kr(h.pnl)}</b>, med största nedgång ${kr(h.max_drawdown)}` : ''}.</div>`;
+}
+function lockCard(r) {
+  const l = r.lock, v = r.verdict; if (!l) return '';
+  const p = l.previous, c = { 'FORTSÄTT': 'ok', 'STOPPA': 'bad', 'OGILTIGT': 'bad' }[v.code] || '';
+  return `<div class="card" id="lockCard"><h3><span>Låst test</span><span class="badge ${l.ok ? 'ok' : 'bad'}">${l.ok ? 'Reglerna är låsta' : 'Reglerna har ändrats'}</span></h3>
+    <ul class="ul">${l.rules.map(t => `<li class="small">${esc(t)}</li>`).join('')}</ul>
+    <div class="small"><b>Gränsen, bestämd ${esc(l.locked)}:</b> ${esc(l.pass.why)}</div>
+    <div class="small" style="margin-top:6px"><b>Läget nu:</b> <span class="badge ${c}">${esc(v.code)}</span> ${esc(v.text)}${v.mean != null ? ` Snitt ${HOLDP(v.mean)} på ${v.n} indexaffärer, ${v.turns} månadsskiften av 3.` : ''}</div>
+    ${v.nasdaq.n ? `<div class="small" style="margin-top:6px"><b>Nasdaq 100 i X${v.nasdaq.lev}, ${fmt(v.nasdaq.stake, 0)} kr per köp:</b> ${v.nasdaq.n} avslutade, <b class="${v.nasdaq.kr >= 0 ? 'up' : 'dn'}">${kr(v.nasdaq.kr)}</b></div>` : ''}
+    <div class="small mut" style="margin-top:6px">${esc(l.pass.limits)}</div>
+    <div class="small mut" style="margin-top:6px">Förra testet (${esc(p.period)}): ${p.closed} avslutade affärer, ${p.wins} med vinst, totalt ${kr(p.sum_kr)}. ${esc(p.note)}</div></div>`;
+}
 async function renderForward(el) {
   const r = await api('/api/forward'), w = r.window, pc = x => x == null ? '–' : (x >= 0 ? '+' : '') + fmt(x * 100, 1) + ' %';
   const clsN = { 'index': 'Index', 'aktier': 'Aktier', 'råvaror': 'Råvaror' };
-  const head = `<div class="card"><h3><span> Framåttest ${esc(w.start)} → 21 dagar</span><span class="badge">${w.finished ? 'KLART' : w.started ? 'dag ' + w.day + ' av ' + w.days : 'startar ' + esc(w.start)}</span></h3>
+  const head = `<div class="card"><h3><span> Framåttest ${esc(w.start)} → ${r.lock ? esc(r.lock.end) : w.days + ' dagar'}</span><span class="badge">${w.finished ? 'KLART' : w.started ? 'dag ' + w.day + ' av ' + w.days : 'startar ' + esc(w.start)}</span></h3>
     <div class="prog"><i style="width:${Math.round(w.day / w.days * 100)}%"></i></div>
-    <div class="small mut">Systemet spelar upp alla köplägen sedan start och räknar vad de hade gett (stop/mål/tid, kostnader). Ingen order läggs. Efter ${w.days} dagar får du en utvärdering av vad som funkade och missade.</div></div>`;
+    <div class="small mut">Systemet spelar upp alla köplägen sedan start och räknar vad de hade gett (stop/mål/tid, kostnader). Ingen order läggs. Efter ${w.days} dagar får du en utvärdering av vad som funkade och missade.</div></div>` + lockCard(r) + holdLine(r.nasdaq_hold, 'Under testet hittills');
   const notes = r.notes.map(n => `<div class="warnbox">${esc(n)}</div>`).join('');
   const t = r.total, lv = L => t[L];
   const sum = r.trades.length ? `<div class="card"><h3>Totalt</h3><table><tr><th></th><th class="r">Signaler</th><th class="r">Dagar</th><th class="r">Avslutade</th><th class="r">Vinst</th><th class="r">Snitt</th><th class="r">Mittersta</th><th class="r">Sämsta</th></tr>
@@ -1033,6 +1049,7 @@ async function renderReplay() {
     ${r.hindsight_pnl != null && k.taken > 0 ? `<div class="infobox"><b>Urval av tillgångar:</b> en tillgång får handlas först när dess egna tidigare affärer varit lönsamma (ingen framtidsinformation i det valet). Strategierna och utgångsreglerna per klass är däremot valda på hela historiken. Om man i efterhand bara hade valt tillgångar som blev bra hade resultatet blivit ${kr(r.hindsight_pnl)}${r.hindsight_pnl > k.pnl ? ' – det är för snällt och går inte att upprepa' : ' – här var efterhandsvalet inte bättre, så urvalet gör ingen stor skillnad'}.</div>` : ''}
     ${r.order_mc ? `<div class="infobox"><b>Hur mycket är tur i turordningen?</b> När flera köplägen kommer samma dag och platserna inte räcker väljer systemet de mest volatila först. Slumpas den ordningen ${r.order_mc.runs} gånger blir resultatet mellan ${kr(r.order_mc.p05)} och ${kr(r.order_mc.p95)} (mitten ${kr(r.order_mc.median)}, plus i ${fmt(r.order_mc.share_positive * 10, 0)} av 10 körningar, största nedgång i mitten ${kr(r.order_mc.mdd_median)}). Breda spann betyder att resultatet beror mycket på vilka som råkade få plats.</div>` : ''}
     ${r.cost_sensitivity ? `<div class="infobox"><b>Om handeln blir dyrare</b> (courtage ${fmt(r.fees_total, 0)} kr ingår redan, enligt dina inställningar):<table>${r.cost_sensitivity.filter(c => c.pnl != null).map(c => `<tr><td>${esc(c.label)}</td><td class="r ${c.pnl >= 0 ? 'up' : 'dn'}"><b>${kr(c.pnl)}</b></td></tr>`).join('')}</table>${r.cost_sensitivity.filter(c => c.per_trade != null).map(c => `<div class="small mut">${esc(c.label)}: ca ${fmt(c.per_trade, 0)} kr per affär. Små insatser med fast minimicourtage blir därför snabbt olönsamma.</div>`).join('')}</div>` : ''}
+    ${holdLine(r.nasdaq_hold, 'Under samma tid')}
     ${equitySvg(r.curve)}
     <div class="small mut">Resultatet varierar kraftigt från vecka till vecka. Titta på hela perioden, inte på de senaste veckorna.</div>
     ${rows ? `<table><tr><th>Signal</th><th>Marknad</th><th class="r">Insats</th><th>Utfall</th><th class="r">Resultat</th></tr>${rows}</table>` : '<div class="mut small" style="padding:10px">Inga köpsignaler i perioden än.</div>'}${r.trades.length > 60 ? '<div class="small mut">Visar de 60 senaste av ' + r.trades.length + ' affärer.</div>' : ''}</div>`;
@@ -1047,7 +1064,7 @@ async function renderEvidence() {
   const pct = (v, dd = 2) => v == null ? '–' : (v >= 0 ? '+' : '−') + fmt(Math.abs(v) * 100, dd) + ' %';
   const rows = r.rows.map(x => `<tr><td>${esc(CLSN[x.cls] || x.cls)} · ${esc(x.name)}</td><td class="r">${x.n}</td><td class="r">${pct(x.mean)}<div class="mut small">slumpköp ${pct(x.control)}</div></td><td class="r ${x.excess >= 0 ? 'up' : 'dn'}"><b>${pct(x.excess)}</b><div class="mut small">${x.excess_ci ? pct(x.excess_ci[0]) + ' till ' + pct(x.excess_ci[1]) : ''}</div></td><td class="r"><span class="badge ${x.holm ? 'ok' : ''}">${esc(x.verdict)}</span></td></tr>`).join('');
   box.innerHTML = `<div class="card"><h3>Är det bevisat? (matematiken)</h3>
-    <div class="small mut">${r.n_trades} avslutade affärer på ${r.signal_days} olika signaldagar, utan hävstång och efter kostnader. Affärer samma dag räknas som en observation, eftersom marknader rör sig ihop. Det som mäts är hur mycket BÄTTRE strategin är än att köpa på måfå i samma tillgång, med samma stop/mål/tid och samma år – annars räknas bara marknadens uppgång som "bevis".</div>
+    <div class="small mut">${r.n_trades} avslutade affärer på ${r.signal_days} olika signaldagar, utan hävstång och efter kostnader. Affärer samma dag räknas som en observation, eftersom marknader rör sig ihop. Det som mäts är hur mycket BÄTTRE strategin är än att köpa på måfå i samma tillgång, med samma stop/mål/tid och samma trendläge. Annars räknas bara marknadens uppgång som "bevis".</div>
     ${d ? `<div class="kpis"><div class="kpi"><div class="kl">Överskott mot slumpköp per signaldag</div><div class="kv2 ${d.mean >= 0 ? 'up' : 'dn'}">${pct(d.mean)}</div><div class="ks">${d.mean_ci ? pct(d.mean_ci[0]) + ' till ' + pct(d.mean_ci[1]) + ' (95 %)' : ''}</div></div>
       <div class="kpi"><div class="kl">Dagar med plus</div><div class="kv2">${fmt(d.win * 10, 1)} av 10</div><div class="ks">${d.win_ci ? fmt(d.win_ci[0] * 10, 1) + ' till ' + fmt(d.win_ci[1] * 10, 1) : ''}</div></div>
       <div class="kpi"><div class="kl">Chans att det bara är slump</div><div class="kv2">${d.p == null ? '–' : d.p < 0.001 ? 'under 0,1 %' : fmt(d.p * 100, 1) + ' %'}</div><div class="ks">Låg siffra = bättre. Räknat på överskottet, inte på snittet.</div></div></div>

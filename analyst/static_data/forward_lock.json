@@ -1,0 +1,26 @@
+{
+ "start": "2027-01-04",
+ "end": "2027-04-06",
+ "locked": "2027-01-01",
+ "fingerprint": "b0389ac5e1035ab1",
+ "rules": [
+  "Bara månadsskiftet ger köpnotis på Nasdaq. Väntade signaler: 29 januari, 26 februari och 31 mars.",
+  "Övriga tillgångar följs i bakgrunden med samma regler, utan köpnotiser.",
+  "Månadsskifte: köp nära stängning sista handelsdagen, stop 2 och mål 3 normala dagsrörelser, sälj senast efter 3 handelsdagar. Studsen på andra tillgångar: högst 7.",
+  "Regler, kostnader och urval ändras inte under testet. Ändras något blir testet ogiltigt."
+ ],
+ "pass": {
+  "stop_below": -0.01,
+  "lev": 3,
+  "stake": 5000,
+  "why": "Snittet för månadsskiftet på alla index, utan hävstång och efter kostnad, måste vara bättre än −1,0 % per affär. Sedan 2018 har bara ungefär var tjugonde tremånadersperiod varit sämre än så.",
+  "limits": "Tre månadsskiften kan inte bevisa att strategin tjänar pengar. Testet visar om signaler, notiser och uträkningar fungerar, och om något går ovanligt dåligt."
+ },
+ "previous": {
+  "period": "10–31 december 2026",
+  "closed": 20,
+  "wins": 8,
+  "sum_kr": -1665,
+  "note": "Hävstång x5 och 5 000 kr per affär. Reglerna ändrades under testet, så det räknas inte som ett rent test."
+ }
+}

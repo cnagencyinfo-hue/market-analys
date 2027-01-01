@@ -1014,7 +1014,7 @@ def asset_playbook(aid: str, lev: int | None = Query(None, ge=1, le=50), stake: 
     out = {"asset_id": aid, "lev": L, "recommended": lp["recommended"], "stake": stake, "entry": e, "stop": pl["stop"], "t1": pl["t1"], "t2": pl["t2"], "hold_days": hold,
            "stop_product_pct": row["loss_at_stop_pct"], "t1_product_pct": row["gain_t1_pct"], "ok_rules": row["ok"], "reasons": row["reasons"], "levs": lp["rows"], "sizing": szg,
            "loss_kr": stake * row["loss_at_stop_pct"] / 100, "gain_kr": stake * row["gain_t1_pct"] / 100,
-           "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "regime": (sf or {}).get("regime"), "strategy_blocked": (sf or {}).get("blocked"), "strategy_health": ((sf or {}).get("health") if sfire else None), "strategy_evidence": strategies.evidence_text(pk, sf["strategy"]) if (pk and sfire) else None,
+           "strategy": strat_name, "strategy_text": strat_text, "strategy_fires": sfire, "regime": (sf or {}).get("regime"), "strategy_blocked": (sf or {}).get("blocked"), "strategy_health": ((sf or {}).get("health") if sfire else None), "strategy_evidence": strategies.evidence_text(pk, sf["strategy"], aid) if (pk and sfire) else None,
            "expectation": strategies.expectation(cls, sf["strategy"], L) if sfire else None,
            "timing": forward.time_to_target(cls, strat_name),
            "track": forward.track_record(cls, strat_name, L) if sfire else None,
@@ -1041,9 +1041,9 @@ def asset_timemachine(aid: str, lev: int | None = Query(None, ge=1, le=50), stak
     rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts DESC LIMIT 2600", (aid,))[::-1]
     rows, _ = marketdata.consistent_suffix(rows, "1d")
     tr = forward._trades_cached(1095, compute=False) if p["strategy_fires"] else None
-    ed = forward.cached_edge(p["cls"], p["strategy"]) if p["strategy_fires"] else None
+    ed = forward.edge_for(p["cls"], (strategies.signal_for(aid) or {}).get("strategy"), p["strategy"], aid) if p["strategy_fires"] else None
     plan = {"entry": p["entry"], "stop": p["stop"], "target": p["t1"], "hold": p["hold_days"], "lev": p["lev"], "cls": p["cls"], "strategy": p["strategy"] if p["strategy_fires"] else None}
-    out = timemachine.build(aid, rows, plan, float(stake or p["sizing"]["stake"]), config.load_config()["paper"], tr, edge_ok=bool(ed and ed["ci"][0] > 0))
+    out = timemachine.build(aid, rows, plan, float(stake or p["sizing"]["stake"]), config.load_config()["paper"], tr, edge_ok=bool(ed and ed["confirmed"]))
     return {**out, "asset_id": aid, "strategy": p["strategy"], "signal": p["strategy_fires"], "history_pending": bool(p["strategy_fires"] and tr is None)}
 
 

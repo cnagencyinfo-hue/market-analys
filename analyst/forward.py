@@ -1,4 +1,4 @@
-"""Framåttest: 3 veckor med alla köplägen, inriktning (index/råvaror/aktier), utvärdering.
+"""Framåttest: låst test med alla köplägen, inriktning (index/råvaror/aktier), utvärdering mot gränser som skrevs ner innan start (forward_lock.json).
 
 Tillståndslöst och därför robust mot att Render startar om: strategierna är deterministiska funktioner av tidigare dagsstaplar,
 så vi *spelar upp* vilka köpsignaler som skulle ha utlösts sedan startdatumet och simulerar varje affär med samma regler
@@ -8,10 +8,14 @@ Ingen order läggs någonsin – detta är en utvärdering av systemets signaler
 """
 from __future__ import annotations
 
+import ast
+import hashlib
+import json
 import os
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 
@@ -29,6 +33,80 @@ def window() -> dict:
     now = int(time.time())
     return {"start_ts": start, "start": f["start"], "days": days, "end_ts": start + days * 86400, "day": max(0, min(days, (now - start) // 86400 + 1)) if now >= start else 0,
             "started": now >= start, "finished": now >= start + days * 86400}
+
+
+LOCK_FILE = Path(__file__).resolve().parent / "static_data" / "forward_lock.json"
+_LOCK: dict = {"v": None, "now": None}
+
+
+def _source(path: str, names: set) -> list[str]:
+    """Funktionernas källtext via ast: samma svar oavsett Python-version (servern och utvecklingsmiljön har olika)."""
+    txt = Path(path).read_text(encoding="utf-8")
+    return [ast.get_source_segment(txt, n) for n in ast.parse(txt).body if isinstance(n, ast.FunctionDef) and n.name in names]
+
+
+def rules_fingerprint() -> str:
+    """Avtryck av allt som avgör vilka affärer som tas i testet och hur de räknas. Ändras en regel, en kostnad eller urvalet ändras avtrycket."""
+    from . import fair
+    from .config import load_config as lc
+    t = strategies.table() or {}
+    keys = sorted({x[0] for v in strategies.CLASS_STRATS.values() for x in v})
+    uni = sorted((aid, pk.get("cls"), sorted((x["strategy"], x["stop_atr"], x["target_atr"], x["hold"]) for x in strategies._alts(pk, LOCK_PROFILE))) for aid, pk in (t.get("per_asset") or {}).items() if pk.get("validated"))
+    fns = {strategies.STRATS[k]["fn"].__name__ for k in keys} | {"_prep", "_cal", "arrays", "_alts", "sma", "ema", "_drop_partial"}
+    code = _source(strategies.__file__, fns) + _source(__file__, {"_simulate", "_class_alts", "trades"}) + _source(playbook.__file__, {"exits", "product_returns", "lev_tables"})
+    blob = json.dumps([uni, strategies.GAP, sorted(strategies.LIVE_OFF), strategies.PROFILES[LOCK_PROFILE], lc()["paper"], fair.CALENDAR, code], sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+LOCK_PROFILE = "vecka"
+
+
+def lock() -> dict | None:
+    """Testets förutbestämda regler. ok=False betyder att reglerna ändrats efter låsningen: då räknas inte testet."""
+    if _LOCK["v"] is None:
+        _LOCK["v"] = json.loads(LOCK_FILE.read_text()) if LOCK_FILE.exists() else {}
+    if not _LOCK["v"] or _LOCK["v"].get("start") != window()["start"]:
+        return None
+    if _LOCK["now"] is None:
+        _LOCK["now"] = rules_fingerprint()
+    return {**_LOCK["v"], "ok": _LOCK["now"] == _LOCK["v"]["fingerprint"]}
+
+
+def verdict(ts: list[dict], lk: dict, w: dict) -> dict:
+    """Domen enligt gränserna i låsfilen. Kan aldrig bli 'bevisat': tre månadsskiften är för lite."""
+    p = lk["pass"]
+    sel = [x for x in ts if x["cls"] == "index" and x["strategy"] == "manadsskifte" and x["state"] == "stängd"]
+    days = {playbook.month_index(np.array([x["signal_ts"] + 6 * 3600]))[0] for x in sel}
+    m = float(np.mean([x["ret"][1] for x in sel])) if sel else None
+    nq = [x for x in ts if x["asset_id"] == "nasdaq-100" and x["state"] == "stängd"]
+    kr = [x["ret"][p["lev"]] * p["stake"] for x in nq]
+    if not lk["ok"]:
+        code, txt = "OGILTIGT", "Reglerna har ändrats efter att testet låstes. Resultatet räknas inte."
+    elif m is None:
+        code, txt = "VÄNTAR", "Inget månadsskifte har avslutats än."
+    elif not w["finished"]:
+        code, txt = "PÅGÅR", "Domen kommer när testet är slut."
+    elif m < p["stop_below"]:
+        code, txt = "STOPPA", "Månadsskiftet gick sämre än gränsen vi satte före start. Köpnotiserna bör stängas av."
+    else:
+        code, txt = "FORTSÄTT", "Månadsskiftet höll sig över gränsen. Det är inget bevis för vinst, bara att inget gått sönder."
+    return {"code": code, "text": txt, "mean": m, "n": len(sel), "turns": len(days), "nasdaq": {"n": len(nq), "kr": float(sum(kr)), "lev": p["lev"], "stake": p["stake"]}}
+
+
+def nasdaq_hold(since_ts: int, until_ts: int | None = None, exposure: float | None = None) -> dict | None:
+    """Jämförelsen som alltid ska finnas: bara äga Nasdaq 100 utan hävstång under samma tid."""
+    rows = db.q("SELECT ts,c FROM bars WHERE asset_id='nasdaq-100' AND tf='1d' AND ts>=? AND ts<=? ORDER BY ts", (since_ts - 5 * 86400, until_ts or 4102444800))
+    pre = [r for r in rows if r["ts"] < since_ts]
+    rows = pre[-1:] + [r for r in rows if r["ts"] >= since_ts]
+    if len(rows) < 2:
+        return None
+    c = np.array([r["c"] for r in rows], float)
+    ret = float(c[-1] / c[0] - 1)
+    out = {"ret": ret, "from_ts": int(rows[0]["ts"]), "to_ts": int(rows[-1]["ts"])}
+    if exposure:
+        v = exposure * c / c[0]
+        out.update({"exposure": float(exposure), "pnl": float(exposure * ret), "max_drawdown": float((v - np.maximum.accumulate(v)).min())})
+    return out
 
 
 def _simulate(a: dict, e: int, stop_atr: float, tgt_atr: float, hold: int, cfg: dict) -> dict:
@@ -131,6 +209,8 @@ def trades(since_ts: int | None = None, until_ts: int | None = None, profile: st
         p = strategies._prep(a)
         n = len(a["c"])
         for alt in (strategies._alts(pk, profile) if hind else _class_alts(pk.get("cls"), profile)):
+            if (aid, alt["strategy"]) in strategies.LIVE_OFF:                 # avstängd: följer köpnotiserna
+                continue
             with np.errstate(all="ignore"):
                 sig = np.asarray(strategies.STRATS[alt["strategy"]]["fn"](a, p), bool)
             ok = sig.copy()
@@ -182,7 +262,8 @@ KNOWN_ISSUES = [
 
 def report() -> dict:
     w = window()
-    ts = trades(w["start_ts"], selection="hindsight") if w["started"] else []   # live: bara tillgångar som är validerade just nu
+    lk = lock()
+    ts = trades(w["start_ts"], until_ts=w["end_ts"] if lk else None, profile=LOCK_PROFILE if lk else None, selection="hindsight") if w["started"] else []   # samma tillgångar som köpkorten; låst test följer alltid profilen det låstes med
     eco = (strategies.table() or {}).get("economics") or {}
     by_cls, by_strat = {}, {}
     for cls in sorted({x["cls"] for x in ts}):
@@ -210,7 +291,7 @@ def report() -> dict:
         notes.append(f"Alla affärer kommer från bara {tot['5']['days']} signaldagar – de flesta marknader rör sig likadant samma dag, så antalet oberoende observationer är {tot['5']['days']}, inte {tot['5']['signals']}. Månadsskifte kan i 3 veckor bara bli ett enda test.")
     if ts and tot["5"]["closed"] < 30:
         notes.append(f"Bara {tot['5']['closed']} avslutade affärer – för få för slutsatser (minst ca 30 behövs, och helst fler veckor).")
-    return {"window": w, "trades": ts, "total": tot, "by_class": by_cls, "by_strategy": by_strat, "vs_backtest": vs, "notes": notes, "known_issues": KNOWN_ISSUES,
+    return {"window": w, "lock": lk, "verdict": verdict(ts, lk, w) if lk else None, "nasdaq_hold": nasdaq_hold(w["start_ts"], w["end_ts"]) if w["started"] else None, "trades": ts, "total": tot, "by_class": by_cls, "by_strategy": by_strat, "vs_backtest": vs, "notes": notes, "known_issues": KNOWN_ISSUES,
             "by_weekday": {str(d): sum(1 for x in ts if x["weekday"] == d) for d in range(5)}}
 
 
@@ -343,6 +424,16 @@ def time_to_target(cls: str, strategy_name: str, days: int = 1095, compute: bool
     if len(hits) < 5:
         return None
     return {"median": float(np.median(hits)), "p75": float(np.quantile(hits, 0.75)), "n": len(hits), "of": len(closed), "hit_share": len(hits) / max(1, len(closed))}
+
+
+def edge_for(cls: str, key: str, strategy_name: str, aid: str | None = None) -> dict | None:
+    """Fördel mot slumpdagar för köpkort och notiser: den rättvisa mätningen på hela historiken (fair.py), annars beviskortets senaste."""
+    from . import fair
+    e = fair.lookup(cls, key, aid)
+    if e:
+        return {"excess": e["excess"], "ci": e["ci"], "n": e["n"], "confirmed": fair.confirmed(e)}
+    e = cached_edge(cls, strategy_name)
+    return {**e, "confirmed": e["ci"][0] > 0} if e else None
 
 
 def cached_edge(cls: str, strategy_name: str) -> dict | None:
@@ -544,6 +635,9 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
         sens = [{"label": lab, "pnl": tot - float(sum(f(x) for x in closed))} for lab, f in scen]
         if tot > 0:
             sens.append({"label": "Brytpunkt: extra kostnad per affär som tar bort all vinst", "per_trade": tot / len(closed)})
+    span = (max(x.get("exit_ts") or x["signal_ts"] for x in taken) - first) / 86400 if taken else 0
+    expo = sum(x["stake"] * x["lev_used"] * max(1.0, ((x.get("exit_ts") or x["signal_ts"]) - x["signal_ts"]) / 86400) for x in taken) / span if span >= 14 else None
+    hold = nasdaq_hold(first, None, expo) if first else None
     hind = None
     if _cmp and selection == "expanding":
         try:
@@ -559,7 +653,7 @@ def replay(since_ts: int, max_positions: int | None = None, profile: str | None 
                    "mdd_median": float(np.median([q["max_drawdown"] for q in rs]))}
         except Exception:                                               # noqa: BLE001 – kontrollen är extra
             omc = None
-    return {"since_ts": since_ts, "selection": selection, "hindsight_pnl": hind, "order_mc": omc, "cost_sensitivity": sens, "fees_total": float(sum(x["fee"] for x in closed)), "first_ts": first, "years": years, "weekly": wstat, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
+    return {"since_ts": since_ts, "selection": selection, "hindsight_pnl": hind, "order_mc": omc, "cost_sensitivity": sens, "nasdaq_hold": hold, "fees_total": float(sum(x["fee"] for x in closed)), "first_ts": first, "years": years, "weekly": wstat, "capital": cap, "risk_kr": risk_kr, "max_positions": maxp, "max_open_risk": max_risk, "skipped": skipped, "profile": profile or strategies.profile_name(),
             "kpi": {"signals": len(ts_all), "taken": len(taken), "closed": len(closed), "open": len(open_), "pnl": float(sum(w) + sum(l)), "pnl_pct": float((sum(w) + sum(l)) / cap * 100) if cap else None,
                     "open_pnl": float(sum(x["pnl"] for x in open_)), "win": float(len(w) / len(closed)) if closed else None, "avg_win": float(np.mean(w)) if w else None, "avg_loss": float(np.mean(l)) if l else None,
                     "max_drawdown": float(mdd), "stops": sum(1 for x in closed if str(x["reason"]).startswith("stop")), "targets": sum(1 for x in closed if str(x["reason"]).startswith("mål")),
@@ -573,26 +667,27 @@ _ECACHE: dict = {}
 
 
 def _control_returns(aid: str, alt: dict, cfg: dict):
-    """Slumpköp-kontroll för samma tillgång och samma utgång: köp var 5:e dag (utan signal), x1, efter samma kostnader. Ger (tidsstämplar, avkastning)."""
+    """Slumpköp-kontroll: samma tillgång, samma utgång, samma trendläge och samma köpkurs (fair.day_returns), x1 efter kostnader. Ger (tidsstämplar, avkastning)."""
     rows = db.q("SELECT ts,o,h,l,c FROM bars WHERE asset_id=? AND tf='1d' ORDER BY ts", (aid,))
     rows, _ = consistent_suffix(rows, "1d")
     if len(rows) < 300:
         return None
     a = strategies.arrays(rows)
     n = len(a["c"])
-    E = np.arange(252, n - alt["hold"] - 1, strategies.GAP)
-    E = E[np.isfinite(a["atr"][E])]
+    from . import fair
+    E = np.arange(252, n - alt["hold"] - 1)
+    E = E[np.isfinite(a["atr"][E]) & (a["o"][E + 1] > 0)]
+    if alt["strategy"] in fair.NEEDS_TREND:
+        E = E[a["c"][E] > a["sma200"][E]]
     if len(E) < 20:
         return None
-    kx, px = playbook.exits(a, E, alt["stop_atr"], alt["target_atr"], alt["hold"])
-    ret = np.asarray(playbook.product_returns(a, playbook.lev_tables(a)[1], 1, E, kx, px, cfg), float)
-    return a["ts"][E].astype(np.int64), ret
+    return a["ts"][E].astype(np.int64), fair.day_returns(a, alt, cfg, E)
 
 
 def evidence_report(days: int = 4000) -> dict:
     """Matematisk bevisprövning av systemets historiska affärer (underliggande avkastning, x1, efter kostnader).
     Viktigt: ett test mot noll säger ingenting när marknaden driver uppåt (även slumpmässiga köp har snitt över noll i aktier).
-    Därför mäts ÖVERSKOTTET mot slumpköp: samma tillgång, samma utgång (stop/mål/tid), samma kalenderår, köp var 5:e dag utan signal.
+    Därför mäts ÖVERSKOTTET mot slumpköp: samma tillgång, samma utgång (stop/mål/tid), samma trendläge och köp till den kurs man kan få. Inte per kalenderår: det gynnar dippar (se fair.py).
     - Per klass+strategi: snitt, överskott mot slump, 95 %-intervall och p-värde (klusterrobust per månad, inget golv), Holm över ALLA grupper.
     - Per tillgång+strategi: bara hur många som klarar korrigering (urval per tillgång är mest brus).
     - Dagsnivå: affärer samma dag medelvärdesbildas, eftersom de är korrelerade.
@@ -614,7 +709,8 @@ def _evidence_report(days: int, key: tuple) -> dict:
     from . import stats
     cfg = load_config()["paper"]
     tr = [x for x in _trades_cached(days) if x["state"] == "stängd"]
-    # kontroll per (tillgång, strategi): årsmedel av slumpköp
+    from . import fair
+    # kontroll per (tillgång, strategi): medel av slumpdagar i samma trendläge
     ctrl: dict = {}
     alts = {(c, a["strategy"]): a for c in strategies.CLASS_STRATS for a in _class_alts(c, None)}
     for x in tr:
@@ -626,19 +722,18 @@ def _evidence_report(days: int, key: tuple) -> dict:
         if cr is None:
             ctrl[k] = None
             continue
-        yrs = (cr[0] // 31556952).astype(int)
-        ctrl[k] = ({int(y): float(cr[1][yrs == y].mean()) for y in np.unique(yrs) if (yrs == y).sum() >= 5}, float(cr[1].mean()))
+        ctrl[k] = float(cr[1].mean())
     by_c: dict = {}
     by_a: dict = {}
     by_day: dict = {}
     for x in tr:
         c = ctrl.get((x["asset_id"], x["strategy"]))
-        if not c:
+        if c is None:
             continue
-        yr = int(x["signal_ts"] // 31556952)
-        ex = x["ret"][1] - c[0].get(yr, c[1])
+        r1 = x["ret"][1] if x["strategy"] in fair.CALENDAR else (1 + x["ret"][1]) / (1 + (x.get("next_open_slip") or 0.0)) - 1        # köp på nästa öppning
+        ex = r1 - c
         mon = int(x["signal_ts"] // (30 * 86400))
-        rec = (x["ret"][1], ex, mon, c[0].get(yr, c[1]))
+        rec = (r1, ex, mon, c)
         by_c.setdefault((x["cls"], x["strategy"]), []).append(rec)
         by_a.setdefault((x["asset_id"], x["strategy"]), []).append(rec)
         by_day.setdefault(x["signal_ts"] // 86400, []).append(rec)
@@ -672,7 +767,7 @@ def _evidence_report(days: int, key: tuple) -> dict:
     n_tr = sum(len(v) for v in by_c.values())
     out = {"rows": sorted(rows, key=lambda r: r["p"] if r["p"] is not None else 1), "n_trades": n_tr, "signal_days": len(by_day), "day_level": ev_day, "measure": "excess_vs_random",
            "per_asset": {"groups": n_pa, "p05": sum(1 for p in pa if p < 0.05), "expected_by_chance": round(n_pa * 0.05, 1), "holm": int(sum(hh[len(rows):])) if hh else 0},
-           "note": "Överskott = affärens avkastning minus snittet av slumpköp (samma tillgång, samma utgång, samma år). In-sample: strategierna valdes på samma historik. Överlevnadsbias i aktier. Räkna med sämre framåt."}
+           "note": "Överskott = affärens avkastning minus snittet av slumpköp (samma tillgång, samma utgång, samma trendläge). In-sample: strategierna valdes på samma historik. Överlevnadsbias i aktier. Räkna med sämre framåt."}
     if len(_ECACHE) > 6:
         _ECACHE.clear()
     _ECACHE[key] = out

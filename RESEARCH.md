@@ -358,3 +358,45 @@ hävstång vid hög prognosticerad volatilitet (aldrig upp) lämnas som en riskb
 hävstångsprodukter länge förstör kapital: medianindex vid x5 −11,5 %/år, medianråvara redan vid x2 −14,8 %/år (terminsrullning,
 finansiering och nötning; terminsserierna från Yahoo är inte rullningsjusterade, så råvarusiffrorna är osäkra), medianaktie x3 ≈ 0. Det stöder
 hävstångstaken i `risk.LEV_CAP` och att BULL ska användas för korta affärer. Överlevnadsbias: aktierna är dagens storbolag.
+
+## 20. Djupanalys efter första framåttestet, och ett låst test (2027-01-01)
+
+**Första testet (10–31 december 2026, x5, 5 000 kr per affär):** 20 avslutade affärer, 8 med vinst, totalt −1 665 kr (aktier −1 225, index −440).
+Bara fem signaldagar, inget Nasdaqläge. Nasdaq 100 steg 2,6 % under tiden. Ungefär var fjärde treveckorsperiod i historiken har varit lika dålig
+eller sämre, så resultatet säger lite. Reglerna ändrades dessutom under testet.
+
+**Motorn räknar rätt.** 20 918 affärer räknades om med separat kod, och 6 600 prov visade att inga signaler använder framtida kurser. Felet låg i
+hur bra historiken såg ut, inte i uträkningen av varje affär.
+
+**Siffrorna var för snälla.** `class_evidence` viktade varje månad lika, köpte på signaldagens stängning och jämförde signaler som kräver uppåttrend
+med slumpdagar i alla lägen. Rättvis mätning (`analyst/fair.py`, `tools/fair_evidence.py`): varje affär lika mycket, köp på nästa öppning
+(månadsskifte: stängning), utgångar enligt profilen max 7 dagar, slumpdagar i samma tillgång, årtionde och trendläge. Lögndetektor: samma
+mätning på omkastade kurser ger mellan 0,00 och +0,09 %, alltid med noll inom intervallet.
+
+| Grupp (x1, efter kostnad) | Affärer | Överskott mot slumpdag | 95 % | Tidigare i appen |
+|---|---|---|---|---|
+| Aktier, studs | 13 066 | +0,25 % | +0,07 … +0,42 | +0,91 % |
+| Index, studs | 4 419 | +0,14 % | −0,05 … +0,35 | +0,45 % |
+| Index, månadsskifte | 19 086 | +0,23 % | +0,08 … +0,38 | +0,22 % |
+| Råvaror, djup dipp | 786 | +0,22 % | −0,07 … +0,54 | +0,35 % |
+| Nasdaq 100, månadsskifte (1986→) | 483 | +0,28 % | 0,00 … +0,53 | – |
+| Nasdaq Composite, månadsskifte (1971→) | 658 | +0,24 % | +0,07 … +0,42 | – |
+| Nasdaq 100, studs | 133 | +0,03 % | −0,53 … +0,59 | – |
+| Nasdaq Composite, studs | 153 | −0,12 % | −0,52 … +0,30 | – |
+
+Två kontroller som INTE ska användas: slumpdagar halvåret efter signalen med trendfilter (ger +0,60 % på ren slumpdata) och centrerade fönster.
+
+**Jämfört med att bara äga Nasdaq:** uppspelningen av kontot över 7,8 år gav +24 181 kr på 100 000 kr. 20 000 kr i Nasdaq 100 utan hävstång gav
++53 899 kr under samma tid. Framåttestet visar därför alltid jämförelsen (`forward.nasdaq_hold`).
+
+**Ändrat:** studsen är avstängd på Nasdaq 100 och Nasdaq Composite (`strategies.LIVE_OFF`), kvar är månadsskiftet, ungefär ett köpläge i månaden.
+Köpkort, notiser och beviskort använder den rättvisa mätningen. "Bekräftad" kräver att hela intervallet ligger över noll både på hela historiken
+och sedan 2013. Nasdaq klarar inte det (sedan 2013: +0,13 %, −0,21 … +0,47).
+
+**Låst test 4 januari – 6 april 2027** (`static_data/forward_lock.json`, bestämt 2027-01-01, före första affären):
+- Väntade Nasdaqsignaler: 29 januari, 26 februari, 31 mars. Övriga tillgångar följs utan köpnotiser.
+- **Stoppa** om snittet för månadsskiftet på alla index (x1, efter kostnad) är sämre än −1,0 % per affär. Historiskt är 5:e percentilen för tre
+  månadsskiften i rad −1,06 % (105 fönster sedan 2018), och ungefär vart tredje fönster har slutat på minus.
+- Annars **fortsätt**. Testet kan inte ge svaret "bevisat": att visa en fördel på 0,15 % kräver ungefär 1 850–3 900 affärer.
+- Teknik: alla tre signalerna ska ha gett notis i tid, och servern ska ha varit uppe minst 95 % av tiden.
+- Regler, kostnader, urval och räknemotor har ett avtryck. Ändras något visar appen "Reglerna har ändrats" och domen blir ogiltig.

@@ -117,8 +117,9 @@ def test_no_signal_for_unvalidated_or_when_not_firing(tdb):
 
 def test_evidence_text_is_honest_and_uses_class_level_numbers():
     strategies._CACHE["v"] = {"class_evidence": {"råvaror": {"brytning20": {"excess": 0.0045, "t": 4.8, "first_half": 0.004, "second_half": 0.005, "from": 1971, "to": 2026}}}}
-    t = strategies.evidence_text({**PK, "oos": {"n": 20, "mean": 0.004, "win": 0.5}})
-    assert "20 affärer" in t and "t = 4.8" in t and "+0,45" in t and "inte bevis" in t and "1971–2026" in t
+    assert "fördelen är okänd" in strategies.evidence_text(PK) and "t = 4.8" not in strategies.evidence_text(PK)          # de gamla månadsviktade siffrorna visas inte längre
+    t = strategies.evidence_text({**PK, "cls": "index", "strategy": "bb_studs", "oos": {"n": 20, "mean": 0.004, "win": 0.5}})
+    assert "20 affärer" in t and "slumpdag i samma trendläge" in t and "går inte att skilja från slumpen" in t and "inte bevis" in t and "+0,45" not in t
     assert "överlevnadsbias" in strategies.evidence_text({**PK, "cls": "aktier"})
 
 

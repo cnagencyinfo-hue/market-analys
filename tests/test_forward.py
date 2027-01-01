@@ -74,22 +74,24 @@ def test_report_structure_notes_and_independence_warning(tdb, monkeypatch):
 
 def test_window_reads_config_and_notice_once(tdb, monkeypatch):
     w = forward.window()
-    assert w["start"] == "2026-12-10" and w["days"] == 21 and w["end_ts"] - w["start_ts"] == 21 * 86400
+    assert w["start"] == "2027-01-04" and w["days"] == 93 and w["end_ts"] - w["start_ts"] == 93 * 86400
     strategies._CACHE["v"] = {"per_asset": {}, "economics": {}}
     monkeypatch.setattr(forward, "window", lambda: {"start_ts": 0, "start": "2026-01-01", "days": 21, "end_ts": 1, "day": 21, "started": True, "finished": True})
     assert monitor.check_forward_done() == 1 and monitor.check_forward_done() == 0
     ev = db.one("SELECT * FROM events WHERE kind='forward_report'")
-    assert ev["severity"] == "high" and "3-veckorstestet är slut" in ev["message"]
+    assert ev["severity"] == "high" and "Framåttestet är slut" in ev["message"]
     monkeypatch.setattr(forward, "window", lambda: {"start_ts": 0, "start": "2027-01-01", "days": 21, "end_ts": 1, "day": 3, "started": True, "finished": False})
     assert monitor.check_forward_done() == 0
 
 
 def test_forward_endpoint(tmp_path, monkeypatch):
     server, c = _client(tmp_path, monkeypatch)
+    strategies._CACHE["v"] = None                                  # riktiga tabellen: låset jämförs mot den
+    forward._LOCK.update(v=None, now=None)
     with c:
         c.cookies.set("cc_token", server.token())
         r = c.get("/api/forward", headers={"X-Requested-With": "cc"}).json()
-        assert r["window"]["days"] == 21 and "known_issues" in r and "total" in r and isinstance(r["trades"], list)
+        assert r["window"]["days"] == 93 and r["lock"]["ok"] and r["verdict"]["code"] and "known_issues" in r and "total" in r and isinstance(r["trades"], list)
 
 
 def _fake_trades(monkeypatch, items):

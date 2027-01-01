@@ -188,5 +188,5 @@ def test_plan_endpoint_uses_the_assets_strategy_when_it_fires(tmp_path, monkeypa
         r = r.json()
         sf = strategies.signal_for("ix1")
         assert r["strategy_fires"] and r["strategy"] == "Brytning över 20-dagarshögsta" and r["entry"] == pytest.approx(sf["entry"]) and r["stop"] == pytest.approx(sf["stop"])
-        assert r["hold_days"] == 10 and r["lev"] == 5 and r["stop_product_pct"] > 0 and "t = 4.0" in r["strategy_evidence"]
+        assert r["hold_days"] == 10 and r["lev"] == 5 and r["stop_product_pct"] > 0 and "fördelen är okänd" in r["strategy_evidence"] and "t = 4.0" not in r["strategy_evidence"]
         assert r["expectation"]["lev"] == 5 and r["expectation"]["big_win"] == 0.013 and any(x["lev"] == 3 for x in r["levs"])

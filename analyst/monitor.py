@@ -255,8 +255,8 @@ def check_strategy_signals(md) -> int:
         gain, loss = z["stake"] * row["gain_t1_pct"] / 100, z["stake"] * row["loss_at_stop_pct"] / 100
         tm = forward.time_to_target(playbook.asset_class(c["grp"]), sf["name"], compute=False)
         tt = f"Målet nås i ca {tm['hit_share'] * 100:.0f} % av fallen. " if tm else ""
-        edge = forward.cached_edge(playbook.asset_class(c["grp"]), sf["name"])
-        en = (" Obs: ingen bevisad fördel mot slumpköp (vinsten är mest marknadens uppgång) – ett litet spel, inte ett säkert köp." if edge and edge["ci"][0] <= 0
+        edge = forward.edge_for(playbook.asset_class(c["grp"]), sf.get("strategy"), sf["name"], c["asset_id"])
+        en = (" Obs: ingen bevisad fördel mot slumpköp (vinsten är mest marknadens uppgång) – ett litet spel, inte ett säkert köp." if edge and not edge["confirmed"]
               else " Obs: fördelen mot slumpköp är inte kontrollerad än – inget är bekräftat." if not edge else "")
         rep = radar.report_risk(c["asset_id"], sf["hold"])
         rn = f"OBS: {rep['text']} " if rep else ""
@@ -344,8 +344,9 @@ def check_forward_done() -> int:
         return 0
     r = forward.report()
     t5 = r["total"]["5"]
-    msg = (f" 3-veckorstestet är slut ({w['start']} + {w['days']} dagar): {t5['signals']} signaler, {t5['closed']} avslutade affärer"
-           + (f", vinst i {t5['win'] * 100:.0f} % (x5)" if t5["win"] is not None else "") + ". Öppna fliken Framåttest för utvärderingen.")
+    dom = f" Dom: {r['verdict']['code']}. {r['verdict']['text']}" if r.get("verdict") else ""
+    msg = (f" Framåttestet är slut ({w['start']} + {w['days']} dagar): {t5['signals']} signaler, {t5['closed']} avslutade affärer"
+           + (f", vinst i {t5['win'] * 100:.0f} % (x5)" if t5["win"] is not None else "") + "." + dom + " Öppna fliken Framåttest för utvärderingen.")
     return 1 if _alarm("forward_report", msg, "high", dedupe=f"forward:{w['start']}") else 0
 
 
